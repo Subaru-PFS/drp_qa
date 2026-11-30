@@ -16,6 +16,7 @@ The report holds science visit IDs and guiding statistics, so it stays local.
 import argparse
 import datetime
 import json
+import re
 import zoneinfo
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,13 +24,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pfs.drp.qa.comparison.runs import Period, loadPeriods
+from pfs.drp.qa.comparison.runs import Period, loadPeriods, previousRun
 from pfs.drp.qa.guiders import runPlotting
 from pfs.drp.qa.guiders.queries import AG_RUN_TABLES
 from pfs.drp.qa.guiders.runAnalysis import (
     AgRun,
     RunConfig,
     cameraSummary,
+    compareRuns,
     describePeriod,
     findDropouts,
     findFlags,
@@ -37,23 +39,24 @@ from pfs.drp.qa.guiders.runAnalysis import (
     fitModelErrors,
     groupSummary,
     prepareRun,
-    settledJitter,
+    runSummary,
     summariseModelErrors,
+    visitGuideErrors,
 )
-from pfs.drp.qa.guiders.runPlotting import CAMERA_ORDER
+from pfs.drp.qa.guiders.runPlotting import AG_PIXEL_UM, CAMERA_ORDER, GROUPS_NOTE, captions
 from pfs.utils import agMetrics
 
-__all__ = ["fetchRun", "loadRun", "main", "writeReport"]
+__all__ = ["fetchRun", "keyNumbers", "loadRun", "main", "writeReport"]
 
 #: Tables an older fetch lacks; without them the report leaves out the checks that need them.
-OPTIONAL_TABLES = ("grid",)
+OPTIONAL_TABLES = ("grid", "magnitudes")
 
 # What a fetch stamp's ``sigmaPix`` says when ``cameras.sigma_pix`` is the radius of the stars' variance.
 SIGMA_PIX_OF_VARIANCE = "variance"
 
 #: The run-wide figures of a report, by file name; each camera's follows, as ``camera-AG<n>``.
 FIGURES = {
-    "cameraPresence": ("Camera presence", lambda run, jitter: runPlotting.plotCameraPresence(run)),
+    "cameraPresence": ("Camera states", lambda run, jitter: runPlotting.plotCameraPresence(run)),
     "guiding": ("Guiding", runPlotting.plotGuiding),
     "focus": ("Focus", lambda run, jitter: runPlotting.plotFocus(run)),
     "acquisition": ("Acquisition", lambda run, jitter: runPlotting.plotAcquisition(run)),
@@ -166,7 +169,86 @@ def _table(frame: pd.DataFrame, fmt: str = "{:.2f}") -> list[str]:
     return lines
 
 
-def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) -> Path:
+#: The guide error's axes, as the key numbers name them: the two on the sky in quadrature first.
+AXES = (("sky", "ΔRA and ΔDec together"), ("ra", "ΔRA on the sky"), ("dec", "ΔDec"), ("inr", "ΔInR"))
+
+
+def keyNumbers(summary: dict, config: RunConfig | None = None) -> list[tuple[str, str, str]]:
+    """Return the run's key numbers as text, for the top of a report.
+
+    Parameters
+    ----------
+    summary : `dict`
+        From `pfs.drp.qa.guiders.runAnalysis.runSummary`.
+    config : `pfs.drp.qa.guiders.runAnalysis.RunConfig`, optional
+        The parameters the run was analyzed with.
+
+    Returns
+    -------
+    numbers : `list` [`tuple` [`str`, `str`, `str`]]
+        What it is, its value, and how it was measured.
+    """
+    config = config or RunConfig()
+    error, stars, loop = summary["guideError"], summary["matchedStars"], summary["guideLoop"]
+    fraction = summary["matchedFraction"]
+
+    def pair(axis: str, key: str) -> str:
+        return f"{error[axis][key]:.3f}″ (95%: {error[axis][key + '95']:.3f}″)"
+
+    settled = (
+        f"median over {summary['measuredVisits']} of {summary['scienceVisits']} science visits, from the AG "
+        "exposures taken with the shutters open"
+    )
+    return [
+        ("Cameras in use", ", ".join(summary["camerasInUse"]), "cameras with any detection in the run"),
+        *[
+            (f"Guide error, {name}", pair(axis, "size"), f"RMS of a visit's guide offsets; {settled}")
+            for axis, name in AXES
+        ],
+        *[
+            (f"Guide jitter, {name}", pair(axis, "jitter"), f"frame-to-frame; {settled}")
+            for axis, name in AXES
+        ],
+        (
+            "Star position, measured minus expected",
+            f"{summary['residualUm']['median']:.1f} µm = {summary['residualUm']['median'] / AG_PIXEL_UM:.2f} px "
+            f"(95%: {summary['residualUm']['p95']:.1f} µm)",
+            "distance of a good match from where the guider expected it; median over the science AG exposures "
+            "taken with the shutters open",
+        ),
+        (
+            "Designed guide stars matched",
+            f"{100 * fraction['median']:.0f}% (5% of visits: {100 * fraction['p5']:.0f}%, "
+            f"95%: {100 * fraction['p95']:.0f}%)",
+            f"of the design's guide stars on the cameras in use; median over {fraction['visits']} science visits",
+        ),
+        (
+            "Matched stars per AG exposure",
+            f"{stars['perExposure']:.0f} (5%: {stars['p5']:.0f}); "
+            + ", ".join(f"{name} {n:.0f}" for name, n in stars["perCamera"].items()),
+            "good matches, all cameras then each; median over science AG exposures with the shutters open",
+        ),
+        (
+            f"AG exposures with fewer than {config.minFitStars} matched stars",
+            f"{stars['underMinimumPct']:.2f}%",
+            "of science AG exposures",
+        ),
+        ("FWHM of matched stars", f"{summary['fwhm']:.2f}″", "median over cameras and AG exposures"),
+        (
+            "Guide offsets rejected / not written",
+            f"{loop['rejected']} / {loop['noOffset']}",
+            f"of {summary['exposures']} AG exposures",
+        ),
+    ]
+
+
+def writeReport(
+    run: AgRun,
+    outDir: Path,
+    title: str,
+    notes: str | None = None,
+    previous: tuple[str, AgRun] | None = None,
+) -> Path:
     """Write a run's report: Markdown, its figures (PNG) and its numbers (JSON).
 
     Parameters
@@ -179,6 +261,10 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
         The run's name, for the heading.
     notes : `str`, optional
         Markdown appended to the report.
+    previous : (`str`, `AgRun`), optional
+        The run before, by its name, to set this one against
+        (`runAnalysis.compareRuns`); without it the report has no such
+        section.
 
     Returns
     -------
@@ -186,16 +272,20 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
         The report.
     """
     outDir.mkdir(parents=True, exist_ok=True)
-    jitter = settledJitter(run)
+    jitter = visitGuideErrors(run)
     dropouts = findDropouts(run)
     clusters = findRejectionClusters(run)
     modelErrors = fitModelErrors(run)
     flags = findFlags(run, jitter, dropouts, clusters, modelErrors)
     groups = groupSummary(run)
     cameras = cameraSummary(run, clusters, modelErrors)
+    summary = runSummary(run, jitter)
+    caption = captions(run.config)
     for name, (_, plot) in FIGURES.items():
         plot(run, jitter).savefig(outDir / f"{name}.png", dpi=150)
-    for cid in CAMERA_ORDER:
+    runPlotting.plotFocalPlane(run, modelErrors).savefig(outDir / "focalPlane.png", dpi=150)
+    # A camera not in use has nothing to draw: its section says so.
+    for cid in run.inUse:
         runPlotting.plotCamera(run, cid, clusters, modelErrors).savefig(
             outDir / f"camera-AG{cid + 1}.png", dpi=150
         )
@@ -212,31 +302,53 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
         "Offsets in arcsec, ΔRA on the sky (ΔRA cos Dec). Times HST. "
         f"{describePeriod(run)}.",
         "",
+        "## Key numbers",
+        "",
+        "| | | |",
+        "|---|---|---|",
+        *[f"| {what} | {value} | {how} |" for what, value, how in keyNumbers(summary, config)],
+        "",
         "## Flags",
         "",
         *([f"- {flag.text}" for flag in flags] or ["- None."]),
         "",
     ]
+    if previous is not None:
+        both = {title: (run, jitter), previous[0]: (previous[1], visitGuideErrors(previous[1]))}
+        runPlotting.plotComparison(both).savefig(outDir / "comparison.png", dpi=150)
+        md += [
+            f"## Against {previous[0]}",
+            "",
+            *_table(compareRuns(both)),
+            "",
+            f"![{title} against {previous[0]}](comparison.png)",
+            "",
+            caption["comparison"],
+            "",
+        ]
     for name, (heading, _) in FIGURES.items():
-        md += [f"## {heading}", "", f"![{heading}]({name}.png)", ""]
+        md += [f"## {heading}", "", f"![{heading}]({name}.png)", "", caption[name], ""]
         if name == "cameraPresence":
-            md += ["### AG1/3/5 against AG2/4/6", "", *_table(groups), ""]
-        if name == "guiding":
+            md += ["### AG1/3/5 against AG2/4/6", "", GROUPS_NOTE, "", *_table(groups), ""]
+        if name == "guiding" and not run.frames.shutter.any():
             md += [
-                f"Settled: science visits' accepted guide offsets after their first {config.nSettle} guide frames, "
-                f"in visits with at least {config.minSettled} ({len(jitter)} visits). Jitter: the standard "
-                "deviation of consecutive differences / √2.",
+                "**No shutter times were read** (a fetch older than this check): run `fetch` again for each "
+                "visit's guide error, which is measured with the shutters open.",
                 "",
             ]
     md += [
         "## Cameras",
         "",
-        "In their two groups, AG1/3/5 then AG2/4/6. A rejected match is a detection paired with a guide star "
-        "but not counted as a good match; when a camera's position model is off, those far from where it fits "
-        "best go first, so they cluster on one side of its detector, always the same side. The position-model "
-        "error is fitted from the good matches' residuals (measured minus expected position, less the camera's "
-        "mean in each AG exposure, which the pointing moves together) across the detector; directions are on "
-        "the detector, 0° = +x, 90° = +y.",
+        "![The six detectors on the PFI](focalPlane.png)",
+        "",
+        caption["focalPlane"],
+        "",
+        "Then each camera, in their two groups, AG1/3/5 then AG2/4/6. A rejected match is a detection paired "
+        "with a guide star but not counted as a good match; when a camera's position model is off, those far "
+        "from where it fits best go first, so they cluster on one side of its detector, always the same side. "
+        "Directions are on the detector, 0° = +x, 90° = +y.",
+        "",
+        caption["camera"],
         "",
         *_table(cameras),
         "",
@@ -253,7 +365,8 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
     for cid in CAMERA_ORDER:
         own = [flag for flag in flags if flag.agc_camera_id == cid]
         md += [f"### AG{cid + 1}", "", *([f"- {flag.text}" for flag in own] or ["- No flags."]), ""]
-        md += [f"![AG{cid + 1}](camera-AG{cid + 1}.png)", ""]
+        if cid in run.inUse:
+            md += [f"![AG{cid + 1}](camera-AG{cid + 1}.png)", ""]
     md += ["## AG exposures", "", *_table(populations.rename_axis(None), "{:.0f}"), ""]
     if len(skipped):
         md += [
@@ -270,6 +383,7 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
     metrics = {
         "title": title,
         "period": describePeriod(run),
+        "summary": summary,
         "flags": [flag.__dict__ for flag in flags],
         "jitterMedian": {axis: float(jitter[axis].median()) for axis in ("ra", "dec", "inr")}
         if len(jitter)
@@ -283,7 +397,7 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
             .reset_index()
             .to_json(orient="records")
         ),
-        "modelErrors": json.loads(summariseModelErrors(run, modelErrors).to_json()),
+        "modelErrors": json.loads(summariseModelErrors(modelErrors).to_json()),
         "dropouts": json.loads(dropouts.to_json(orient="records", date_format="iso")),
     }
     (outDir / "metrics.json").write_text(json.dumps(metrics, indent=1) + "\n")
@@ -308,6 +422,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--mag-limit", type=float, default=20.0, help="bright guide stars, for fetch")
     parser.add_argument("--title", default=None, help="the report's heading (default: the period)")
     parser.add_argument("--notes", default=None, help="a Markdown file to append to the report")
+    parser.add_argument(
+        "--previous",
+        default="auto",
+        help="the period to set this run against, for report (default: the run before, if it was fetched; "
+        "none: no comparison)",
+    )
     parser.add_argument("--out", default=None, help="report directory (default: <data-dir>/<period>)")
     return parser
 
@@ -346,7 +466,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"{period.name}: no AG exposures were read")
     notes = Path(args.notes).read_text() if args.notes else None
     outDir = Path(args.out).expanduser() if args.out else dataDir / period.name
-    path = writeReport(run, outDir, args.title or period.name, notes)
+    earlier = previousRun(periods, period) if args.previous == "auto" else periods.get(args.previous)
+    if args.previous not in ("auto", "none") and earlier is None:
+        raise SystemExit(f"Unknown period {args.previous!r}; known: {', '.join(periods)}")
+    previous = None
+    if earlier is not None:
+        try:
+            # "run30" reads as "Run 30" beside the report's own title.
+            name = re.sub(r"^run(\d+)$", r"Run \1", earlier.name)
+            previous = (name, prepareRun(loadRun(earlier, dataDir)[0], RunConfig()))
+        except FileNotFoundError:
+            print(f"{earlier.name} was not fetched: no comparison with it (fetch it for one)")
+    path = writeReport(run, outDir, args.title or period.name, notes, previous)
     print(f"{period.name}: {describePeriod(run)}; read {stamp['fetchedAt']}")
     if stamp["missing"]:
         print(f"not fetched: {', '.join(stamp['missing'])} (run fetch again for the checks that need them)")

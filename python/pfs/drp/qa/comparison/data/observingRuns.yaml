@@ -1,6 +1,6 @@
 # Observing runs: the periods that comparison mode (PIPE2D-1929) gates.
 #
-# Times are HST. A night runs from noon to noon and is named by its evening's date; `nights` and
+# Times are HST. A night runs from 14:00 to 14:00 (00:00 UTC) and is named by its evening's date; `nights` and
 # `preRun` are inclusive ranges of nights. `preRun` holds calibrations taken for the run before
 # its first night.
 #
@@ -33,8 +33,8 @@ runs:
     preRun: ["2026-08-17", "2026-08-18"]
 
   - name: run31
-    # Under way (PIPE2D-1941). First science night 2026-10-30; the last night is provisional until the
-    # run ends (a period still under way is read up to now). preRun from the first master bias (152323,
-    # 2026-10-21 14:08 HST) through the bootstrap and IIS checks of 2026-10-29.
-    nights: ["2026-10-30", "2026-11-30"]
+    # First science night 2026-10-30, last night 2026-11-25 (its last visit, 157476, on the morning of 11-26).
+    # preRun from the first master bias (152323, 2026-10-21 14:08 HST) through the bootstrap and IIS checks of
+    # 2026-10-29.
+    nights: ["2026-10-30", "2026-11-25"]
     preRun: ["2026-10-21", "2026-10-29"]
