@@ -20,6 +20,11 @@ made, and earlier sections to the weekly tag alone.
     and the residual left there (`runAnalysis.detectorCells`), each camera's focus, and its FWHM on each half.
   - Per camera: designed guide stars matched by magnitude, and ics_agccActor's detection flags.
   - A legend on every panel.
+  - The run set against the one before it (`runAnalysis.compareRuns`, `nightsAgainst`,
+    `runPlotting.plotComparison`): key numbers side by side, and each night against the earlier run at the same
+    seeing. `report` does it when the earlier run was fetched too (`--previous`); `comparison.runs.previousRun`
+    says which run that is.
+  - `visitGuideErrors` gives each visit's `fwhm`; `queries.readAgRun` takes `tables=` to read some of them.
   - `queries.readAgRun` gains a `magnitudes` table, shutter times in `visits`, and the residual, disabled and
     flag counts in `cameras`.
 

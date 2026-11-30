@@ -106,6 +106,19 @@ def testReadAgRunBindsFlagValues(opdb):
     assert re.search(literal, "AS INTEGER)) & 1 AS right_half")
 
 
+def testReadAgRunReadsOnlyTheTablesAskedFor(opdb):
+    """A caller that needs no position model leaves out the grid, the largest read."""
+    start, end = datetime.datetime(2026, 9, 1, 12), datetime.datetime(2026, 9, 3, 12)
+    wanted = [name for name in AG_RUN_TABLES if name != "grid"]
+    tables = readAgRun(opdb, start, end, tables=wanted)
+
+    assert list(tables) == wanted and len(opdb.calls) == len(wanted)
+    # Negative control: asked for nothing in particular, it reads them all; a name it does not know is refused.
+    assert "grid" in readAgRun(opdb, start, end)
+    with pytest.raises(ValueError, match="Unknown tables"):
+        readAgRun(opdb, start, end, tables=["grid", "spots"])
+
+
 def testReadAgRunNeedsOpdb():
     with pytest.raises(TypeError):
         readAgRun(object(), datetime.datetime(2026, 9, 1), datetime.datetime(2026, 9, 2))
@@ -121,6 +134,7 @@ def testPlots(makeAgRunTables):
         "focus": runPlotting.plotFocus(run),
         "acquisition": runPlotting.plotAcquisition(run),
         "focalPlane": runPlotting.plotFocalPlane(run, modelErrors),
+        "comparison": runPlotting.plotComparison({"this run": (run, jitter), "the last": (run, jitter)}),
         **{f"AG{cid + 1}": runPlotting.plotCamera(run, cid, clusters, modelErrors) for cid in range(6)},
     }
     assert all(isinstance(fig, Figure) for fig in figures.values())
@@ -193,7 +207,7 @@ def testCaptionsCoverEveryFigureAndFollowTheConfiguration():
     config = RunConfig(minOpenFrames=77, minDesignStars=44, maxCorrection=8.5)
     captions, default = runPlotting.captions(config), runPlotting.captions()
 
-    assert set(captions) == {*FIGURES, "focalPlane", "camera"} == set(default)
+    assert set(captions) == {*FIGURES, "comparison", "focalPlane", "camera"} == set(default)
     # The numbers a caption quotes are the configuration's.
     assert "77" in captions["guiding"]
     assert "44" in captions["cameraPresence"] and "8.5" in captions["acquisition"]
@@ -328,6 +342,33 @@ def testReportCommand(opdb, tmp_path):
     assert set(metrics["summary"]["guideError"]) == {"ra", "dec", "inr", "sky"}
     assert set(metrics["groups"]) == {"AG1/3/5", "AG2/4/6"}
     assert set(metrics["cameras"]) == {f"AG{n}" for n in range(1, 7)}
+
+
+def testReportSetsTheRunAgainstTheOneBefore(FakeOpDB, makeAgRunTables, tmp_path):
+    """With the run before fetched too, the report has a section against it; without, it has none."""
+    runs = tmp_path / "runs.yaml"
+    runs.write_text(
+        'runs:\n  - name: run7\n    nights: ["2026-08-01", "2026-08-02"]\n'
+        '  - name: runX\n    nights: ["2026-09-01", "2026-09-02"]\n'
+    )
+    opdb = FakeOpDB(makeAgRunTables(), patterns=RUN_QUERIES)
+    fetchRun(opdb, PERIOD, tmp_path, now=datetime.datetime(2026, 10, 1))
+    command = ["report", "--period", "runX", "--runs", str(runs), "--data-dir", str(tmp_path)]
+
+    assert main(command) == 0
+    # Negative control: the run before was not fetched, so there is nothing to set this one against.
+    assert "comparison.png" not in (tmp_path / "runX" / "report.md").read_text()
+    assert not (tmp_path / "runX" / "comparison.png").exists()
+
+    earlier = Period("run7", "run7", datetime.date(2026, 8, 1), datetime.date(2026, 8, 2))
+    fetchRun(opdb, earlier, tmp_path, now=datetime.datetime(2026, 10, 1))
+    assert main(command) == 0
+    report = (tmp_path / "runX" / "report.md").read_text()
+    assert "## Against Run 7" in report and "(comparison.png)" in report
+    assert (tmp_path / "runX" / "comparison.png").stat().st_size > 0
+    # Asked not to, it is left out again.
+    assert main([*command, "--previous", "none"]) == 0
+    assert "comparison.png" not in (tmp_path / "runX" / "report.md").read_text()
 
 
 def testReportLeavesOutTheFigureOfACameraNotInUse(FakeOpDB, makeAgRunTables, tmp_path):

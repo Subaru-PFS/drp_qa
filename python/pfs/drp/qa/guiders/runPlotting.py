@@ -23,10 +23,11 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch, Polygon, Rectangle
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, NullFormatter, ScalarFormatter
 
 from pfs.drp.qa.guiders.queries import AG_GRID_CELL_PIX, AG_RIGHT_EDGE_PIX
 from pfs.drp.qa.guiders.runAnalysis import (
+    AGAINST,
     CAMERA_GROUPS,
     DETECTION_FLAG_COLUMNS,
     MODEL_PARTS,
@@ -39,7 +40,9 @@ from pfs.drp.qa.guiders.runAnalysis import (
     isRejectedOffset,
     magnitudeSummary,
     nightPosition,
+    nightsAgainst,
     onSkyRa,
+    seeingRelation,
     stateShares,
     summariseModelErrors,
 )
@@ -49,12 +52,14 @@ __all__ = [
     "AG_PIXEL_UM",
     "CAMERA_FIGURE_IN",
     "CAMERA_ORDER",
+    "COMPARISON_FIGURE_IN",
     "FOCAL_PLANE_FIGURE_IN",
     "GROUPS_NOTE",
     "captions",
     "plotAcquisition",
     "plotCamera",
     "plotCameraPresence",
+    "plotComparison",
     "plotFocalPlane",
     "plotFocus",
     "plotGuiding",
@@ -76,6 +81,7 @@ EMPTY = "#ecebe8"  # an empty heatmap cell
 #: The sizes of `plotCamera`'s and `plotFocalPlane`'s figures (inches).
 CAMERA_FIGURE_IN = (14.5, 6.4)
 FOCAL_PLANE_FIGURE_IN = (13.0, 8.6)
+COMPARISON_FIGURE_IN = (13.0, 4.4)
 
 #: On the detector map of `plotFocalPlane`: the top of the color scale (% of paired detections rejected), the good
 #: matches a cell needs for its residual to be drawn, and the length of an arrow (detector pixels per µm).
@@ -151,6 +157,18 @@ def captions(config: RunConfig | None = None) -> dict[str, str]:
             "The first guide offset of each convergence visit (the move to a new design): the pointing error "
             f"the guider found on arriving at a field. Dashed: the guider's max_correction, ±{config.maxCorrection:g}″; "
             "an offset beyond it is rejected."
+        ),
+        "comparison": (
+            "This run against the one before. The table sets their key numbers side by side. The seeing "
+            "decides most of a guide error, so two runs' medians say as much about their weather as about "
+            "their guiding: the figure takes the seeing out. Left: each science visit's guide error on the "
+            "sky against the FWHM of its matched stars, for both runs, with the line fitted to each. Right: "
+            "each night of this run against the earlier run's line, as the median over its visits of how "
+            "far above or below they sit at their own seeing, for the guide error, its frame-to-frame "
+            "jitter and the stars' position residual. The band is where the earlier run's own nights fall "
+            "about its line (the middle two thirds of them): a night inside it guided as that run did. The "
+            "stars' residual is what the guider measures each star to; when it stays level while the guide "
+            "error rises, the pointing moved more and the stars were measured as well as before."
         ),
         "focalPlane": (
             "The six detectors where they sit on the PFI, each enlarged, over the whole run. Left, the "
@@ -737,6 +755,87 @@ def plotFocalPlane(run: AgRun, modelErrors: pd.DataFrame) -> Figure:
         ha="left",
         fontsize=9.5,
     )
+    return fig
+
+
+def plotComparison(runs: dict[str, tuple[AgRun, pd.DataFrame]]) -> Figure:
+    """Plot a run's guide error against an earlier run's, with the seeing taken out.
+
+    Parameters
+    ----------
+    runs : `dict` [`str`, (`AgRun`, `pandas.DataFrame`)]
+        The run and then the earlier one, each by its name with its
+        `runAnalysis.visitGuideErrors`, as `runAnalysis.compareRuns` takes.
+
+    Returns
+    -------
+    fig : `matplotlib.figure.Figure`
+        Left, each science visit's guide error on the sky against the FWHM
+        of its matched stars, for both runs, with each run's fitted relation
+        (`runAnalysis.seeingRelation`). Right, each night of the run
+        against the earlier run at the same seeing
+        (`runAnalysis.nightsAgainst`), with the earlier run's own nights as
+        a band.
+    """
+    (name, (run, errors)), (earlier, (_, reference)) = list(runs.items())[:2]
+    fig = _figure(*COMPARISON_FIGURE_IN)
+    grid = fig.add_gridspec(1, 2, width_ratios=[1, 1.6])
+
+    ax = fig.add_subplot(grid[0])
+    # The earlier run has fewer visits and is drawn over the run's, or it would be hidden under them.
+    for label, visits, color, order in ((name, errors, "C0", 1), (earlier, reference, INK, 2)):
+        values = AGAINST["error"](visits)
+        ax.scatter(
+            visits.fwhm, values, s=6, color=color, lw=0, alpha=0.5, zorder=order, label=f"{label}, a visit"
+        )
+        relation = seeingRelation(visits)
+        if relation:
+            fwhm = np.array([0.45, 2.0])
+            ax.plot(
+                fwhm,
+                relation[0] * fwhm ** relation[1],
+                color=color,
+                lw=1.6,
+                ls="--" if color == INK else "-",
+                zorder=3,
+                label=f"{label}: {relation[0]:.3f}″ at 1″ of seeing",
+            )
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(0.45, 2.0)
+    ax.set_ylim(0.03, 1.0)
+    for axis in (ax.xaxis, ax.yaxis):
+        axis.set_major_formatter(ScalarFormatter())
+        axis.set_minor_formatter(NullFormatter())
+    ax.set_xticks([0.5, 0.7, 1.0, 1.5, 2.0])
+    ax.set_yticks([0.03, 0.05, 0.1, 0.2, 0.5, 1.0])
+    ax.set_xlabel("FWHM of the visit's matched stars (″)", fontsize=8)
+    ax.set_ylabel("guide error on the sky (″)", fontsize=8)
+    ax.set_title("Guide error against seeing", loc="left", fontsize=9)
+    _legend(ax, loc="upper left", markerscale=2)
+
+    ax = fig.add_subplot(grid[1])
+    nights = run.plottedNights
+    position = {night: i + 0.5 for i, night in enumerate(nights)}
+    against = nightsAgainst(errors, reference)
+    against = against[against.night.isin(nights)]
+    own = nightsAgainst(reference, reference).error_pct.dropna()
+    if len(own) >= 3:
+        low, high = np.percentile(own, [16, 84])
+        ax.axhspan(low, high, color=EMPTY, zorder=0, label=f"{earlier}'s own nights (middle two thirds)")
+    x = np.array([position[night] for night in against.night])
+    ax.bar(x, against.error_pct, width=0.6, color=INK, label="guide error", zorder=2)
+    ax.plot(x, against.jitter_pct, "o", ms=4.5, color="C1", label="frame-to-frame jitter", zorder=3)
+    ax.plot(x, against.residual_pct, "D", ms=3.5, color="C2", label="stars' position residual", zorder=3)
+    ax.axhline(0, color=INK, lw=0.8)
+    ax.set_ylabel(f"% above {earlier} at the same seeing", fontsize=8)
+    ax.set_title(f"{name}, night by night, against {earlier} at the same seeing", loc="left", fontsize=9)
+    _legend(ax, loc="upper left", ncol=2)
+    limit = max(
+        60.0, 1.25 * float(np.nanmax(np.abs(against[["error_pct", "jitter_pct"]].to_numpy(float)), initial=0))
+    )
+    ax.set_ylim(-limit * 0.75, limit * 1.3)
+    _nightAxis(ax, nights, rotate=True)
     return fig
 
 

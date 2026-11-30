@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from pfs.drp.qa.comparison.runs import loadPeriods, nightOf, periodOf
+from pfs.drp.qa.comparison.runs import loadPeriods, nightOf, periodOf, previousRun
 
 
 def testPackagedTableLoads():
@@ -47,6 +47,15 @@ def testNightRollsOverAtMidnightUtc():
     # Negative control: with a noon start, an exposure at 13:00 took the next night, and the UTC date of the one before.
     noon = (hst - pd.Timedelta(hours=12)).dt.date
     assert noon[3] == datetime.date(2026, 7, 24) and utc[3] != noon[3] + datetime.timedelta(days=1)
+
+
+def testPreviousRun(periods):
+    """The run before a run, or before its pre-run, is the last run that ended before it began."""
+    assert previousRun(periods, periods["run2"]) == periods["run1"]
+    assert previousRun(periods, periods["run2-pre"]) == periods["run1"]
+    # Negative control: a run's own pre-run is not the run before it, and the first run has none.
+    assert previousRun(periods, periods["run2"]) != periods["run2-pre"]
+    assert previousRun(periods, periods["run1"]) is None
 
 
 def testPeriodBoundaries(periods):

@@ -27,6 +27,7 @@ __all__ = [
     "loadPeriods",
     "nightOf",
     "periodOf",
+    "previousRun",
 ]
 
 #: The hour (HST) at which a night begins: 00:00 UTC, when the date of the raw files' names changes. The
@@ -73,6 +74,29 @@ class Period:
 
     def __contains__(self, when: datetime.datetime) -> bool:
         return self.start <= when < self.end
+
+
+def previousRun(periods: dict[str, Period], period: Period) -> Period | None:
+    """Return the run before ``period``'s: the latest run (not a pre-run) that ended before it began.
+
+    Parameters
+    ----------
+    periods : `dict` [`str`, `Period`]
+        From `loadPeriods`.
+    period : `Period`
+        A run, or its pre-run.
+
+    Returns
+    -------
+    previous : `Period` or `None`
+        None for the first run of the table.
+    """
+    earlier = [
+        other
+        for other in periods.values()
+        if not other.isPreRun and other.run != period.run and other.lastNight < period.firstNight
+    ]
+    return max(earlier, key=lambda other: other.lastNight, default=None)
 
 
 def defaultRunsPath() -> Path:

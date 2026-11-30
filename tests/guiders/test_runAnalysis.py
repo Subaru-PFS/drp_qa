@@ -13,6 +13,7 @@ from pfs.drp.qa.guiders.runAnalysis import (
     _toDetectorAxes,
     cameraFocus,
     cameraSummary,
+    compareRuns,
     describePeriod,
     detectionFlagShares,
     detectorCells,
@@ -24,9 +25,11 @@ from pfs.drp.qa.guiders.runAnalysis import (
     isRejectedOffset,
     magnitudeSummary,
     nightPosition,
+    nightsAgainst,
     onSkyRa,
     prepareRun,
     runSummary,
+    seeingRelation,
     stateShares,
     summariseModelErrors,
     visitGuideErrors,
@@ -491,6 +494,58 @@ def testCameraChecksUsePlottedNightsOnly(makeAgRunTables):
 
 def _flags(run):
     return findFlags(run, visitGuideErrors(run), findDropouts(run))
+
+
+def _withSeeing(tables, seeing, guiding=1.0):
+    """Give each night of a synthetic run a seeing (a factor on its stars' size), and guiding that goes with it.
+
+    The guide offsets are scaled by the night's seeing times ``guiding``: a run that guides as another
+    does at the same seeing has ``guiding`` 1.
+    """
+    exposures, cameras = tables["exposures"], tables["cameras"]
+    night = exposures.taken_at.dt.normalize()
+    factor = night.map(dict(zip(sorted(night.unique()), seeing, strict=True)))
+    for column in ("guide_delta_ra", "guide_delta_dec"):
+        exposures[column] = exposures[column] * factor * guiding
+    byExposure = dict(zip(exposures.agc_exposure_id, factor, strict=True))
+    cameras["sigma_pix"] = cameras.sigma_pix * cameras.agc_exposure_id.map(byExposure)
+    return tables
+
+
+def testRunsAreComparedAtTheSameSeeing(makeAgRunTables):
+    """A run with worse seeing but the same guiding reads as level with the other; one that guides worse does not."""
+    reference = prepareRun(_withSeeing(makeAgRunTables(nNights=3, nVisits=10), [1.0, 1.5, 2.0]))
+    sameGuiding = prepareRun(_withSeeing(makeAgRunTables(nNights=2, nVisits=10), [2.0, 2.0]))
+    worseGuiding = prepareRun(_withSeeing(makeAgRunTables(nNights=2, nVisits=10), [2.0, 2.0], guiding=1.5))
+    errors = {name: visitGuideErrors(run) for name, run in (("ref", reference), ("same", sameGuiding))}
+    worse = visitGuideErrors(worseGuiding)
+
+    slope = seeingRelation(errors["ref"])[1]
+    assert slope == pytest.approx(1.0, abs=0.1)
+    same, apart = nightsAgainst(errors["same"], errors["ref"]), nightsAgainst(worse, errors["ref"])
+    assert list(same.columns) == ["night", "visits", "fwhm", "error_pct", "jitter_pct", "residual_pct"]
+    assert (same.error_pct.abs() < 12).all() and (same.jitter_pct.abs() < 12).all()
+    assert apart.error_pct.between(35, 65).all() and apart.jitter_pct.between(35, 65).all()
+    # Negative control: without the seeing taken out, the run that guides the same reads a third worse.
+    medians = [np.hypot(e.ra_size, e.dec_size).median() for e in errors.values()]
+    assert medians[1] / medians[0] > 1.25
+    # Negative control: the stars are measured as well in the run that guides worse; only its pointing moved.
+    assert (apart.residual_pct.abs() < 12).all()
+
+    table = compareRuns({"same": (sameGuiding, errors["same"]), "ref": (reference, errors["ref"])})
+    assert list(table.columns) == ["same", "ref"]
+    against = table.loc["guide error at the same seeing, against ref (%)"]
+    assert abs(float(against["same"])) < 12 and float(against["ref"]) == 0
+
+
+def testSeeingRelationNeedsVisits(makeAgRunTables):
+    """A run with too few visits gives no relation, and a night set against it has no value."""
+    few = visitGuideErrors(prepareRun(makeAgRunTables(nNights=1, nVisits=4)))
+    many = visitGuideErrors(prepareRun(makeAgRunTables(nNights=3, nVisits=10)))
+
+    assert seeingRelation(few) is None and nightsAgainst(many, few).error_pct.isna().all()
+    # Negative control: with enough visits there is one, flat when every visit has the same seeing.
+    assert seeingRelation(many)[1] == 0.0 and nightsAgainst(many, many).error_pct.abs().max() < 12
 
 
 def testCameraNotInUse(makeAgRunTables):

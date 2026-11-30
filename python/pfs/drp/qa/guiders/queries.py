@@ -908,7 +908,11 @@ AG_MAGNITUDE_BIN = 0.5
 
 
 def readAgRun(
-    opdb, start: datetime.datetime, end: datetime.datetime, magLimit: float = 20.0
+    opdb,
+    start: datetime.datetime,
+    end: datetime.datetime,
+    magLimit: float = 20.0,
+    tables: Iterable[str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Read what an end-of-run AG report needs about every AG exposure in a period.
 
@@ -925,6 +929,10 @@ def readAgRun(
         ``end`` exclusive.
     magLimit : `float`
         Guide stars brighter than this count in ``designStars.n_bright``.
+    tables : iterable of `str`, optional
+        The tables to read, of `AG_RUN_TABLES` (default: all). The ``grid``
+        is the largest by far, and a caller that fits no position model can
+        leave it out.
 
     Returns
     -------
@@ -980,8 +988,13 @@ def readAgRun(
     """
     _checkOpdb(opdb)
     params = {"start": start, "end": end}
+    wanted = set(AG_RUN_TABLES if tables is None else tables)
+    if wanted - set(AG_RUN_TABLES):
+        raise ValueError(f"Unknown tables {sorted(wanted - set(AG_RUN_TABLES))}; known: {AG_RUN_TABLES}")
     tables = {}
     for name, sql in _AG_RUN_SQL.items():
+        if name not in wanted:
+            continue
         bound = {
             "designStars": {**params, "magLimit": float(magLimit)},
             "cameras": {**params, **AG_RUN_FLAGS, **MOMENT_SCALE_PARAMS, **_CAMERAS_PARAMS},

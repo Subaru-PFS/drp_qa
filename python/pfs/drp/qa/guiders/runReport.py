@@ -16,6 +16,7 @@ The report holds science visit IDs and guiding statistics, so it stays local.
 import argparse
 import datetime
 import json
+import re
 import zoneinfo
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,13 +24,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pfs.drp.qa.comparison.runs import Period, loadPeriods
+from pfs.drp.qa.comparison.runs import Period, loadPeriods, previousRun
 from pfs.drp.qa.guiders import runPlotting
 from pfs.drp.qa.guiders.queries import AG_RUN_TABLES
 from pfs.drp.qa.guiders.runAnalysis import (
     AgRun,
     RunConfig,
     cameraSummary,
+    compareRuns,
     describePeriod,
     findDropouts,
     findFlags,
@@ -240,7 +242,13 @@ def keyNumbers(summary: dict, config: RunConfig | None = None) -> list[tuple[str
     ]
 
 
-def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) -> Path:
+def writeReport(
+    run: AgRun,
+    outDir: Path,
+    title: str,
+    notes: str | None = None,
+    previous: tuple[str, AgRun] | None = None,
+) -> Path:
     """Write a run's report: Markdown, its figures (PNG) and its numbers (JSON).
 
     Parameters
@@ -253,6 +261,10 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
         The run's name, for the heading.
     notes : `str`, optional
         Markdown appended to the report.
+    previous : (`str`, `AgRun`), optional
+        The run before, by its name, to set this one against
+        (`runAnalysis.compareRuns`); without it the report has no such
+        section.
 
     Returns
     -------
@@ -301,6 +313,19 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
         *([f"- {flag.text}" for flag in flags] or ["- None."]),
         "",
     ]
+    if previous is not None:
+        both = {title: (run, jitter), previous[0]: (previous[1], visitGuideErrors(previous[1]))}
+        runPlotting.plotComparison(both).savefig(outDir / "comparison.png", dpi=150)
+        md += [
+            f"## Against {previous[0]}",
+            "",
+            *_table(compareRuns(both)),
+            "",
+            f"![{title} against {previous[0]}](comparison.png)",
+            "",
+            caption["comparison"],
+            "",
+        ]
     for name, (heading, _) in FIGURES.items():
         md += [f"## {heading}", "", f"![{heading}]({name}.png)", "", caption[name], ""]
         if name == "cameraPresence":
@@ -397,6 +422,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--mag-limit", type=float, default=20.0, help="bright guide stars, for fetch")
     parser.add_argument("--title", default=None, help="the report's heading (default: the period)")
     parser.add_argument("--notes", default=None, help="a Markdown file to append to the report")
+    parser.add_argument(
+        "--previous",
+        default="auto",
+        help="the period to set this run against, for report (default: the run before, if it was fetched; "
+        "none: no comparison)",
+    )
     parser.add_argument("--out", default=None, help="report directory (default: <data-dir>/<period>)")
     return parser
 
@@ -435,7 +466,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"{period.name}: no AG exposures were read")
     notes = Path(args.notes).read_text() if args.notes else None
     outDir = Path(args.out).expanduser() if args.out else dataDir / period.name
-    path = writeReport(run, outDir, args.title or period.name, notes)
+    earlier = previousRun(periods, period) if args.previous == "auto" else periods.get(args.previous)
+    if args.previous not in ("auto", "none") and earlier is None:
+        raise SystemExit(f"Unknown period {args.previous!r}; known: {', '.join(periods)}")
+    previous = None
+    if earlier is not None:
+        try:
+            # "run30" reads as "Run 30" beside the report's own title.
+            name = re.sub(r"^run(\d+)$", r"Run \1", earlier.name)
+            previous = (name, prepareRun(loadRun(earlier, dataDir)[0], RunConfig()))
+        except FileNotFoundError:
+            print(f"{earlier.name} was not fetched: no comparison with it (fetch it for one)")
+    path = writeReport(run, outDir, args.title or period.name, notes, previous)
     print(f"{period.name}: {describePeriod(run)}; read {stamp['fetchedAt']}")
     if stamp["missing"]:
         print(f"not fetched: {', '.join(stamp['missing'])} (run fetch again for the checks that need them)")

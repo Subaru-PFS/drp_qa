@@ -26,6 +26,7 @@ from pfs.utils.coordinates.coordinates import det2dp
 from pfs.utils.datamodel.ag import GuideOffsetFlag
 
 __all__ = [
+    "AGAINST",
     "CAMERA_GROUPS",
     "DETECTION_FLAG_COLUMNS",
     "JUDGED_STATES",
@@ -37,6 +38,7 @@ __all__ = [
     "RunConfig",
     "cameraFocus",
     "cameraSummary",
+    "compareRuns",
     "describePeriod",
     "detectionFlagShares",
     "detectorCells",
@@ -49,9 +51,11 @@ __all__ = [
     "magnitudeSummary",
     "nightOf",
     "nightPosition",
+    "nightsAgainst",
     "onSkyRa",
     "prepareRun",
     "runSummary",
+    "seeingRelation",
     "stateShares",
     "summariseModelErrors",
     "visitGuideErrors",
@@ -468,9 +472,10 @@ def visitGuideErrors(run: AgRun) -> pd.DataFrame:
         first such frame), ``n_frames``, ``n_good`` and ``n_cams`` (median
         over its frames), ``full`` (stars were matched on every camera in
         use), the jitter ``ra`` (on the sky), ``dec`` and ``inr`` (arcsec),
-        the size ``ra_size``, ``dec_size`` and ``inr_size`` (arcsec), and
+        the size ``ra_size``, ``dec_size`` and ``inr_size`` (arcsec),
         ``residual_um`` (the median distance of its good matches from where
-        the guider expected them).
+        the guider expected them) and ``fwhm`` (the median FWHM of its
+        matched stars, arcsec: the seeing it was taken in).
     """
     config = run.config
     frames = run.frames[
@@ -479,6 +484,7 @@ def visitGuideErrors(run: AgRun) -> pd.DataFrame:
         & run.frames["mask"].eq(int(GuideOffsetFlag.OK))
     ].copy()
     frames["ra"] = onSkyRa(frames)
+    frames["fwhm"] = frames.agc_exposure_id.map(run.cameras.groupby("agc_exposure_id").fwhm.median())
 
     def jitter(values: pd.Series) -> float:
         differences = np.diff(values.to_numpy(float))
@@ -507,6 +513,7 @@ def visitGuideErrors(run: AgRun) -> pd.DataFrame:
         "dec_size",
         "inr_size",
         "residual_um",
+        "fwhm",
     ]
     rows = []
     for visit, group in frames.groupby("pfs_visit_id"):
@@ -529,9 +536,151 @@ def visitGuideErrors(run: AgRun) -> pd.DataFrame:
                 size(group.guide_delta_dec),
                 size(group.guide_delta_insrot),
                 group.residual_um.median(),
+                group.fwhm.median(),
             ]
         )
     return pd.DataFrame(rows, columns=columns).astype({"full": bool})
+
+
+#: What one run is set against another in, at the same seeing (`nightsAgainst`), and how each is read from a
+#: visit of `visitGuideErrors`: the guide error and its jitter on the sky, and the stars' position residual.
+AGAINST = {
+    "error": lambda errors: np.hypot(errors.ra_size, errors.dec_size),
+    "jitter": lambda errors: np.hypot(errors.ra, errors.dec),
+    "residual": lambda errors: errors.residual_um,
+}
+
+#: The visits a run needs for its guide error to be fitted against its seeing.
+MIN_RELATION_VISITS = 20
+
+
+def seeingRelation(errors: pd.DataFrame, quantity: str = "error") -> tuple[float, float] | None:
+    """Fit how a run's guide error goes with its seeing: ``value = a FWHM^b``.
+
+    Parameters
+    ----------
+    errors : `pandas.DataFrame`
+        From `visitGuideErrors`.
+    quantity : `str`
+        One of `AGAINST`.
+
+    Returns
+    -------
+    relation : `tuple` [`float`, `float`] or `None`
+        ``a`` (the value at a FWHM of 1 arcsec) and ``b``: the slope by
+        least squares in the logarithms, and the line then placed so that
+        half the visits are above it, as a median is. None with fewer than
+        `MIN_RELATION_VISITS` visits to fit.
+    """
+    values, fwhm = AGAINST[quantity](errors).to_numpy(float), errors.fwhm.to_numpy(float)
+    use = np.isfinite(values) & np.isfinite(fwhm) & (values > 0) & (fwhm > 0)
+    if use.sum() < MIN_RELATION_VISITS:
+        return None
+    # With every visit at one seeing there is no slope to fit: the relation is the run's median.
+    spread = np.ptp(np.log(fwhm[use])) > 1e-6
+    slope = np.polyfit(np.log(fwhm[use]), np.log(values[use]), 1)[0] if spread else 0.0
+    # A few visits far above the rest pull a least-squares line up; the run is compared by its medians.
+    intercept = np.median(np.log(values[use]) - slope * np.log(fwhm[use]))
+    return float(np.exp(intercept)), float(slope)
+
+
+def nightsAgainst(errors: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """Set each night of a run against another run at the same seeing.
+
+    The seeing decides most of a guide error, so two runs' medians say as
+    much about their weather as about their guiding. Here each visit is
+    divided by what the reference run had at that visit's seeing
+    (`seeingRelation`), and a night is the median of its visits.
+
+    Parameters
+    ----------
+    errors, reference : `pandas.DataFrame`
+        The run's visits and the reference run's, from `visitGuideErrors`.
+
+    Returns
+    -------
+    nights : `pandas.DataFrame`
+        One row per night of ``errors``: ``night``, ``visits``, ``fwhm``
+        (median), and for each of `AGAINST` ``<quantity>_pct``, how far the
+        night's visits sit above (positive) or below the reference at the
+        same seeing, in percent. A quantity the reference has too few
+        visits to fit is NaN.
+    """
+    columns = ["night", "visits", "fwhm", *(f"{quantity}_pct" for quantity in AGAINST)]
+    if errors.empty:
+        return pd.DataFrame(columns=columns)
+    table = pd.DataFrame({"night": errors.night, "fwhm": errors.fwhm})
+    for quantity, read in AGAINST.items():
+        relation = seeingRelation(reference, quantity)
+        expected = relation[0] * errors.fwhm ** relation[1] if relation else np.nan
+        table[f"{quantity}_pct"] = 100 * (read(errors) / expected - 1)
+    nights = table.groupby("night").median()
+    nights.insert(0, "visits", table.groupby("night").size())
+    return nights.reset_index()[columns]
+
+
+def compareRuns(runs: dict[str, tuple[AgRun, pd.DataFrame]]) -> pd.DataFrame:
+    """Set the key numbers of two or more runs side by side.
+
+    Parameters
+    ----------
+    runs : `dict` [`str`, (`AgRun`, `pandas.DataFrame`)]
+        Each run by its name, with its `visitGuideErrors`; the first is the
+        one the others are a reference for.
+
+    Returns
+    -------
+    comparison : `pandas.DataFrame`
+        One column per run, one row per quantity, as text ready to show:
+        the `runSummary` numbers both runs have, the share of visits with
+        stars matched on fewer cameras than were in use, the first guide
+        offset on arriving at a field, and each run's guide error and
+        jitter at the same seeing against the first run's reference (the
+        second run, `nightsAgainst`).
+    """
+    names = list(runs)
+    reference = runs[names[1]][1] if len(names) > 1 else None
+    columns = {}
+    for name, (run, errors) in runs.items():
+        summary = runSummary(run, errors)
+        sky, exposures = summary["guideError"]["sky"], max(summary["exposures"], 1)
+        frames = run.frames[run.frames.night.isin(run.plottedNights)]
+        arrivals = frames[frames.population.eq("convergence") & frames["mask"].notna()]
+        arrivals = arrivals.groupby("pfs_visit_id").head(1)
+        arrival = np.hypot(onSkyRa(arrivals), arrivals.guide_delta_dec).median() if len(arrivals) else np.nan
+        fewer = 100 * (~errors.full.astype(bool)).mean() if len(errors) else np.nan
+        against = dict.fromkeys(AGAINST, np.nan)
+        if reference is not None and len(errors):
+            for quantity, read in AGAINST.items():
+                relation = seeingRelation(reference, quantity)
+                if relation:
+                    ratio = read(errors) / (relation[0] * errors.fwhm ** relation[1])
+                    against[quantity] = 100 * (float(ratio.median()) - 1)
+
+        def text(value: float, form: str) -> str:
+            return form.format(value) if value is not None and np.isfinite(value) else "–"
+
+        columns[name] = {
+            "nights with AG exposures": f"{summary['nights']}",
+            "science visits (measured)": f"{summary['scienceVisits']:,} ({summary['measuredVisits']:,})",
+            "cameras in use": f"{len(summary['camerasInUse'])}",
+            "guide error on the sky (″)": text(sky["size"], "{:.3f}"),
+            "95% of visits under (″)": text(sky["size95"], "{:.2f}"),
+            "frame-to-frame jitter (″)": text(sky["jitter"], "{:.3f}"),
+            "ΔInR (″)": text(summary["guideError"]["inr"]["size"], "{:.1f}"),
+            "FWHM of matched stars (″)": text(summary["fwhm"], "{:.2f}"),
+            f"guide error at the same seeing, against {names[-1]} (%)": text(against["error"], "{:+.0f}"),
+            f"jitter at the same seeing, against {names[-1]} (%)": text(against["jitter"], "{:+.0f}"),
+            "star position residual (µm)": text(summary["residualUm"]["median"], "{:.1f}"),
+            "stars matched per AG exposure": text(summary["matchedStars"]["perExposure"], "{:.0f}"),
+            "designed guide stars matched (%)": text(100 * summary["matchedFraction"]["median"], "{:.0f}"),
+            "visits with stars on fewer cameras than in use (%)": text(fewer, "{:.0f}"),
+            "guide offsets rejected (% of AG exposures)": text(
+                100 * summary["guideLoop"]["rejected"] / exposures, "{:.2f}"
+            ),
+            "first offset on arriving at a field (″)": text(arrival, "{:.1f}"),
+        }
+    return pd.DataFrame(columns)
 
 
 def findDropouts(run: AgRun) -> pd.DataFrame:
