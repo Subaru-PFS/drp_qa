@@ -686,7 +686,13 @@ def plotFocalPlane(run: AgRun, modelErrors: pd.DataFrame) -> Figure:
         ax,
         zoom,
         lambda cid: f"AG{cid + 1}\n"
-        + (f"{focus[cid]:+.0f}" if cid in run.inUse and cid in focus else "not in use"),
+        + (
+            "not in use"
+            if cid not in run.inUse
+            else f"{focus[cid]:+.0f}"
+            if np.isfinite(focus.get(cid, np.nan))
+            else "–"
+        ),
         1.7,
     )
     _focalPlaneAxes(ax, "Focus minus the cameras' median (µm)", 500)

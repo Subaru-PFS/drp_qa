@@ -39,8 +39,8 @@ made, and earlier sections to the weekly tag alone.
     apart.
   - A camera's position-model error is three numbers (`runAnalysis.MODEL_PARTS`): the slope of its residuals
     along detector x and along y, and the step between its detector's halves. Each is flagged on its own;
-    `fitModelErrors` no longer returns `error_um`, `angle_deg` and `ratio`, and `RunConfig.isotropicRatio` is
-    gone.
+    `fitModelErrors` no longer returns `error_um`, `angle_deg` and `ratio`, `summariseModelErrors` takes the
+    fit alone and returns the three, and `RunConfig.isotropicRatio` and `axialMean` are gone.
   - The per-camera figure has seven panels; FWHM per half moved to the PFI figure.
   - Run `fetch` again: an older fetch lacks the new tables and columns.
 

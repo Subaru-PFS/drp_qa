@@ -155,9 +155,11 @@ def testReadAgcDataNullTelStatus(makeOpdb, monkeypatch):
 
 def testAgcDataFlagsFallback():
     """NULL agc_data.flags get the RIGHT bit from the centroid, as ics_agActor reads them."""
-    assert "COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= 511.5 + 24 AS INTEGER))" in (
+    assert "COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= 535.5 AS INTEGER))" in (
         queries._AGC_DATA_SQL
     )
+    # The same column divides the halves wherever they are told apart: the middle of the detector, 511.5 + 24.
+    assert queries.AG_RIGHT_EDGE_PIX == 535.5
 
 
 def testReadAgcDataGuideStarFlag(makeOpdb):

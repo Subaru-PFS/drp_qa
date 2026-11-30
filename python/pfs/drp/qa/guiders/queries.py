@@ -95,6 +95,10 @@ AGC_DATA_COLUMNS = {
     **{f"guide_delta_z{i}": f"focus offset for AG{i} (mm)" for i in range(1, 7)},
 }
 
+#: The detector column (pixels) at which the RIGHT half begins: the middle, as pfs_utils' ``det2dp`` has it. The
+#: queries use it for a detection stored without flags.
+AG_RIGHT_EDGE_PIX = 511.5 + 24
+
 # A spot's variance over its second moments as stored. ics_agccActor stores the variance; while it wrote the
 # literal "git" as its version it stored half of it (:halvedMoments is pfs_utils's VARIANCE_PER_AGC_MOMENT).
 # A :badShape (BAD_SHAPE) spot holds unweighted moments instead, about the variance in any exposure.
@@ -138,7 +142,7 @@ SELECT
     agc_match.flags AS agc_match_flags,
     agc_match.camera_enabled,
     -- Older rows have no flags; infer RIGHT from the centroid, as agActor's query_agc_data does.
-    COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= 511.5 + 24 AS INTEGER)) AS agc_data_flags,
+    COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= {AG_RIGHT_EDGE_PIX} AS INTEGER)) AS agc_data_flags,
     pfs_design_agc.guide_star_flag,
     agc_data.image_moment_00_pix,
     agc_data.centroid_x_pix,
@@ -711,9 +715,6 @@ _CAMERAS_PARAMS = {
     "goodDetection": int(SourceDetectionFlags.GOOD_DETECTION),
 }
 
-#: The detector column (pixels) at which the RIGHT half begins: the middle, as pfs_utils' ``det2dp`` has it.
-AG_RIGHT_EDGE_PIX = 511.5 + 24
-
 # A good match the guider could use: GOOD_MATCH, a clean detection, and a camera it had not left out of its fit.
 _GOOD_SQL = (
     "agc_match.flags = :goodMatch AND COALESCE(agc_data.flags, 0) <= :goodDetection"
@@ -740,7 +741,7 @@ _AG_RUN_SQL = {
     SELECT
         agc_data.agc_exposure_id,
         agc_data.agc_camera_id,
-        COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= 511.5 + 24 AS INTEGER)) & :right AS right_half,
+        COALESCE(agc_data.flags, CAST(agc_data.centroid_x_pix >= {AG_RIGHT_EDGE_PIX} AS INTEGER)) & :right AS right_half,
         count(*) AS n_spots,
         count(*) FILTER (WHERE {_GOOD_SQL}) AS n_good,
         percentile_cont(0.5) WITHIN GROUP (
