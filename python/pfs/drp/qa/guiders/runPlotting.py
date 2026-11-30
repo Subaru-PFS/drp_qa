@@ -74,7 +74,7 @@ INK = "#52514e"  # the normal case
 EMPTY = "#ecebe8"  # an empty heatmap cell
 
 #: The sizes of `plotCamera`'s and `plotFocalPlane`'s figures (inches).
-CAMERA_FIGURE_IN = (12.5, 6.4)
+CAMERA_FIGURE_IN = (14.5, 6.4)
 FOCAL_PLANE_FIGURE_IN = (13.0, 8.6)
 
 #: On the detector map of `plotFocalPlane`: the top of the color scale (% of paired detections rejected), the good
@@ -170,9 +170,9 @@ def captions(config: RunConfig | None = None) -> dict[str, str]:
         ),
         "camera": (
             "One camera over the run, night by night. Top row: the good matches per AG exposure, as the "
-            "median of each visit; the share of AG exposures in which it matched a star; and the share of "
+            "median of each visit; the share of AG exposures in which it matched a star; the share of "
             "its designed guide stars that were matched, by their magnitude (science visits; the dotted "
-            "line is all cameras). Bottom row: the share of its detections that ics_agccActor flagged as "
+            "line is all cameras); and its focus against the median of the cameras in use. Bottom row: the share of its detections that ics_agccActor flagged as "
             "bad, by flag; the AG exposures in which its rejected matches clustered on one side of its "
             "detector; and the three parts of its position-model error each night, with the cameras' "
             "median of each dashed. A night's value moves with the guide stars it had, a step by 1-2 µm: "
@@ -336,7 +336,8 @@ def plotCamera(run: AgRun, cid: int, clusters: pd.DataFrame, modelErrors: pd.Dat
     """Plot one camera over the run, night by night: stars, matches, flags, rejected matches and its position model.
 
     What is better seen for the six cameras together (where on a detector
-    matches are rejected, focus, image size) is in `plotFocalPlane`.
+    matches are rejected, the run's focus, image size) is in
+    `plotFocalPlane`.
 
     Parameters
     ----------
@@ -352,18 +353,23 @@ def plotCamera(run: AgRun, cid: int, clusters: pd.DataFrame, modelErrors: pd.Dat
     Returns
     -------
     fig : `matplotlib.figure.Figure`
-        Six panels (`CAMERA_FIGURE_IN`), five against the nights: matched
+        Seven panels (`CAMERA_FIGURE_IN`), six against the nights: matched
         stars per visit; the share of judged AG exposures in which it
         matched a star; the share of its designed guide stars matched, by
-        magnitude; the share of its detections carrying each bad-detection
-        flag; AG exposures with its rejected matches clustered on one side
-        of the detector; and the parts of its position-model error.
+        magnitude; its focus minus the median of the cameras in use; the
+        share of its detections carrying each bad-detection flag; AG
+        exposures with its rejected matches clustered on one side of the
+        detector; and the parts of its position-model error.
     """
     nights = run.plottedNights
     position = {night: i + 0.5 for i, night in enumerate(nights)}
     frames = run.frames[run.frames.night.isin(nights)].assign(x=lambda df: nightPosition(df.taken_at, nights))
     fig = _figure(*CAMERA_FIGURE_IN)
-    axes = fig.subplots(2, 3)
+    grid = fig.add_gridspec(2, 4)
+    # Four panels above, three below: the position error, with its three series, takes two columns.
+    axes = {(0, col): fig.add_subplot(grid[0, col]) for col in range(4)}
+    axes |= {(1, 0): fig.add_subplot(grid[1, 0]), (1, 1): fig.add_subplot(grid[1, 1])}
+    axes[1, 2] = fig.add_subplot(grid[1, 2:])
 
     ax = axes[0, 0]
     visits = frames.groupby(["pfs_visit_id", "population"]).agg(
@@ -415,6 +421,24 @@ def plotCamera(run: AgRun, cid: int, clusters: pd.DataFrame, modelErrors: pd.Dat
     ax.set_ylim(0, 105)
     ax.set_xlabel("guide-star magnitude", fontsize=8)
     ax.set_title("Designed guide stars matched (%)", loc="left", fontsize=8.5)
+
+    ax = axes[0, 3]
+    z = cameraFocus(run, frames)
+    if len(z) and cid in z:
+        byNight = (z[cid] - z.median(axis=1)).groupby(frames.night.loc[z.index]).median()
+        ax.plot(
+            [position[n] for n in byNight.index],
+            byNight.to_numpy(),
+            "-o",
+            ms=3.5,
+            lw=1.5,
+            color="C0",
+            label="this camera",
+        )
+    ax.axhline(0, color=QUIET, lw=0.8, label="the cameras' median")
+    ax.set_ylim(-60, 60)
+    ax.set_title("Focus minus the cameras' median (µm), nightly", loc="left", fontsize=8.5)
+    _legend(ax, loc="lower left")
 
     ax = axes[1, 0]
     flagged = detectionFlagShares(run)
@@ -478,7 +502,7 @@ def plotCamera(run: AgRun, cid: int, clusters: pd.DataFrame, modelErrors: pd.Dat
     pixels.set_ylabel("AG pixels", fontsize=7)
     pixels.tick_params(labelsize=7)
 
-    for row, col in ((0, 0), (0, 1), (1, 0), (1, 1), (1, 2)):
+    for row, col in ((0, 0), (0, 1), (0, 3), (1, 0), (1, 1), (1, 2)):
         _nightAxis(axes[row, col], nights, label=(row == 1), rotate=True)
     group = next(name for name, cids in CAMERA_GROUPS.items() if cid in cids)
     unused = "" if cid in run.inUse else ": not in use (no detections in the run)"

@@ -127,7 +127,7 @@ def testPlots(makeAgRunTables):
     assert len(figures["focus"].axes) == 2
     # Size and jitter for each of the three axes, and the guide-loop problems.
     assert len(figures["guiding"].axes) == 7
-    assert all(len(figures[f"AG{cid + 1}"].axes) == 6 for cid in range(6))
+    assert all(len(figures[f"AG{cid + 1}"].axes) == 7 for cid in range(6))
     # Three views of the PFI, each with its scale.
     assert len(figures["focalPlane"].axes) == 6
     assert figures["AG3"]._suptitle.get_text() == "AG3 (AG1/3/5)"

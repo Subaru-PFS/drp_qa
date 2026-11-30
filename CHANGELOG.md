@@ -41,7 +41,7 @@ made, and earlier sections to the weekly tag alone.
     along detector x and along y, and the step between its detector's halves. Each is flagged on its own;
     `fitModelErrors` no longer returns `error_um`, `angle_deg` and `ratio`, and `RunConfig.isotropicRatio` is
     gone.
-  - The per-camera figure has six panels; FWHM and focus moved to the PFI figure.
+  - The per-camera figure has seven panels; FWHM per half moved to the PFI figure.
   - Run `fetch` again: an older fetch lacks the new tables and columns.
 
 ## [0.18.1] - 2026-11-24
