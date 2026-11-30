@@ -243,6 +243,8 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/metrics/gate.py",
     "python/pfs/drp/qa/metrics/normalValues.py",
     "python/pfs/drp/qa/metrics/visitRollup.py",
+    # No task in drpQA.yaml uses it: take it off this list when one does.
+    "python/pfs/drp/qa/metrics/masterNoise.py",
     "python/pfs/drp/qa/qadb",
     "python/pfs/drp/qa/cli.py",
     "bin.src/drpQa.py",

@@ -10,6 +10,15 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **Master bias and dark noise** (PIPE2D-1937) — `metrics.masterNoise`, stack-free: `halfDifferenceNoise` (a
+  master's noise from two half-masters, per pixel and for block means), `sharedVariance` (the variance two
+  reduced frames have in common, which for frames outside a master is what the masters added) and
+  `addedVariance` (what a bias and a dark built with it add to an exposure: the bias enters with one minus the
+  ratio of the exposure time to the dark frames', so it cancels at equal lengths and is doubled at three times).
+  No task uses it yet, so it does not change `drpQaVersion`.
+
 ## [0.19.0] - 2026-11-30
 
 ### Added
