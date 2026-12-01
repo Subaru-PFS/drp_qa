@@ -18,7 +18,7 @@ with. The label names its collections under ``--prefix``, so a rebuilt candidate
     before the next. A detector whose
     halves are already under the prefix is not built again without ``--rebuild``, which builds
     them anew beside the old ones; the newest are read. A dark of 120 frames takes about 2 h, and
-    a bias of 270 about 1.5 h. The noise of each master is then measured from its halves.
+    a bias of 270 about 2.5 h. The noise of each master is then measured from its halves.
 ``heldout``
     ``--heldout`` names dark frames that are in no master, of the run the candidates are for and
     of the length of a science exposure. They are reduced with the candidates and with the
@@ -55,6 +55,9 @@ __all__ = ["candidates", "main"]
 ARMS = {"b": (1, 2, 3, 4), "r": (1, 2, 3, 4)}
 
 STAGES = ("halves", "heldout", "reference")
+
+#: What each of `calibMasters.removeCommands` does, for the log.
+REMOVALS = ("remove the reduced frames", "remove their collection")
 
 #: The collection the held-out frames reduced with the masters in force go to, under the prefix.
 IN_FORCE = "inForce"
@@ -231,7 +234,7 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
                 print(f"{kind} {arm}{spectrograph}: half-masters found under {args.prefix}, not built again")
     if not todo:
         return 0
-    run = _Runner(args, total=6 * len(todo))
+    run = _Runner(args, total=7 * len(todo))
     quanta = 0
     for kind, arm, spectrograph in todo:
         mine = inputs[
@@ -282,7 +285,9 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
         else:
             status = run.together(combines)
         # The reduced frames go whether or not the build worked: they are 205 MB each.
-        removed = run(f"{name}: remove the reduced frames", cm.removeCommand(args.butler, tmp))
+        removed = 0
+        for what, command in zip(REMOVALS, cm.removeCommands(args.butler, tmp), strict=True):
+            removed = run(f"{name}: {what}", command) or removed
         if status or removed:
             what = "the build failed" if status else "the reduced frames were not removed"
             print(f"{name}: {what}; stopping before the next detector", file=sys.stderr, flush=True)
@@ -534,7 +539,7 @@ def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
             flush=True,
         )
     collections = {config: collection for config, collection in collections.items() if toReduce[config]}
-    run = _Runner(args, total=2 * len(collections))
+    run = _Runner(args, total=3 * len(collections))
     detectors = args.detectors or None
     status = 0
     for config, collection in collections.items():
@@ -563,10 +568,8 @@ def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
         if frames.empty:
             status = 1
     for config, collection in collections.items():
-        removed = run(
-            f"held-out frames, {config}: remove the reduced frames", cm.removeCommand(args.butler, collection)
-        )
-        status = status or removed
+        for what, command in zip(REMOVALS, cm.removeCommands(args.butler, collection), strict=True):
+            status = run(f"held-out frames, {config}: {what}", command) or status
     return status
 
 

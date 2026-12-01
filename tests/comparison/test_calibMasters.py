@@ -378,14 +378,11 @@ def testHeldOutFramesAreReducedWithTheCandidatesFirst():
     assert command[command.index("-i") + 1].split(",")[-1] == "PFS/defaults"
 
 
-def testOnlyTheRunsUnderACollectionAreRemoved():
-    assert calibMasters.removeCommand(BUTLER, f"{PREFIX}/tmp.new.b") == [
-        "butler",
-        "remove-runs",
-        BUTLER,
-        f"{PREFIX}/tmp.new.b/*",
-        "--no-confirm",
-        "--force",
+def testACollectionOfReducedFramesIsRemovedWithItsRuns():
+    """Left behind, the collection would refuse a later write once its inputs had changed."""
+    assert calibMasters.removeCommands(BUTLER, f"{PREFIX}/tmp.new.b") == [
+        ["butler", "remove-runs", BUTLER, f"{PREFIX}/tmp.new.b/*", "--no-confirm", "--force"],
+        ["butler", "remove-collections", BUTLER, f"{PREFIX}/tmp.new.b", "--no-confirm"],
     ]
 
 
@@ -826,9 +823,9 @@ def testADryRunPrintsTheCommandsAndRunsNothing(stack, tmp_path, capsys):
         in out
     )
     lines = [line for line in out.splitlines() if line.startswith(("pipetask", "butler"))]
-    assert len(lines) == 4 * 6
+    assert len(lines) == 4 * 7
     # One detector: its frames reduced, its four halves combined, and the reduced frames removed, in that order.
-    first = lines[:6]
+    first = lines[:7]
     assert "bias.yaml#isr" in first[0] and "spectrograph IN (1)" in first[0] and "-j 12" in first[0]
     runs = [line.split(" --output-run ")[1].split()[0] for line in first[1:5]]
     assert [name.rsplit("/", 1)[0] for name in runs] == [
@@ -836,6 +833,7 @@ def testADryRunPrintsTheCommandsAndRunsNothing(stack, tmp_path, capsys):
     ]
     assert all(name.endswith(".b1") for name in runs)
     assert first[5].startswith("butler remove-runs") and f"{PREFIX}/tmp.new.b/*" in first[5]
+    assert first[6] == f"butler remove-collections {BUTLER} {PREFIX}/tmp.new.b --no-confirm"
     assert "reduceExposure.yaml" not in out
 
 
@@ -865,7 +863,7 @@ class FakeProcess:
 
     def what(self):
         text = " ".join(self.command)
-        for name in ("#isr", "Combine", "remove-runs"):
+        for name in ("#isr", "Combine", "remove-runs", "remove-collections"):
             if name in text:
                 return name
         return text
@@ -892,10 +890,10 @@ def testTheFourHalvesOfADetectorAreCombinedAtOnce(world, tmp_path, processes):
     assert events[:2] == [("start", "#isr"), ("wait", "#isr")]
     # All four are started before any is waited for, and all are done before the reduced frames go.
     assert events[2:6] == [("start", "Combine")] * 4 and events[6:10] == [("wait", "Combine")] * 4
-    assert events[10:] == [("start", "remove-runs"), ("wait", "remove-runs")]
+    assert [what for _, what in events[10:]] == ["remove-runs"] * 2 + ["remove-collections"] * 2
     # Negative control: the frames are reduced before the first combine starts.
     assert events.index(("wait", "#isr")) < events.index(("start", "Combine"))
-    assert len(list((tmp_path / "logs").iterdir())) == 6
+    assert len(list((tmp_path / "logs").iterdir())) == 7
 
 
 def testAFailedBuildStopsAndStillRemovesTheReducedFrames(world, tmp_path, processes, capsys):
@@ -906,18 +904,16 @@ def testAFailedBuildStopsAndStillRemovesTheReducedFrames(world, tmp_path, proces
     _, inputs = calibMastersCli.readCandidates(world, args, cands)
     assert calibMastersCli.buildHalves(world, args, cands, inputs) == 1
     # Nothing is combined, the reduced frames are removed, and no second detector is started.
-    assert [what for event, what in processes.events if event == "start"] == ["#isr", "remove-runs"]
+    started = [what for event, what in processes.events if event == "start"]
+    assert started == ["#isr", "remove-runs", "remove-collections"]
     assert "the build failed; stopping before the next detector" in capsys.readouterr().err
-    assert len(list((tmp_path / "logs").iterdir())) == 2
+    assert len(list((tmp_path / "logs").iterdir())) == 3
 
     # A combine that fails stops the build as well, after the other halves and the removal.
     processes.events, processes.fails = [], "early"
     assert calibMastersCli.buildHalves(world, args, cands, inputs) == 1
-    assert [what for event, what in processes.events if event == "start"] == [
-        "#isr",
-        *["Combine"] * 4,
-        "remove-runs",
-    ]
+    started = [what for event, what in processes.events if event == "start"]
+    assert started == ["#isr", *["Combine"] * 4, "remove-runs", "remove-collections"]
 
 
 def testTheReportIsWrittenFromTheStoredTables(tables, tmp_path, capsys):

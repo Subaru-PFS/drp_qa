@@ -57,7 +57,7 @@ __all__ = [
     "predictPairs",
     "reduceCommand",
     "referenceVariance",
-    "removeCommand",
+    "removeCommands",
     "splitHalves",
     "standsOut",
     "tmpCollection",
@@ -284,12 +284,17 @@ def isrCommand(
     return [*command, "-i", ",".join(inputs), "-o", output, "-p", ISR_PIPELINE, "-d", where]
 
 
-def removeCommand(butler: str, collection: str) -> list[str]:
-    """Return the command that removes the RUNs under an output collection, and what they hold.
+def removeCommands(butler: str, collection: str) -> list[list[str]]:
+    """Return the commands that remove an output collection of reduced frames: its RUNs, then itself.
 
-    The collection itself stays, holding its inputs, so a later ``pipetask`` can write to it again.
+    The collection goes as well as what it holds: ``pipetask`` defines it from its inputs as
+    they are when it is first written, and refuses to write to it again once they have changed,
+    as they do with every certification.
     """
-    return ["butler", "remove-runs", butler, f"{collection}/*", "--no-confirm", "--force"]
+    return [
+        ["butler", "remove-runs", butler, f"{collection}/*", "--no-confirm", "--force"],
+        ["butler", "remove-collections", butler, collection, "--no-confirm"],
+    ]
 
 
 def darkScaleFromLog(messages: Iterable[str]) -> float | None:

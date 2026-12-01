@@ -929,7 +929,7 @@ figures from them, without the stack.
   removed before the next; a detector
   whose halves are already under `--prefix` is not built again without `--rebuild`, which builds them anew
   beside the old ones; the newest are read. At `-j 12` a dark of 120 frames takes about 2 h and a bias of 270
-  about 1.5 h.
+  about 2.5 h.
 - **`heldout`**: `--heldout` names dark frames that are in no master, of the run the candidates are for and of
   the length of a science exposure. They are reduced with the candidates and with the masters in force. Two
   such frames share nothing but the masters subtracted from both, so the covariance between them
