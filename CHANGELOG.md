@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-30
+
 ### Added
 
 - **`drpQa.py calib masters`: a master bias or dark is checked before it is certified** (PIPE2D-1937) — for a
@@ -23,7 +25,7 @@ made, and earlier sections to the weekly tag alone.
   variance the candidates add to an exposure beside the masters in force and as a share of the exposure's own,
   the half-masters, the held-out frames against the prediction, and a section for a detector whose dark ISR
   fits per exposure (r3), where the fitted factor ISR logged enters the prediction. A listing for the person
-  certifying: nothing is stored in the Butler or loaded into qadb. See *Checking a master bias or dark before
+  certifying, recorded in `registry.EXCLUSIONS`: nothing is stored in the Butler or loaded into qadb. See *Checking a master bias or dark before
   it is certified* in the README.
 - **`metrics.masterNoise`: the measurements behind it** (PIPE2D-1937) — stack-free: `halfDifferenceNoise` and
   `halfMasterNoise` (a master's noise from its half-masters, per pixel and for block means), `sharedVariance`,
