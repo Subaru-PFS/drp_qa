@@ -179,6 +179,46 @@ def testCalibRangesAreTheSetCadenceGatedVisits():
     assert _calibRanges(SimpleNamespace(calib_visits=[5, 9]), visits) == [(5, 9)]
 
 
+def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
+    """A redo's collection holds one run, so its normal values judge that run from its first visit."""
+    from pfs.drp.qa.comparison import redo
+    from pfs.drp.qa.qadb import judge
+
+    visits = pd.DataFrame(
+        {
+            "pfs_visit_id": [5, 10, 11, 12, 20],
+            "validated": [False, True, True, True, False],
+            "judged": [False, True, True, True, True],
+            "cadence": ["", "set", "set", "set", ""],
+        }
+    )
+    calls = []
+    empty = pd.DataFrame(columns=["status"])
+
+    def makeValues(qadb, collection, ranges, **kwargs):
+        calls.append({"collection": collection, "ranges": ranges, **kwargs})
+        return empty, empty, empty
+
+    monkeypatch.setattr(judge, "makeValues", makeValues)
+    args = SimpleNamespace(
+        calib_visits=None, previous_collection="previous", arm=None, accept="me", reason="", all_values=False
+    )
+    redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
+    (call,) = calls
+    assert call["ranges"] == [(10, 12)] and call["baseline"] == "previous" and call["store"]
+    assert call["validFrom"] == 5  # the period's first visit, measured or not
+    # Negative control: not the visit after the calibration frames, which would leave them and every
+    # frame before them without a normal value.
+    assert call["validFrom"] != 13
+
+
+def testBiasesAndDarksAreOptIn():
+    from pfs.drp.qa.comparison.redo import _parser
+
+    assert _parser().parse_args(["run31"]).biases_darks is False
+    assert _parser().parse_args(["run31", "--biases-darks"]).biases_darks is True
+
+
 def testQgraphFromRun():
     from pfs.drp.qa.comparison.redo import _qgraph
 
@@ -278,7 +318,7 @@ def testUnexpectedPipeline():
 
 @pytest.fixture
 def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
-    """Stand in for the opdb, the Butler and pipetask for a run of one arc sequence and one trace.
+    """Stand in for the opdb, the Butler and pipetask for a run of one arc sequence, one trace and a dark.
 
     Returns ``main``'s arguments (``--only process``, reusing drpActor's reductions so no fresh
     pipeline version is read), the holdings to fill (one row per detector image: visit, arm,
@@ -290,6 +330,7 @@ def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
         visit(1, "2026-01-03 18:00", "scienceArc", sequence=50, cameras="b1,r1"),
         visit(2, "2026-01-03 18:01", "scienceArc", sequence=50, cameras="b1,r1"),
         visit(3, "2026-01-03 18:05", "scienceTrace", sequence=51, cameras="b1,r1"),
+        visit(4, "2026-01-04 15:00", "darks", sequence=53, cameras="b1,r1"),
     )
     opdb = FakeOpDB(
         {
@@ -389,6 +430,27 @@ def testProcessRestrictsToSelectedArms(planned, capsys):
     # And every pipetask command's data query is restricted to arm b, so the r (and any n) images are skipped.
     for command in planned.commands:
         assert "AND arm IN ('b')" in command[-1]
+
+
+def testProcessReducesDarksWhenAsked(planned, capsys):
+    from pfs.drp.qa.comparison.redo import main
+
+    # Everything else is measured; the dark has only raw data.
+    planned.holdings += [(visit, arm, 1, True, True, True) for visit in (1, 2, 3) for arm in "br"]
+    planned.holdings += [(4, arm, 1, True, False, False) for arm in "br"]
+    assert main([*planned.arguments, "--biases-darks"]) == 0
+    reduce, measure = planned.commands
+    assert reduce[-1] == measure[-1] == "instrument = 'PFS' AND visit IN (4)"
+    assert "cosmicray:doNormalizeChiRms=False" in reduce  # drpActor's setting for darks
+    configFile = planned.directory / "run1" / "v1" / "cosmicray-run1-unvalidated-darks.py"
+    assert reduce[reduce.index("-C") + 1] == f"cosmicray:{configFile}" and configFile.exists()
+    assert "1 unvalidated" in capsys.readouterr().out
+    # Negative control: unasked, the dark is listed and nothing is run on it.
+    planned.commands.clear()
+    assert main(planned.arguments) == 0
+    assert planned.commands == []
+    printed = capsys.readouterr().out
+    assert "no method for darks" in printed and "Nothing to do" in printed
 
 
 def testProcessDryRunBuildsGraphs(planned, capsys):

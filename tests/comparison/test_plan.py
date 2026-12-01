@@ -10,6 +10,7 @@ from pfs.drp.qa.comparison.plan import (
     drpActorConfig,
     expectedDetectors,
     failedQuanta,
+    measureBiasesDarks,
     outputCollection,
     passes,
     pipetaskCommand,
@@ -359,6 +360,48 @@ def testUnvalidatedPassComesLast(periods, visit, listing):
         ("calibration", ("scienceArc",), (1,)),
         ("unvalidated-calibration", ("dotRoach", "slitThroughFocus"), (2, 3)),
     ]  # the darks aren't measured
+
+
+def testBiasesAndDarksAreMeasuredWhenAsked(periods, visit, listing):
+    visits = classifyVisits(
+        listing(
+            visit(1, "2026-01-03 18:00", "scienceArc", sequence=50, cameras="b1"),
+            visit(2, "2026-01-03 19:00", "darks", sequence=51, cameras="b1,n1"),
+            visit(3, "2026-01-03 19:10", "darks", sequence=51, cameras="b1,n1"),
+            visit(4, "2026-01-03 20:00", "masterDarks", sequence=52, cameras="n1", expType="dark"),
+            visit(5, "2026-01-03 21:00", "biases", sequence=53, cameras="b1", expType="bias"),
+            visit(6, "2026-01-03 21:10", "darks", sequence=54, cameras="b1", expType="test"),
+        ),
+        periods.values(),
+    )
+    asked = measureBiasesDarks(visits)
+    byVisit = asked.set_index("pfs_visit_id")
+    assert byVisit.loc[[2, 3, 4, 5], "judged"].all() and not byVisit.loc[[2, 3, 4, 5], "validated"].any()
+    assert set(byVisit.loc[[2, 3, 4, 5], "reason"]) == {"unvalidated"}
+    # A test exposure stays unmeasured, whatever its sequence type.
+    assert byVisit.loc[6, "reason"] == "test exposure" and not byVisit.loc[6, "judged"]
+
+    rows = [(1, "b", 1), (2, "b", 1), (2, "n", 1), (3, "b", 1), (3, "n", 1), (4, "n", 1), (5, "b", 1)]
+    holdings = _holdings([(*row, True, False, False) for row in rows])
+    result = {item.name: item for item in passes(asked, coverage(asked, holdings))}
+    # drpActor reduces darks and master darks with settings of their own, so each has its own pass: its
+    # name is in the cosmic-ray config file's, which two passes must not share. Biases go with the
+    # other calibrations.
+    assert list(result) == [
+        "calibration",
+        "unvalidated-calibration",
+        "unvalidated-darks",
+        "unvalidated-masterDarks",
+    ]
+    assert result["unvalidated-calibration"].visits == (5,)
+    assert result["unvalidated-darks"].visits == (2, 3)
+    assert result["unvalidated-darks"].groups == {2: 2, 3: 2}  # one sequence, combined by cosmicray
+    assert result["unvalidated-darks"].config == drpActorConfig("darks")
+    assert result["unvalidated-masterDarks"].config == drpActorConfig("masterDarks")
+    assert result["unvalidated-darks"].config != result["unvalidated-calibration"].config
+    # Negative control: unasked, they are listed and not measured.
+    assert not visits.set_index("pfs_visit_id").loc[[2, 3, 4, 5], "judged"].any()
+    assert [item.name for item in passes(visits, coverage(visits, holdings))] == ["calibration"]
 
 
 _LOG = "\n".join(

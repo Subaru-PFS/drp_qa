@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from pfs.drp.qa.comparison.classify import shakaColumn
+from pfs.drp.qa.comparison.classify import NOT_MEASURED_TYPES, shakaColumn
 from pfs.drp.qa.comparison.reduction import (
     MEASURE_LABELS,
     MEASURE_PIPELINE,
@@ -43,6 +43,7 @@ __all__ = [
     "drpActorConfig",
     "expectedDetectors",
     "failedQuanta",
+    "measureBiasesDarks",
     "outputCollection",
     "passes",
     "pipetaskCommand",
@@ -118,6 +119,32 @@ def selectCadences(visits: pd.DataFrame, cadences: Sequence[str]) -> pd.DataFram
     visits = visits.copy()
     visits.loc[deselect, ["judged", "validated"]] = False
     visits.loc[deselect, "reason"] = "cadence not selected"
+    return visits
+
+
+def measureBiasesDarks(visits: pd.DataFrame) -> pd.DataFrame:
+    """Measure the biases and darks too, which are otherwise only listed.
+
+    No check judges a bias or a dark, so by default they are not reduced. Measured, each gets its
+    detector-health numbers (`pfs.drp.qa.reductionStats`) and a row saying it is not judged.
+
+    Parameters
+    ----------
+    visits : `pandas.DataFrame`
+        From `pfs.drp.qa.comparison.classify.classifyVisits`.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        ``visits`` with the visits of `pfs.drp.qa.comparison.classify.NOT_MEASURED_TYPES` measured
+        (``judged``), unvalidated. A test exposure, or one outside every period, stays as it was.
+    """
+    include = visits["sequence_type"].isin(NOT_MEASURED_TYPES) & visits["reason"].astype(str).str.startswith(
+        "no method for"
+    )
+    visits = visits.copy()
+    visits.loc[include, "judged"] = True
+    visits.loc[include, "reason"] = "unvalidated"
     return visits
 
 
@@ -316,8 +343,9 @@ class Pass:
     Parameters
     ----------
     name : `str`
-        ``calibration`` or ``sky`` (by the configuration), prefixed
-        ``unvalidated-`` for the types that aren't gated.
+        ``calibration``, ``sky``, ``darks`` or ``masterDarks`` (by the
+        configuration, `_passName`), prefixed ``unvalidated-`` for the types
+        that aren't gated.
     types : `tuple` [`str`, ...]
         The sequence types in it.
     visits : `tuple` [`int`, ...]
@@ -396,7 +424,7 @@ def passes(visits: pd.DataFrame, detectors: pd.DataFrame) -> list[Pass]:
     for (_, validated, judgeOnly), group in todo.groupby(["configKey", "validated", "judgeOnly"]):
         types = sorted(group["sequence_type"].unique())
         config = drpActorConfig(types[0])
-        name = "sky" if config["reduceExposure:requireAdjustDetectorMap"] else "calibration"
+        name = _passName(config)
         name = name if validated else f"unvalidated-{name}"
         result.append(
             Pass(
@@ -550,6 +578,21 @@ def pipetaskCommand(
         data += " AND spectrograph IN (" + ", ".join(str(int(s)) for s in spectrographs) + ")"
     command += ["-d", data]
     return command
+
+
+def _passName(config: dict[str, bool]) -> str:
+    """Return the name of the pass with a configuration: one per `drpActorConfig`.
+
+    The name is in the pass's log and cosmic-ray config file names, so two configurations must not
+    share one.
+    """
+    if config["reduceExposure:requireAdjustDetectorMap"]:
+        return "sky"
+    if not config["cosmicray:doNormalizeChiRms"]:
+        return "darks"
+    if not config["isr:h4.quickCDS"]:
+        return "masterDarks"
+    return "calibration"
 
 
 def _camera(arm: pd.Series) -> pd.Series:

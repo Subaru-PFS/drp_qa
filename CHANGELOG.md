@@ -10,6 +10,26 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **`drpQa.py redo --biases-darks`: biases and darks are reduced and measured too** (PIPE2D-2019) — off by
+  default, they are listed only, as before. With it the `biases`, `darks`, `masterBiases` and `masterDarks`
+  sequences are reduced with drpActor's settings and measured like the other unvalidated frames, so each image
+  gets its `detector_health_qa` rows (the n arm's pixel counts, r3's dark scale, read noise and gain per
+  amplifier) and a `qa_gate` row saying it is not judged; no check applies to them. Darks and master darks have
+  passes of their own (`unvalidated-darks`, `unvalidated-masterDarks`), biases go with the other calibrations.
+  Test exposures stay unmeasured.
+
+### Fixed
+
+- **`drpQa.py redo`: a run's normal values judge the whole run** (PIPE2D-2019) — they were stored valid from the
+  visit after the run's last calibration-set exposure, as `drpQa.py values` does where values are carried from
+  run to run. A redo's collection holds one run and no earlier values, so every arc and quartz before that visit
+  had no normal value, and its width, scatter and lines-per-fiber checks gave no verdict: all of them in a run
+  whose last set is at its end. They are now valid from the run's first visit. The value each is printed beside
+  is still the previous pipeline's just after the calibration frames (`makeValues` reads a `baseline` there,
+  whatever `validFrom` is). Science frames are judged by fixed limits and were not affected.
+
 ## [0.20.0] - 2026-12-01
 
 ### Added
