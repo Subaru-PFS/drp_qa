@@ -150,3 +150,242 @@ def testSlitOffsetSectionChangeVsPrevious():
     header = next(line for line in md.splitlines() if line.startswith("| detector"))
     cells = [c.strip() for c in header.strip("|").split("|")]
     assert cells[-1] == "status" and len(cells) == 6
+
+
+# --- the command line (drpQa.py calib validate) --------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+import pytest  # noqa: E402
+
+from pfs.drp.qa.comparison import butlerQueries, calibValidateCli  # noqa: E402
+from pfs.drp.qa.comparison.reduction import REDUCE_LABELS, REDUCE_PIPELINE, drpActorConfig  # noqa: E402
+from pfs.drp.qa.metrics import readers  # noqa: E402
+
+SET = [10, 11, 12, 20, 21]
+DAILY = [200, 201, 202, 203]
+
+
+@pytest.fixture
+def world(tmp_path, periods, visit, listing, services, monkeypatch):
+    """Make a run with a calibration set, nightly arcs and what `calib validate` must leave out.
+
+    The set is a Neon sequence (10 to 12) and a trace sequence (20, 21); an arc each night
+    (200 to 203) is the daily cadence. Left out: the set's engineering-fiber arcs (30 to 32), a
+    bootstrap's arc (40), a one-off trace (2), a science exposure (50) and a dark (60).
+    Returns ``main``'s common arguments, the pipetask commands run and the exit status to give
+    each (by a string of the command, default 0).
+    """
+    group = {"group": 8}
+    rows = [
+        *(
+            visit(v, f"2026-01-03 18:0{v - 10}", "scienceArc", sequence=52, name="Arc: Neon", **group)
+            for v in SET[:3]
+        ),
+        *(
+            visit(v, f"2026-01-03 18:1{v - 20}", "scienceTrace", sequence=53, name="Trace", **group)
+            for v in SET[3:]
+        ),
+        *(
+            visit(
+                30 + i,
+                f"2026-01-03 18:2{i}",
+                "scienceArc",
+                sequence=54,
+                name="DetectorMap test (Ne)",
+                **group,
+            )
+            for i in range(3)
+        ),
+        *(
+            visit(v, f"2026-01-{2 + i:02d} 17:00", "scienceArc", sequence=v, name="Arc: Neon")
+            for i, v in enumerate(DAILY)
+        ),
+        visit(40, "2026-01-02 16:00", "scienceArc", sequence=55, name="Bootstrap (Ne)"),
+        visit(2, "2026-01-03 17:05", "scienceTrace", sequence=51, name="Trace"),
+        visit(50, "2026-01-03 21:00", "scienceObject", sequence=56),
+        visit(60, "2026-01-03 16:00", "darks", sequence=57),
+    ]
+    table = listing(*rows)
+    lamps = {"scienceArc": "iic scienceArc neon=5 duplicate=3", "scienceTrace": "iic scienceTrace halogen=30"}
+    table["cmd_str"] = table["sequence_type"].map(lamps).fillna("")
+    table.loc[table["iic_sequence_id"] == 54, "cmd_str"] = (
+        "iic scienceArc iisNeon=40 forcePfsConfig duplicate=3"
+    )
+    services.listing = table
+
+    commands, status = [], {}
+
+    def pipetask(command, stdout=None, stderr=None):
+        commands.append(command)
+        stdout.write("pipetask ran\n")
+        text = " ".join(command)
+        return SimpleNamespace(returncode=next((code for key, code in status.items() if key in text), 0))
+
+    monkeypatch.setattr(calibValidateCli.subprocess, "run", pipetask)
+    arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--prefix", "u/me/validate"]
+    arguments += [
+        "--candidate",
+        "asis=",
+        "--candidate",
+        "pick=u/me/pick",
+        "--work-dir",
+        str(tmp_path / "logs"),
+    ]
+    return SimpleNamespace(arguments=arguments, commands=commands, status=status, directory=tmp_path)
+
+
+def chosen(world, *extra):
+    parser = SimpleNamespace(
+        period="run1",
+        runs=str(world.directory / "runs.yaml"),
+        visits=None,
+        opdb_host="pfsa-db",
+        opdb_port=5432,
+        opdb_dbname="opdb",
+    )
+    for key, value in extra:
+        setattr(parser, key, value)
+    return calibValidateCli.chooseVisits(parser)
+
+
+def testTheVisitsAreTheSetAndTheDailyArcsAndTraces(world, services):
+    visits = chosen(world)
+    assert sorted(visits["pfs_visit_id"]) == SET + DAILY
+    assert set(visits.loc[visits["pfs_visit_id"].isin(SET), "cadence"]) == {"set"}
+    assert set(visits.loc[visits["pfs_visit_id"].isin(DAILY), "cadence"]) == {"daily"}
+    # The listing is read from the opdb named on the command line, over the period.
+    assert services.opdbs == [{"host": "pfsa-db", "port": 5432, "dbname": "opdb", "user": "public_user"}]
+    # Negative control: the engineering-fiber arcs are of the set's cadence, and only their lamp keeps them out.
+    listed = services.listing.set_index("pfs_visit_id")
+    assert listed.loc[30, "sequence_type"] == "scienceArc" and 30 not in set(visits["pfs_visit_id"])
+    services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
+    assert {30, 31, 32} <= set(chosen(world)["pfs_visit_id"])
+
+
+def testAVisitRangeTakesEveryArcAndTraceInIt(world):
+    # 2 is a one-off trace and 40 a bootstrap's arc: a range takes them, whatever their cadence.
+    assert sorted(chosen(world, ("visits", (2, 40)))["pfs_visit_id"]) == [2, *SET, 40]
+    with pytest.raises(SystemExit, match="no arcs or traces"):
+        chosen(world, ("visits", (50, 60)))
+    with pytest.raises(SystemExit, match="unknown period"):
+        chosen(world, ("period", "run9"))
+
+
+def commandArguments(**overrides):
+    values = {"inputs": ["PFS/defaults"], "prefix": "u/me/validate", "butler": "/work/datastore", "jobs": 8}
+    return SimpleNamespace(**(values | overrides))
+
+
+def testCandidateCollectionGoesFirstInTheInputs():
+    visits = pd.DataFrame({"pfs_visit_id": [11, 10]})
+    (reduceName, reduce), (measureName, measure) = calibValidateCli.candidateCommands(
+        commandArguments(), "pick", "u/me/pick", visits, ["b1", "r2"]
+    )
+    assert (reduceName, measureName) == ("reduce", "measure")
+    data = (
+        "instrument = 'PFS' AND ((arm = 'b' AND spectrograph = 1) OR (arm = 'r' AND spectrograph = 2))"
+        " AND visit IN (10, 11)"
+    )
+    for command in (reduce, measure):
+        assert command[command.index("-i") + 1] == "u/me/pick,PFS/defaults"
+        assert command[command.index("-o") + 1] == "u/me/validate/pick"
+        assert command[command.index("-d") + 1] == data
+    # The reduction is drpActor's, for an arc; the measurement is dmLineResiduals alone, on the chain
+    # the reduction made.
+    assert reduce[reduce.index("-p") + 1] == f"{REDUCE_PIPELINE}#{','.join(REDUCE_LABELS)}"
+    configs = [reduce[i + 1] for i, word in enumerate(reduce) if word == "-c"]
+    assert configs == [f"{key}={value}" for key, value in drpActorConfig("scienceArc").items()]
+    assert measure[measure.index("-p") + 1].endswith("#dmLineResiduals")
+    assert "--rebase" in measure and "--rebase" not in reduce and "-c" not in measure
+    # The inputs as they are: nothing is put before them.
+    asis = calibValidateCli.candidateCommands(commandArguments(), "asis", "", visits, ["b1"])[0][1]
+    assert asis[asis.index("-i") + 1] == "PFS/defaults"
+    # Negative control: the candidate after the inputs would resolve the calibration in force instead.
+    assert not reduce[reduce.index("-i") + 1].startswith("PFS/defaults")
+
+
+def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert world.commands == [] and not (world.directory / "logs").exists()
+    for heading in ("# asis (reduce)", "# asis (measure)", "# pick (reduce)", "# pick (measure)"):
+        assert heading in out
+    assert "u/me/pick,PFS/defaults" in out and "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)" in out
+
+
+def testRunReducesThenMeasuresEachCandidate(world):
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
+    outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
+    assert outputs == [
+        ("u/me/validate/asis", False),
+        ("u/me/validate/asis", True),
+        ("u/me/validate/pick", False),
+        ("u/me/validate/pick", True),
+    ]
+    logs = sorted(path.name for path in (world.directory / "logs").iterdir())
+    assert len(logs) == 4 and all(name.startswith("validate-run1-") for name in logs)
+    assert sum("-asis-reduce-" in name for name in logs) == 1
+
+
+def testACandidateWhoseReductionFailedIsNotMeasured(world, capsys):
+    world.status["-o u/me/validate/asis"] = 1
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 1
+    outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
+    # asis stops at its reduction; pick is still reduced and measured.
+    assert outputs == [
+        ("u/me/validate/asis", False),
+        ("u/me/validate/pick", False),
+        ("u/me/validate/pick", True),
+    ]
+    assert "asis (reduce)" in capsys.readouterr().err
+    # Negative control: with every command succeeding the status is 0 (the test above).
+
+
+def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatch):
+    read, offsetsRead = [], []
+
+    def readMetrics(butler, visits, datasetType, collections, progress=False):
+        read.append((datasetType, tuple(collections), tuple(visits)))
+        offset = 0.5 if collections == ["u/me/validate/asis"] else 0.1
+        # 999 is no visit of the period, and b2 was not asked for: neither is compared.
+        return _metrics(offset, 0.10, visits=(10, 11, 200, 999))
+
+    def readSlitOffsets(butler, collection):
+        offsetsRead.append(collection)
+        return _run(bad=None if collection == "PFS/previous" else 27)
+
+    monkeypatch.setattr(readers, "readMetrics", readMetrics)
+    monkeypatch.setattr(butlerQueries, "readSlitOffsets", readSlitOffsets)
+    out = world.directory / "validate.md"
+    argv = ["report", *world.arguments, "--detectors", "b1", "--previous", "PFS/previous", "-o", str(out)]
+    assert calibValidateCli.main(argv) == 0
+
+    assert [(b.repo, b.writeable) for b in services.butlers] == [("/work/datastore", False)]
+    assert read == [
+        ("dmLineResidualMetrics", (f"u/me/validate/{label}",), tuple(SET + DAILY))
+        for label in ("asis", "pick")
+    ]
+    table = pd.read_csv(out.with_suffix(".csv"))
+    assert set(table["calibration"]) == {"asis", "pick"} and set(table["detector"]) == {"b1"}
+    assert set(table["visit"]) == {10, 11, 200}
+    assert (
+        table.loc[table["visit"] == 10, "inSet"].all() and not table.loc[table["visit"] == 200, "inSet"].any()
+    )
+    later = table[(table["visit"] == 200) & (table["metric"] == "offset x vs calib")]
+    assert later.groupby("calibration")["value"].first().to_dict() == {"asis": 0.5, "pick": 0.1}
+    assert (world.directory / "validate-b1.png").exists() and not (
+        world.directory / "validate-b2.png"
+    ).exists()
+    # Each candidate's slit offsets, read from its own collection, against the previous run's.
+    assert offsetsRead == ["PFS/previous", "u/me/validate/asis", "u/me/validate/pick"]
+    for label in ("asis", "pick"):
+        flagged = pd.read_parquet(world.directory / f"validate-{label}.slitoffsets.parquet")
+        assert set(flagged.loc[flagged["outlier"], "fiberId"]) == {27}
+    report = out.read_text()
+    assert "u/me/pick" in report and "validate-b1.png" in report and "PFS/previous" in report
+
+
+def testReportNeedsAnOutput(world):
+    with pytest.raises(SystemExit, match="-o"):
+        calibValidateCli.main(["report", *world.arguments, "--detectors", "b1"])

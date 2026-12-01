@@ -5,9 +5,11 @@ command strings) they follow Run28's engineering visits, which are public.
 """
 
 import re
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import matplotlib
+import matplotlib.pyplot
 import pandas as pd
 import pyarrow  # noqa: F401  (parquet, for the cli tests)
 import pytest
@@ -123,3 +125,43 @@ def listingFixture():
 def fakeOpDBFixture():
     """Return `FakeOpDB`."""
     return FakeOpDB
+
+
+@pytest.fixture
+def services(monkeypatch):
+    """Stand in for the opdb and the Butler a command line makes for itself.
+
+    ``pfs.utils.database.opdb.OpDB`` answers the visit listing from ``services.listing`` (set it
+    before calling ``main``) and ``lsst.daf.butler.Butler`` is a bare namespace: the Butler reads
+    themselves are for the test to replace. Returns the namespace, with the arguments each was
+    made with in ``opdbs`` and ``butlers``.
+    """
+    made = SimpleNamespace(listing=None, opdbs=[], butlers=[])
+
+    def makeOpDB(**kwargs):
+        made.opdbs.append(kwargs)
+        return FakeOpDB({"FROM pfs_visit": lambda params: made.listing.copy()})
+
+    def makeButler(repo, writeable=False):
+        made.butlers.append(SimpleNamespace(repo=repo, writeable=writeable))
+        return made.butlers[-1]
+
+    opdbModule = ModuleType("pfs.utils.database.opdb")
+    opdbModule.OpDB = makeOpDB
+    butlerModule = ModuleType("lsst.daf.butler")
+    butlerModule.Butler = makeButler
+    for name, module in (
+        ("pfs.utils.database.opdb", opdbModule),
+        ("lsst", ModuleType("lsst")),
+        ("lsst.daf", ModuleType("lsst.daf")),
+        ("lsst.daf.butler", butlerModule),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+    return made
+
+
+@pytest.fixture(autouse=True)
+def closeFigures():
+    """Close any pyplot figures a test leaves open: the command lines draw theirs and keep them."""
+    yield
+    matplotlib.pyplot.close("all")

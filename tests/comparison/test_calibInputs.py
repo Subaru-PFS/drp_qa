@@ -640,3 +640,145 @@ def testNoScatterLimitsWithoutNormalValues(normalValues):
     }
     # Negative control: the same call for an arc has limits.
     assert scatterLimits("b", 2, ["XeI"], 1500, normalValues)["XeI"][X] != (None, None)
+
+
+# --- the command line (drpQa.py calib inputs) -----------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+import yaml  # noqa: E402
+
+from pfs.drp.qa.comparison import calibInputsCli  # noqa: E402
+from pfs.drp.qa.metrics import readers  # noqa: E402
+
+SET_VISITS = [100, 101, 102, 110, 111, 112, 120, 121]
+
+
+@pytest.fixture
+def world(tmp_path, visits, setNormals, services, monkeypatch):
+    """Put the set of `_listing` in the opdb and its measurements in a Butler collection, n3 wrong on 111.
+
+    The opdb also lists a one-off arc (140) and a bootstrap's arc (141), which are no part of the set.
+    Returns ``main``'s arguments (report ``inputs.md`` in ``directory``, judged against the set's own
+    normal values), the Butler reads made and the line residuals to answer ``dmLineResidualData``
+    with (none unless a test fills ``residuals``).
+    """
+    runs = tmp_path / "runs.yaml"
+    runs.write_text(yaml.safe_dump({"runs": [{"name": "run99", "nights": ["2026-10-29", "2026-11-02"]}]}))
+    listed = _listing()
+    oneOff = listed[listed["pfs_visit_id"] == 100].assign(pfs_visit_id=140, iic_sequence_id=74)
+    bootstrap = oneOff.assign(pfs_visit_id=141, iic_sequence_id=75, sequence_name="Bootstrap (Ne)")
+    services.listing = pd.concat([listed, oneOff, bootstrap], ignore_index=True)
+    normals = tmp_path / "normals.parquet"
+    setNormals.to_parquet(normals)
+    tables = dict(
+        zip(calibInputsCli.TABLES, _metrics(visits, bad={(111, 3)}), strict=True)
+    )  # TABLES is in _metrics' order
+    state = SimpleNamespace(read=[], residuals=None, directory=tmp_path)
+
+    def readMetrics(butler, visits, datasetType, collections, progress=False):
+        state.read.append((datasetType, tuple(collections), tuple(visits)))
+        return state.residuals if datasetType == "dmLineResidualData" else tables[datasetType]
+
+    monkeypatch.setattr(readers, "readMetrics", readMetrics)
+    state.arguments = ["--period", "run99", "--runs", str(runs), "--collection", "u/me/redo"]
+    state.arguments += ["--normal-values", str(normals), "-o", str(tmp_path / "inputs.md")]
+    return state
+
+
+def testMainWritesTheGoNoGoForTheBuild(world, services):
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    # The set's arcs and traces are read from the collection, one read per table: not its dark, and
+    # not the arcs of another cadence.
+    assert world.read == [(name, ("u/me/redo",), tuple(SET_VISITS)) for name in calibInputsCli.TABLES]
+    assert {130, 140, 141} <= set(services.listing["pfs_visit_id"])  # Negative control: they were listed.
+    assert [(b.repo, b.writeable) for b in services.butlers] == [("/work/datastore", False)]
+    assert services.opdbs == [{"host": "pfsa-db", "port": 5432, "dbname": "opdb", "user": "public_user"}]
+
+    grid = pd.read_csv(world.directory / "inputs-gonogo.csv", index_col=0)
+    assert list(grid.index) == ["n1", "n2", "n3", "n4"] and [int(c) for c in grid.columns] == SET_VISITS
+    assert grid.loc["n3", "111"] == "no-go"
+    assert (grid.drop(index="n3") == "go").all().all() and (grid.loc["n3"].drop("111") == "go").all()
+    judged = pd.read_csv(world.directory / "inputs-detectors.csv")
+    assert len(judged) == len(SET_VISITS) * 4
+    out = judged[judged["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]
+    assert not pd.read_csv(world.directory / "inputs-gate.csv").empty
+    assert set(pd.read_csv(world.directory / "inputs-species.csv")["visit"]) == set(SET_VISITS)
+    assert (world.directory / "inputs.md").read_text().strip()
+    assert not list(world.directory.glob("*.png"))
+
+
+def testWithoutNormalValuesMainJudgesOnTheSequenceRules(world, capsys):
+    arguments = [a for a in world.arguments if a != "--normal-values" and not a.endswith("normals.parquet")]
+    assert calibInputsCli.main([*arguments, "--no-plots"]) == 0
+    assert "no --normal-values" in capsys.readouterr().out
+    judged = pd.read_csv(world.directory / "inputs-detectors.csv")
+    assert set(judged["gateStatus"]) == {"UNKNOWN"}
+    # The wrong detector image is still out, on the sequence rules.
+    out = judged[judged["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]
+    # Negative control: with the normal values the gate judges every image.
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    withValues = pd.read_csv(world.directory / "inputs-detectors.csv")
+    assert set(withValues["gateStatus"]) == {"PASS", "FAIL"}
+
+
+def testMainDrawsTheGridAndTheNoGoDetector(world):
+    rng = np.random.default_rng(1)
+    n = 60
+    world.residuals = pd.DataFrame(
+        {
+            "visit": np.repeat([111, 110], n // 2),
+            "arm": "n",
+            "spectrograph": 3,
+            "fiberId": rng.integers(1, 600, n),
+            "wavelength": rng.uniform(950, 1250, n),
+            "description": rng.choice(["HgI", "CdI"], n),
+            "statusType": rng.choice(["USED", "RESERVED"], n),
+            "dxVisit": rng.normal(0, 0.05, n),
+            "dyVisit": rng.normal(0, 0.05, n),
+        }
+    )
+    assert calibInputsCli.main([*world.arguments, "--detail"]) == 0
+    figures = sorted(path.name for path in world.directory.glob("*.png"))
+    assert (
+        figures
+        == [
+            "inputs-detectors.png",
+            "inputs-gonogo.png",
+            "inputs-lamps.png",
+            "inputs-n3-111-lines.png",  # the no-go image's line residuals; 110 was read for nothing and is not drawn
+            "inputs-n3.png",  # the no-go detector only
+            "inputs-verdicts.png",
+        ]
+    )
+    # The residuals are read for the no-go image alone.
+    assert world.read[-1] == ("dmLineResidualData", ("u/me/redo",), (111,))
+    report = (world.directory / "inputs.md").read_text()
+    assert all(name in report for name in figures)
+
+
+def testAVisitRangeNarrowsTheSet(world):
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "100", "112"]) == 0
+    assert world.read[0][2] == (100, 101, 102, 110, 111, 112)
+    # A range takes every arc and trace in it, whatever its cadence.
+    world.read.clear()
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "121", "141"]) == 0
+    assert world.read[0][2] == (121, 140, 141)
+    with pytest.raises(SystemExit, match="no set arcs or traces"):
+        calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "130", "130"])  # the dark
+    with pytest.raises(SystemExit, match="unknown period"):
+        calibInputsCli.main(["--period", "run1", *world.arguments[2:]])
+
+
+def testNormalValuesAreReadFromParquetOrCsv(tmp_path, setNormals):
+    assert calibInputsCli.readNormalValues(None) is None
+    setNormals.to_parquet(tmp_path / "values.parquet")
+    setNormals.to_csv(tmp_path / "values.csv", index=False)
+    for name in ("values.parquet", "values.csv"):
+        table = calibInputsCli.readNormalValues(str(tmp_path / name))
+        assert list(table.columns) == list(NORMAL_COLUMNS) and len(table) == len(setNormals)
+    setNormals.drop(columns="value").to_csv(tmp_path / "other.csv", index=False)
+    with pytest.raises(SystemExit, match="not a table of normal values: no value"):
+        calibInputsCli.readNormalValues(str(tmp_path / "other.csv"))
