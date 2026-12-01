@@ -48,6 +48,7 @@ __all__ = [
     "detectorWhere",
     "groupFrames",
     "halfCollection",
+    "halfRun",
     "halfTable",
     "heldOutTable",
     "isrCollection",
@@ -156,8 +157,19 @@ def splitHalves(visits: Sequence[int]) -> dict[str, list[int]]:
 
 
 def halfCollection(prefix: str, kind: str, label: str, half: str, arm: str) -> str:
-    """Return the collection one arm's half-masters are built into."""
+    """Return the collection one arm's half-masters are built under."""
     return f"{prefix}/{kind}.{label}.{half}.{arm}"
+
+
+def halfRun(collection: str, stamp: str, arm: str, spectrograph: int) -> str:
+    """Return the RUN one detector's half-master is built in, under `halfCollection`.
+
+    A RUN of its own for each build: ``pipetask`` refuses to write twice into an output
+    collection whose inputs have changed, and the reduced frames a half was combined from are
+    removed after each detector. The time stamp goes first, so the newest sorts last, as the
+    RUNs ``pipetask`` names do.
+    """
+    return f"{collection}/{stamp}.{arm}{int(spectrograph)}"
 
 
 def tmpCollection(prefix: str, label: str, arm: str) -> str:
@@ -230,10 +242,11 @@ def combineCommand(
 ) -> list[str]:
     """Return the ``pipetask`` command that combines one half's reduced frames into a half-master.
 
-    ``visits`` are the half's frames, of those in ``reduced``; ``output`` is `halfCollection`.
+    ``visits`` are the half's frames, of those in ``reduced``; ``output`` is the RUN it is
+    written to (`halfRun`).
     """
     command = _pipetask(butler, jobs)
-    command += ["-i", reduced, "-o", output, "-p", f"{PIPELINES[kind]}#{COMBINE_LABELS[kind]}"]
+    command += ["-i", reduced, "--output-run", output, "-p", f"{PIPELINES[kind]}#{COMBINE_LABELS[kind]}"]
     return [*command, "-d", detectorWhere(visits, arm, spectrographs)]
 
 

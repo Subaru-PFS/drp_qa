@@ -926,8 +926,8 @@ figures from them, without the stack.
   of a difference of two halves over 2 (`metrics.masterNoise.halfMasterNoise`); its variance plane states the
   read noise over the number of frames, and holds neither noise correlated between pixels nor the bias inside a
   dark. One detector at a time, and the reduced frames (205 MB each) are removed before the next; a detector
-  whose halves are already under `--prefix` is not built again without `--rebuild`. A dark of 120 frames takes
-  about 2 h at `-j 12`.
+  whose halves are already under `--prefix` is not built again without `--rebuild`, which builds them anew
+  beside the old ones; the newest are read. A dark of 120 frames takes about 2 h at `-j 12`.
 - **`heldout`**: `--heldout` names dark frames that are in no master, of the run the candidates are for and of
   the length of a science exposure. They are reduced with the candidates and with the masters in force. Two
   such frames share nothing but the masters subtracted from both, so the covariance between them
@@ -948,7 +948,7 @@ python bin.src/drpQa.py calib masters report -o masters-run31
 ```
 
 A candidate is `LABEL=COLLECTION`. The label names its collections under `--prefix`
-(`<prefix>/<kind>.<label>.<half>.<arm>` for the half-masters), so a rebuilt candidate takes a new label. A second
+(the half-masters are in RUNs under `<prefix>/<kind>.<label>.<half>.<arm>`), so a rebuilt candidate takes a new label. A second
 dark built with the same bias is another run with the same `--bias`: the bias's halves are found and not built
 again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
 

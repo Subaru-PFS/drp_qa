@@ -15,8 +15,8 @@ with. The label names its collections under ``--prefix``, so a rebuilt candidate
     Each candidate's input frames, read from its header, are reduced again as its build reduced
     them and combined in four halves: alternate frames, and early against late. One detector at a
     time, and the reduced frames (205 MB each) are removed before the next. A detector whose
-    halves are already under the prefix is not built again without ``--rebuild``. A full dark of
-    120 frames takes about 2 h. The noise of each master is then measured from its halves.
+    halves are already under the prefix is not built again without ``--rebuild``, which builds
+    them anew beside the old ones; the newest are read. A full dark of 120 frames takes about 2 h. The noise of each master is then measured from its halves.
 ``heldout``
     ``--heldout`` names dark frames that are in no master, of the run the candidates are for and
     of the length of a science exposure. They are reduced with the candidates and with the
@@ -147,11 +147,11 @@ class _Runner:
 
 
 def _halvesBuilt(butler, args, kind: str, label: str, arm: str, spectrograph: int) -> bool:
-    from pfs.drp.qa.comparison.butlerQueries import findMaster
+    from pfs.drp.qa.comparison.butlerQueries import findHalfMaster
 
     return all(
-        findMaster(
-            butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm), own=True
+        findHalfMaster(
+            butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm)
         )
         is not None
         for half in cm.HALVES
@@ -237,6 +237,7 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
         except ValueError as error:
             raise SystemExit(f"{name}: {error}") from None
         tmp = cm.tmpCollection(args.prefix, label, arm)
+        stamp = f"{datetime.datetime.now(datetime.UTC):%Y%m%dT%H%M%SZ}"
         status = run(
             f"{name}: reduce {len(mine)} frames",
             cm.reduceCommand(
@@ -254,7 +255,8 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
             if status:
                 run.done += 1
                 continue
-            output = cm.halfCollection(args.prefix, kind, label, half, arm)
+            collection = cm.halfCollection(args.prefix, kind, label, half, arm)
+            output = cm.halfRun(collection, stamp, arm, spectrograph)
             status = run(
                 f"{name}: combine {half}",
                 cm.combineCommand(args.butler, kind, tmp, output, halves[half], arm, [spectrograph]),
@@ -270,7 +272,7 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
 
 def measureHalves(butler, args, cands: dict, masters: pd.DataFrame) -> pd.DataFrame:
     """Return the noise of each candidate from its half-masters, per kind and detector."""
-    from pfs.drp.qa.comparison.butlerQueries import findMaster, readMaster
+    from pfs.drp.qa.comparison.butlerQueries import findHalfMaster, findMaster, readMaster
 
     rows = []
     jobs = [(kind, arm, spectrograph) for kind in cands for arm, spectrograph in detectorsOf(args)]
@@ -279,13 +281,8 @@ def measureHalves(butler, args, cands: dict, masters: pd.DataFrame) -> pd.DataFr
     for number, (kind, arm, spectrograph) in enumerate(jobs, start=1):
         label = cands[kind]["label"]
         refs = {
-            half: findMaster(
-                butler,
-                kind,
-                arm,
-                spectrograph,
-                cm.halfCollection(args.prefix, kind, label, half, arm),
-                own=True,
+            half: findHalfMaster(
+                butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm)
             )
             for half in cm.HALVES
         }

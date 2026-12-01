@@ -11,6 +11,7 @@ import json
 import sys
 import types
 import uuid
+from fnmatch import fnmatch
 from types import SimpleNamespace
 
 import numpy as np
@@ -72,6 +73,14 @@ class StubButler:
         self.logs = {}  # (collection, visit, arm, spectrograph) -> messages
         self.provenance = {}  # (visit, arm, spectrograph) -> the postISRCCD's header
         self.byId = {}
+        self.collections = SimpleNamespace(query_info=self.runs)
+
+    def runs(self, pattern):
+        """Return the RUNs matching a pattern, and a chain beside them that is not one."""
+        names = sorted({ref.run for ref, _ in self.masters.values() if fnmatch(ref.run, pattern)})
+        infos = [SimpleNamespace(name=name, type=SimpleNamespace(name="RUN")) for name in names]
+        chain = SimpleNamespace(name=pattern.replace("*", "chain"), type=SimpleNamespace(name="CHAINED"))
+        return [*infos, chain]
 
     def addMaster(self, kind, collection, arm, spectrograph, master):
         ref = SimpleNamespace(
@@ -110,9 +119,10 @@ class StubButler:
             if collection.startswith(PREFIX):
                 searched.append("PFS/defaults")
         for collection in searched:
-            found = self.masters.get((kind, collection, bind["armName"], bind["spectrographId"]))
-            if found is not None:
-                return [found[0]]
+            for (aKind, name, arm, spectrograph), (ref, _) in self.masters.items():
+                mine = (aKind, arm, spectrograph) == (kind, bind["armName"], bind["spectrographId"])
+                if mine and collection in (name, ref.run):
+                    return [ref]
         return []
 
     def get_dataset(self, identifier):
@@ -323,18 +333,15 @@ def testADarksFramesAreReducedWithTheBiasItWasBuiltWith():
     assert not command[command.index("-i") + 1].startswith("PFS/defaults")
 
 
-def testAHalfIsCombinedFromItsOwnFrames():
-    command = calibMasters.combineCommand(
-        BUTLER,
-        "bias",
-        f"{PREFIX}/tmp.new.b",
-        calibMasters.halfCollection(PREFIX, "bias", "new", "early", "b"),
-        [1, 2],
-        "b",
-        [1],
-    )
+def testAHalfIsCombinedFromItsOwnFramesIntoARunOfItsOwn():
+    collection = calibMasters.halfCollection(PREFIX, "bias", "new", "early", "b")
+    output = calibMasters.halfRun(collection, "20261201T010000Z", "b", 1)
+    assert output == f"{PREFIX}/bias.new.early.b/20261201T010000Z.b1"
+    command = calibMasters.combineCommand(BUTLER, "bias", f"{PREFIX}/tmp.new.b", output, [1, 2], "b", [1])
     assert command[command.index("-i") + 1] == f"{PREFIX}/tmp.new.b"
-    assert command[command.index("-o") + 1] == f"{PREFIX}/bias.new.early.b"
+    assert command[command.index("--output-run") + 1] == output
+    # Negative control: no output collection is defined, which pipetask would refuse to write to twice.
+    assert "-o" not in command
     assert command[command.index("-p") + 1] == "$DRP_STELLA_DIR/pipelines/bias.yaml#cpBiasCombine"
     assert command[command.index("-d") + 1].endswith("visit IN (1, 2)")
     dark = calibMasters.combineCommand(BUTLER, "dark", "tmp", "out", [1], "r", None)
@@ -413,13 +420,15 @@ def testAMasterIsFoundInItsCollectionOrByTheVisitsTime(world):
     )
 
 
-def testAHalfMasterMustBeInItsOwnCollection(world):
-    """An output collection chains its inputs: without a half of its own it would give a master in force."""
+def testAHalfMasterIsReadFromTheRunsUnderItsCollection(world):
+    """An output collection chains its inputs: searched itself, an empty one gives a master in force."""
     built = calibMasters.halfCollection(PREFIX, "dark", "new", "A", "b")
-    assert butlerQueries.findMaster(world, "dark", "b", 1, built, own=True).run == f"{built}/run"
+    assert butlerQueries.findHalfMaster(world, "dark", "b", 1, built).run == f"{built}/run"
     missing = calibMasters.halfCollection(PREFIX, "dark", "other", "A", "b")
-    assert butlerQueries.findMaster(world, "dark", "b", 1, missing, own=True) is None
-    # Negative control: the search alone finds the dark in force behind the empty collection.
+    assert butlerQueries.findHalfMaster(world, "dark", "b", 1, missing) is None
+    # A detector the RUNs under the collection do not hold was not built either.
+    assert butlerQueries.findHalfMaster(world, "dark", "b", 2, built) is None
+    # Negative control: a search of the collection itself finds the dark in force behind it.
     assert butlerQueries.findMaster(world, "dark", "b", 1, missing).run == "PFS/defaults/run"
     assert not calibMastersCli._halvesBuilt(world, arguments(), "dark", "other", "b", 1)
     assert calibMastersCli._halvesBuilt(world, arguments(), "dark", "new", "b", 1)
@@ -775,9 +784,11 @@ def testADryRunPrintsTheCommandsAndRunsNothing(stack, tmp_path, capsys):
     # One detector: its frames reduced, its four halves combined, and the reduced frames removed, in that order.
     first = lines[:6]
     assert "bias.yaml#isr" in first[0] and "spectrograph IN (1)" in first[0] and "-j 12" in first[0]
-    assert [line.split(" -o ")[1].split()[0] for line in first[1:5]] == [
+    runs = [line.split(" --output-run ")[1].split()[0] for line in first[1:5]]
+    assert [name.rsplit("/", 1)[0] for name in runs] == [
         f"{PREFIX}/bias.new.{half}.b" for half in ("A", "B", "early", "late")
     ]
+    assert all(name.endswith(".b1") for name in runs)
     assert first[5].startswith("butler remove-runs") and f"{PREFIX}/tmp.new.b/*" in first[5]
     assert "reduceExposure.yaml" not in out
 

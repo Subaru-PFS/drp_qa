@@ -19,6 +19,7 @@ __all__ = [
     "detectorHoldings",
     "earlierReductions",
     "earlierRuns",
+    "findHalfMaster",
     "findMaster",
     "freshPipelines",
     "mastersUsed",
@@ -499,7 +500,6 @@ def findMaster(
     spectrograph: int,
     collections: "str | Sequence[str]",
     visit: int | None = None,
-    own: bool = False,
     instrument: str = "PFS",
 ):
     """Return the reference of a master bias or dark, or `None` when there is none.
@@ -521,10 +521,6 @@ def findMaster(
         the visit was taken. Without, the first master the collections hold whatever its
         validity range: a candidate in the collection it was certified into or the RUN it was
         built in, or a half-master.
-    own : `bool`, optional
-        Without a visit: only a master in a RUN of the collections themselves counts. A
-        ``pipetask`` output collection chains its inputs after its own RUNs, so one that holds
-        no master of its own would otherwise give a master of its inputs.
     instrument : `str`, optional
         Instrument name. Default is ``PFS``.
 
@@ -554,14 +550,35 @@ def findMaster(
         if type(error).__name__ == "MissingCollectionError":
             return None
         raise
-    ref = refs[0] if refs else None
-    if (
-        ref is not None
-        and own
-        and not any(ref.run == each or ref.run.startswith(f"{each}/") for each in collections)
-    ):
-        return None
-    return ref
+    return refs[0] if refs else None
+
+
+def findHalfMaster(butler, kind: str, arm: str, spectrograph: int, collection: str, instrument: str = "PFS"):
+    """Return the reference of a detector's half-master, or `None` when it was not built.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    kind : `str`
+        ``bias`` or ``dark``.
+    arm, spectrograph
+        The detector.
+    collection : `str`
+        The collection the half-masters of the arm were built under
+        (`pfs.drp.qa.comparison.calibMasters.halfCollection`).
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `lsst.daf.butler.DatasetRef` or `None`
+        The half-master in the newest RUN under the collection that holds one for the
+        detector. Only those RUNs are searched: a collection ``pipetask`` made chains its
+        inputs after its own RUNs, and a search of it would give a master of the inputs.
+    """
+    runs = ownRuns(butler, collection)
+    return findMaster(butler, kind, arm, spectrograph, runs, instrument=instrument) if runs else None
 
 
 def mastersUsed(
