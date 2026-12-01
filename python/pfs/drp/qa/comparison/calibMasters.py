@@ -1001,7 +1001,8 @@ def buildMasterReport(
                 "ISR subtracts no dark by dark time here. It fits the master's amplitude in a box of the "
                 "detector and subtracts the master times that factor, so the master's noise is multiplied by "
                 "it and a bias no longer cancels at the dark frames' length. The factor is the time the dark "
-                "was scaled to over the frame's dark time."
+                "was scaled to over the frame's dark time. One factor scales the whole master, so where the "
+                "detector does not follow the box a level is left: see the maps of what is left above."
             ]
             header = [
                 "detector",
@@ -1010,6 +1011,8 @@ def buildMasterReport(
                 "factor fitted",
                 "shared (e⁻²)",
                 "predicted (e⁻²)",
+                "level left (e⁻)",
+                "block scatter (e⁻)",
             ]
             rows = [
                 [
@@ -1019,6 +1022,8 @@ def buildMasterReport(
                     _range([row.scaleLow, row.scaleHigh]),
                     _number(row.shared, ".2f"),
                     _number(row.predicted, ".2f"),
+                    _number(row.level, ".2f"),
+                    _number(row.blockSigma, ".3f"),
                 ]
                 for row in fitted.sort_values(["detector", "group", "config"]).itertuples()
             ]

@@ -459,7 +459,7 @@ def _measureReference(job: tuple[int, str, int]) -> dict | None:
 
 def _pooled(function, jobs: list, processes: int, initargs: tuple, what: str) -> list:
     """Run ``function`` over ``jobs`` in worker processes, printing progress."""
-    print(f"{what}: {len(jobs)} detector images' worth, {processes} processes", flush=True)
+    print(f"{what}: {len(jobs)} to do, {processes} processes", flush=True)
     started, results = time.time(), []
     with Pool(processes, initializer=_start, initargs=initargs) as pool:
         for number, result in enumerate(pool.imap_unordered(function, jobs), start=1):
@@ -530,7 +530,7 @@ def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
             jobs,
             min(args.jobs, len(jobs)),
             (args.butler, None, state),
-            "measuring held-out frames",
+            "measuring held-out frames, by detector",
         )
         frames = pd.DataFrame([row for result in results for row in result[0]])
         pairs = pd.DataFrame([row for result in results for row in result[1]])
@@ -566,7 +566,7 @@ def reference(args, out: Path) -> int:
         jobs,
         min(args.jobs, len(jobs)),
         (args.butler, collections, {"reference": collections}),
-        "measuring reference exposures",
+        "measuring reference exposures, by detector image",
     )
     table = pd.DataFrame([row for row in results if row is not None])
     if table.empty:
