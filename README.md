@@ -125,9 +125,9 @@ but not judged, each with its reason:
 - Flagged-line rate (`pctFlagged`). It is a property of the line list and the fit's flags, not of the frame.
 - Saturation (`nSaturatedLines`, `pctSaturatedPixels`) and line flux. Stored for cross-visit comparison; no limit
   has been set.
-- The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). Measured before a calibration is
-  certified and listed for the person certifying it (`drpQa.py calib profiles`, by
-  `metrics.fiberProfiles.WING_EXCESS_LIMIT`): run-level, not stored per image or loaded into qadb.
+- The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). Measured on each quartz, of the
+  calibration in force, and loaded into qadb; and before a calibration is certified, listed for the person
+  certifying it (`drpQa.py calib profiles`, by `metrics.fiberProfiles.WING_EXCESS_LIMIT`). No check reads them.
 - The noise a master bias or dark adds to every exposure (`metrics.masterNoise`). Measured before a master is
   certified and listed for the person certifying it (`drpQa.py calib masters`): per master, not stored per image
   or loaded into qadb.
@@ -559,7 +559,8 @@ Raws without those cards (before 2025-11) need `assumeTwilight` and a data query
 #### `fiberProfilesQa`
 
 Per detector, measures the `fiberProfiles` calibration the collections resolve for a visit
-(`pfs.drp.qa.metrics.fiberProfiles`) and stores numbers only. It is not in `drpQA.yaml`: it has a pipeline of its
+(`pfs.drp.qa.metrics.fiberProfiles`) and stores numbers only. In `drpQA.yaml` it measures, on each quartz, the
+calibration in force: every exposure of the run is extracted with those profiles. It also has a pipeline of its
 own, `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs on a candidate calibration before it
 is certified (see
 [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified)).
@@ -579,8 +580,8 @@ is certified (see
 With a candidate calibration's collection first in the inputs, it is the candidate that is measured.
 `calibVisit0` in both tables says which calibration a row is of, and `calibRun` the Butler RUN it was read from.
 The task measures on a quartz, and skips any other visit from the raw header before the calibration is read, so
-that it can join a nightly pipeline; `fiberProfilesQa:anyFrameType=True`, which `drpQa.py calib profiles` sets,
-measures on a visit of any type.
+in the nightly pipeline it costs the header and the pfsConfig on every other visit;
+`fiberProfilesQa:anyFrameType=True`, which `drpQa.py calib profiles` sets, measures on a visit of any type.
 
 #### `fiberNormsQa`
 
@@ -983,7 +984,8 @@ the Butler keeps only the half-masters, under `--prefix`. The NIR masters are no
 
 ## Loading QA results into qadb
 
-`drpQa.py load` copies what `imageQualityQa`, `dmLineResiduals` and `twilightFluxQa` wrote to the Butler into
+`drpQa.py load` copies what `imageQualityQa`, `dmLineResiduals`, `twilightFluxQa`, `reductionStats` and
+`fiberProfilesQa` wrote to the Butler into
 qadb (`spt_qa_database`), after the fact, and judges it (`pfs.drp.qa.qadb.loader`). The Butler is the record of
 what was measured, and a database outage cannot fail a quantum. One code path serves qaActor after each visit's
 pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
@@ -993,6 +995,12 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
   columns in snake_case (`pfs.drp.qa.qadb.tables`), keyed by the processing, the visit and the camera (`b1`). A
   Butler column reaches qadb once both the schema and the table's spec name it; the fiber arrays and the
   per-flag percentages of `iqQaMetrics` stay in the Butler. No numbers table holds a verdict.
+- **Fiber profiles.** `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the detector metrics of the calibration in
+  force on each quartz image, with the calibration they are of (`calib_visit0`, `calib_run`).
+  `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber`, keyed by the camera, the calibration and the fiber, not
+  by the image: every quartz of a run measures the same calibration, so its rows are read from the Butler for the
+  first image of each calibration and stored once. `pfs.drp.qa.qadb.reader.readFiberProfiles` reads the
+  metrics back and `readProfileFibers` the fibers of the calibrations they name.
 - **Twilights.** `twilight_qa` holds the twilight metrics per image. The loader measures them from
   `twilightFiberFlux` once the sequence is complete; see [Twilights](#twilights).
 - **Processing.** Each Butler RUN found is a `data_processing_pipe2d` row (collection and RUN name), with the drp_qa

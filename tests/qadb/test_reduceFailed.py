@@ -131,7 +131,9 @@ def testMarkerAndLoadUnderOneRunNameShareAProcessing(qadb):
     opdb = FakeOpDB(_cameras(1000, ["b1", "r1"]))
     markReduceFailed(qadb, opdb, "u/test/qa", "run/same", 1000, returnCode=1, status="FAILED")
     _judge(qadb, "run/same", 1000, "b1", "PASS")
-    assert qadb.query_scalar("SELECT count(*) FROM data_processing_pipe2d") == 1
+    # Counted in the test's collection: a scratch copy of qadb holds the real processings too.
+    processings = "SELECT count(*) FROM data_processing_pipe2d WHERE collection_name = 'u/test/qa'"
+    assert qadb.query_scalar(processings) == 1
     gate = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
     assert gate.to_dict() == {"b": "PASS", "r": REDUCE_FAILED_STATUS}
     # Negative control: the marked row was replaced, not kept beside the verdict.

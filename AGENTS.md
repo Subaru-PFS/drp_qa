@@ -34,9 +34,9 @@ the pipeline/config glue to run them.
 ### Key components
 
 - **QA pipeline (`pipelines/drpQA.yaml`)** — defines the sequence of QA tasks. It
-  currently registers **six** task labels, and only these run under `pipetask`:
+  currently registers **seven** task labels, and only these run under `pipetask`:
   `extractionQa`, `extractionQaCombined`, `imageQualityQa`, `dmLineResiduals`,
-  `twilightFluxQa`, `reductionStats`.
+  `twilightFluxQa`, `reductionStats`, `fiberProfilesQa`.
 - **Reduce then measure (two `pipetask` commands)** — `drpQa.py redo` and `drpQa.py calib validate`
   reduce with drp_stella's `reduceExposure` (less `mergeArms`), applying `drpActor`'s per-sequence-type
   config, and then measure with `drpQA.yaml`'s tasks; the pipeline paths and labels are in
@@ -59,15 +59,17 @@ the pipeline/config glue to run them.
     (the reduction's own inputs all optional), so it runs on every exposed detector and
     writes the coverage metrics `isrRan`, `reduceExposureRan` and `reductionStage` whatever
     ran — even a detector whose reduction never started. Loaded into `detector_health_qa`.
-- **QA modules *not* wired into `drpQA.yaml`** — these exist as `PipelineTask`s or CLIs
-  but must be run via their own pipeline/entry point:
   - `fiberProfilesQa.py` — measures a `fiberProfiles` calibration, per detector: one row per fiber
     (`fiberProfilesQaFibers`: width, wing light, `wingExcess` against the slit neighbours, and whether
     the profile is a copy of its neighbours, `replaced`) and the detector's metrics in long format
-    (`fiberProfilesQaMetrics`). Numbers only. It has its own pipeline, `pipelines/fiberProfilesQa.yaml`,
-    which `drpQa.py calib profiles` runs on a candidate calibration before it is certified; the
-    stack-free measurement is `metrics/fiberProfiles.py`. It skips visits that are not quartzes unless
-    `anyFrameType` is set, so that it can join `drpQA.yaml` once something reads its tables
+    (`fiberProfilesQaMetrics`). Numbers only; the stack-free measurement is `metrics/fiberProfiles.py`.
+    In `drpQA.yaml` it measures the calibration in force on each quartz and skips any other visit at
+    the raw header. `drpQa.py load` stores the metrics per image (`fiber_profiles_qa`) and the fibers
+    once per calibration (`fiber_profiles_qa_fiber`). It also has a pipeline of its own,
+    `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs with `anyFrameType` on a
+    candidate calibration before it is certified
+- **QA modules *not* wired into `drpQA.yaml`** — these exist as `PipelineTask`s or CLIs
+  but must be run via their own pipeline/entry point:
   - `skySubtractionQa.py` — sky subtraction accuracy (`SkyArmSubtractionTask`,
     `SkySubtractionQaTask`)
   - `fluxCalQa.py`, `fluxCal/fluxCalQA.py` — flux calibration validation
@@ -532,9 +534,11 @@ drpQA.yaml#twilightFluxQa            dims: (instrument, visit, arm, spectrograph
     ← reads: pfsArm, raw.metadata, pfsConfig (optional)
     → writes: twilightFiberFlux (twilights only)
 
-fiberProfilesQa.yaml (drpQa.py calib profiles; not in drpQA.yaml)   dims: (instrument, visit, arm, spectrograph)
-    ← reads: raw.metadata, fiberProfiles (calibration: the candidate's, first in the inputs), pfsConfig (optional)
-    → writes: fiberProfilesQaFibers, fiberProfilesQaMetrics (numbers, no verdict)
+drpQA.yaml#fiberProfilesQa           dims: (instrument, visit, arm, spectrograph)
+    ← reads: raw.metadata, fiberProfiles (calibration, on a quartz only), pfsConfig (optional)
+    → writes: fiberProfilesQaFibers, fiberProfilesQaMetrics (quartzes only; numbers, no verdict)
+    (also fiberProfilesQa.yaml, for drpQa.py calib profiles: any visit, the candidate's calibration
+     first in the inputs)
 
 drpQA.yaml#extractionQa              → extQaStats, extQaImage, extQaImage_pickle
 drpQA.yaml#extractionQaCombined      ← extQaImage_pickle (multiple)
@@ -542,12 +546,14 @@ drpQA.yaml#extractionQaCombined      ← extQaImage_pickle (multiple)
 
 drpQa.py load / pfs.drp.qa.qadb.loader.loadCollection   (after pipetask, not a task)
     ← reads: iqQaMetrics, iqQaSpeciesMetrics, dmLineResidualSummary, dmLineResidualMetrics,
+             reductionStats, fiberProfilesQaMetrics, and fiberProfilesQaFibers of one image per calibration;
              packages (per RUN), pfsArm headers (the reducing pipeline);
              for a twilight visit, the opdb's visit_set and iic_sequence(_status), and once the
              sequence is complete the twilightFiberFlux of its visits;
              qa_normal_value (the collection's normal values)
     → pfs.drp.qa.metrics.gate.gate: one verdict per image
     → writes to qadb: image_quality_qa(_species), dm_line_residual_qa(_metric), twilight_qa,
+             detector_health_qa, fiber_profiles_qa (per image), fiber_profiles_qa_fiber (per calibration),
              data_processing_pipe2d, pfs_visit, qa_gate (idempotent upserts)
 
 drpQa.py values / pfs.drp.qa.qadb.judge.makeValues   (qadb only: no Butler, no stack)

@@ -11,6 +11,10 @@ than one Butler RUN of the collection is read, table by table, as the newest
 RUN that wrote that table: a task rerun alone into a newer RUN shows its new
 rows beside the other task's older ones. ``since`` is the image's latest gate row.
 Visit times are qadb's ``pfs_visit.issued_at`` (HST); qadb holds no IIC sequence.
+
+The ``fiberProfiles`` calibration is read in two steps: `readFiberProfiles` gives
+the detector metrics of each quartz image, with the calibration they are of, and
+`readProfileFibers` the per-fiber rows of those calibrations, stored once each.
 """
 
 from typing import Any
@@ -18,15 +22,18 @@ from typing import Any
 import pandas as pd
 
 from pfs.drp.qa.qadb.tables import (
+    FIBER_PROFILES,
     IMAGE_KEYS,
     IMAGE_QUALITY,
     LINE_RESIDUAL,
     LINE_RESIDUAL_METRIC,
     NORMAL_VALUE,
+    PROFILE_FIBER_COLUMNS,
     QA_GATE,
     TWILIGHT_QA,
     TableSpec,
     normalValueFrame,
+    profileFiberFrame,
     slitOffsetConfirmedFrame,
 )
 
@@ -36,8 +43,10 @@ __all__ = [
     "LAST_VISIT",
     "PROCESSING_ID",
     "collectionLoaded",
+    "readFiberProfiles",
     "readGate",
     "readNormalValues",
+    "readProfileFibers",
     "readQadb",
     "readSlitOffsetConfirmed",
     "readTwilight",
@@ -106,6 +115,27 @@ SELECT pfs_visit_id, issued_at AS time_exp_start FROM pfs_visit WHERE pfs_visit_
 _NORMAL_SQL = (
     "SELECT * FROM qa_normal_value WHERE collection_name = :collection"
     " ORDER BY valid_from, metric, camera, frame_type, selector"
+)
+
+
+# The calibration's detector metrics of each image, from the newest processing of the collection that wrote
+# them for it. No gate row is asked for: a quartz with nothing else measured still says what it was reduced with.
+_FIBER_PROFILES_SQL = f"""
+WITH newest AS (
+    SELECT t.pfs_visit_id, t.camera_name, MAX(t.processing_id) AS processing_id
+    FROM {FIBER_PROFILES.name} t JOIN data_processing_pipe2d p ON p.processing_id = t.processing_id
+    WHERE p.collection_name = :collection AND t.pfs_visit_id BETWEEN :first AND :last
+    GROUP BY t.pfs_visit_id, t.camera_name
+)
+SELECT t.* FROM {FIBER_PROFILES.name} t
+    JOIN newest w ON w.processing_id = t.processing_id
+        AND w.pfs_visit_id = t.pfs_visit_id AND w.camera_name = t.camera_name
+ORDER BY t.pfs_visit_id, t.camera_name, t.metric
+"""
+
+_PROFILE_FIBERS_SQL = (
+    "SELECT * FROM fiber_profiles_qa_fiber WHERE calib_run = ANY(:runs)"
+    " ORDER BY camera_name, calib_visit0, calib_run, fiber_id"
 )
 
 
@@ -353,3 +383,59 @@ def readSlitOffsetConfirmed(qadb: Any, run: str | None = None) -> pd.DataFrame:
         params["run"] = run
     sql += " ORDER BY run, spectrograph, fiber_id"
     return slitOffsetConfirmedFrame(qadb.query_dataframe(sql, params=params))
+
+
+def readFiberProfiles(
+    qadb: Any, collection: str, first: int = FIRST_VISIT, last: int = LAST_VISIT
+) -> pd.DataFrame:
+    """Read the ``fiberProfiles`` calibration's detector metrics for a visit range of a collection.
+
+    Parameters
+    ----------
+    qadb : `pfs.utils.database.qadb.QaDB`
+        The qadb, read-only.
+    collection : `str`
+        The collection, as loaded.
+    first, last : `int`
+        The visit range, inclusive.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        ``fiberProfilesQaMetrics`` rows, as the task stores them: ``visit``, ``arm``, ``spectrograph``,
+        ``calibVisit0``, ``calibRun``, ``metric`` and ``value``, with `PROCESSING_ID`. One set per
+        quartz image, from the newest processing that measured it; ``calibVisit0`` and ``calibRun``
+        say which calibration was in force on it, for `readProfileFibers`.
+    """
+    params = {"collection": collection, "first": int(first), "last": int(last)}
+    rows = qadb.query_dataframe(_FIBER_PROFILES_SQL, params=params)
+    return _butlerFrame(rows, FIBER_PROFILES).reset_index(drop=True)
+
+
+def readProfileFibers(qadb: Any, calibrations: pd.DataFrame) -> pd.DataFrame:
+    """Read the per-fiber rows of some ``fiberProfiles`` calibrations.
+
+    Parameters
+    ----------
+    qadb : `pfs.utils.database.qadb.QaDB`
+        The qadb, read-only.
+    calibrations : `pandas.DataFrame`
+        The calibrations wanted, per detector: ``arm``, ``spectrograph``, ``calibVisit0`` and
+        ``calibRun``, e.g. rows of `readFiberProfiles`. Repeats are read once.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        `pfs.drp.qa.qadb.tables.profileFiberFrame`: one row per fiber of each calibration, ordered by
+        detector, calibration and fiber. No rows for a calibration whose fibers were never loaded.
+    """
+    keys = ["arm", "spectrograph", "calibVisit0", "calibRun"]
+    wanted = calibrations[keys].drop_duplicates().astype({"spectrograph": "int64", "calibVisit0": "int64"})
+    wanted = wanted.assign(arm=wanted["arm"].astype(str), calibRun=wanted["calibRun"].astype(str))
+    runs = sorted(set(wanted["calibRun"]))
+    if not runs:
+        return profileFiberFrame(pd.DataFrame(columns=list(PROFILE_FIBER_COLUMNS)))
+    rows = qadb.query_dataframe(_PROFILE_FIBERS_SQL, params={"runs": runs})
+    fibers = profileFiberFrame(rows)
+    # A RUN holds every detector's calibration, and may hold more than one of a detector: keep those asked for.
+    return fibers.merge(wanted, on=keys, how="inner").reset_index(drop=True)

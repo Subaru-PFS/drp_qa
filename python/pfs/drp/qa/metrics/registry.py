@@ -914,8 +914,9 @@ EXCLUSIONS = (
     ),
     (
         "The statistics of the fiberProfiles calibration (fiberProfilesQa)",
-        "Measured before a calibration is certified and listed for the person certifying it (drpQa.py calib "
-        "profiles, by metrics.fiberProfiles.WING_EXCESS_LIMIT): run-level, not stored per image or loaded into qadb.",
+        "Measured on each quartz, of the calibration in force, and loaded into qadb; and before a calibration is "
+        "certified, listed for the person certifying it (drpQa.py calib profiles, by "
+        "metrics.fiberProfiles.WING_EXCESS_LIMIT). No check reads them.",
     ),
     (
         "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",
