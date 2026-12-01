@@ -203,6 +203,42 @@ def testCadence(periods, visit, listing):
     assert cadence[40] == ""
 
 
+def testBootstrapIsItsOwnCadence(periods, visit, listing):
+    def cadenceOf(arcName, traceName):
+        # A one-visit arc on each of four nights.
+        arcs = [
+            visit(100 + day, f"2026-01-{2 + day:02d} 16:00", "scienceArc", sequence=100 + day, name=arcName)
+            for day in range(4)
+        ]
+        # A sequence of two traces, in a sequence group.
+        traces = [
+            visit(200 + i, f"2026-01-03 16:1{i}", "scienceTrace", sequence=200, name=traceName, group=9)
+            for i in range(2)
+        ]
+        visits = listing(
+            *arcs,
+            *traces,
+            # A trace taken once, a trace of another name in the two's group, and no arc or trace.
+            visit(300, "2026-01-03 16:20", "scienceTrace", sequence=300, name=traceName),
+            visit(400, "2026-01-03 16:30", "scienceTrace", sequence=400, name="Trace", group=9),
+            visit(500, "2026-01-03 21:00", "scienceObject", sequence=500, name=arcName),
+        )
+        return classifyVisits(visits, periods.values()).set_index("pfs_visit_id")["cadence"]
+
+    cadence = cadenceOf("Bootstrap (Ne)", "bootstrap")
+    assert set(cadence.loc[100:103]) == {"bootstrap"}  # whatever the nights...
+    assert set(cadence.loc[200:201]) == {"bootstrap"}  # ...and the visits of the sequence
+    assert cadence[300] == "bootstrap"
+    assert cadence[400] == "single"  # a bootstrap makes no set of its group's other traces
+    assert cadence[500] == ""
+    # Negative control: under other names the same visits are told apart by their counts.
+    control = cadenceOf("Arc: Neon", "Trace")
+    assert set(control.loc[100:103]) == {"daily"}
+    assert set(control.loc[200:201]) == {"set"}
+    assert control[300] == "single"
+    assert control[400] == "set"
+
+
 def testSequenceNamesAreStripped(periods, visit, listing):
     visits = listing(visit(1, "2026-01-03 17:00", "scienceArc", name="Arc: Neon "))
     assert classifyVisits(visits, periods.values())["sequence_name"].tolist() == ["Arc: Neon"]

@@ -751,7 +751,10 @@ opdb, the Butler and qadb are all reachable, and writes no parquet and no report
 - **Daily arcs and traces are told from sets.** A calibration *set* is 3 exposures per arc lamp and 10
   traces; one-visit sequences of its sequence group (`group_id`) belong to it. Another one-visit sequence is *daily* when
   its name recurs on 4 or more nights (from Run28, a neon arc and a trace, and IIS frames, each day, for drift), and a
-  one-off *single* otherwise (positioner scans, bootstrap exposures).
+  one-off *single* otherwise (positioner scans).
+- **A bootstrap's arcs and traces are a cadence of their own**, *bootstrap*, by sequence name (`Bootstrap`,
+  `Bootstrap (Ne)`), whatever the number of visits in a sequence or of nights they were taken on. They count
+  towards no set and no daily.
 - **Sky visits are labelled** from the telescope status: a *focus sweep* (10 or more focus offsets spanning at least
   0.5 mm on one field in one night), and *dithered* visits.
 
@@ -765,7 +768,7 @@ python bin.src/drpQa.py redo run31 --only load,values,judge --accept wtg
 ```
 
 The stages are `process` (reduce then measure), `load`, `values` and `judge`; `--only` runs a subset to resume
-after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`;
+after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`, `bootstrap`;
 repeatable) processes only the arcs and traces of those cadences; `--arm b r m` and `--spectrograph 1 2`
 process only some detectors (e.g. `--arm b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
 (`pipetask qgraph`) and writes nothing.
