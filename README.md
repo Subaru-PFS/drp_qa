@@ -897,6 +897,9 @@ python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --
 python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 ```
 
+A visit the Butler holds a raw image of the detectors for, but no `pfsConfig`, is left out and named on the
+first line of output: `pipetask` refuses a candidate's whole pass over one such visit.
+
 The set's own images read near zero against a calibration built from them, so the later nights are the fair
 comparison. A candidate built from the go/no-go pick is made with the certified build's own task configurations,
 stack and inputs (read from its collection) and only the visit list changed.

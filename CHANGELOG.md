@@ -10,6 +10,14 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`drpQa.py calib validate` leaves out a visit with no `pfsConfig` again** (PIPE2D-2028) — a chosen visit the
+  Butler holds a raw image of the detectors for, but no `pfsConfig`, stopped `pipetask` from building a
+  candidate's whole pass. `run` and `report` now leave it out and name it, from the Butler
+  (`butlerQueries.visitsWithoutPfsConfig`); the earlier filter read a parquet table that is no longer written.
+  A visit with no raw image stays in the list: it makes no quanta.
+
 ## [0.22.0] - 2026-12-01
 
 ### Added

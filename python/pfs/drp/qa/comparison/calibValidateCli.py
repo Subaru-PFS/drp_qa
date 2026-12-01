@@ -14,7 +14,9 @@ arms -- with the change from the previous run's calibration when ``--previous`` 
     drpQa.py calib validate report ... -o validate-run31.md
 
 The visits (the period's set-cadence arcs and traces plus its daily arcs and traces, or
-``--visits FIRST LAST``) come from the opdb (``--opdb-host``).
+``--visits FIRST LAST``) come from the opdb (``--opdb-host``). A visit the Butler holds a raw image
+of the detectors for, but no ``pfsConfig``, is left out and named: ``pipetask`` would refuse a
+candidate's whole pass over it.
 """
 
 import argparse
@@ -65,6 +67,20 @@ def chooseVisits(args) -> pd.DataFrame:
     if chosen.empty:
         raise SystemExit("no arcs or traces among the chosen visits")
     return chosen
+
+
+def dropWithoutPfsConfig(butler, args, visits: pd.DataFrame) -> pd.DataFrame:
+    """Return ``visits`` less those with a raw image of the detectors but no ``pfsConfig``, naming them."""
+    from pfs.drp.qa.comparison.butlerQueries import visitsWithoutPfsConfig
+
+    unusable = visitsWithoutPfsConfig(butler, visits["pfs_visit_id"], args.inputs, args.detectors)
+    if not unusable:
+        return visits
+    print(f"left out (raw but no pfsConfig in the Butler): {unusable}", flush=True)
+    visits = visits[~visits["pfs_visit_id"].isin(unusable)]
+    if visits.empty:
+        raise SystemExit("no visit with a pfsConfig among the chosen arcs and traces")
+    return visits
 
 
 def candidates(args) -> dict[str, str]:
@@ -142,7 +158,10 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
 
-    visits = chooseVisits(args)
+    from lsst.daf.butler import Butler
+
+    butler = Butler(args.butler, writeable=False)
+    visits = dropWithoutPfsConfig(butler, args, chooseVisits(args))
     cands = candidates(args)
     shown = {
         label: f"`{coll}`" if coll else "the inputs as they are: " + ", ".join(f"`{i}`" for i in args.inputs)
@@ -180,11 +199,8 @@ def main(argv=None) -> int:
 
     if not args.output:
         raise SystemExit("report needs -o")
-    from lsst.daf.butler import Butler
-
     from pfs.drp.qa.metrics.readers import readMetrics
 
-    butler = Butler(args.butler, writeable=False)
     metrics = {}
     for label in cands:
         metrics[label] = readMetrics(

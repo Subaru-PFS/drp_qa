@@ -30,6 +30,7 @@ __all__ = [
     "readSkyTraces",
     "readSlitOffsets",
     "visitTimespan",
+    "visitsWithoutPfsConfig",
 ]
 
 #: The data ID keys of a detector image.
@@ -296,6 +297,45 @@ def datasetVisits(
         explain=False,
     )
     return {int(ref.dataId["visit"]) for ref in refs}
+
+
+def visitsWithoutPfsConfig(
+    butler,
+    visits: Iterable[int],
+    collections: str | Sequence[str],
+    detectors: Iterable[str] | None = None,
+    instrument: str = "PFS",
+) -> list[int]:
+    """Return the visits with a raw image but no ``pfsConfig``.
+
+    ``pfsConfig`` is a prerequisite of ``reduceExposure``: ``pipetask`` refuses a whole graph
+    over one such visit instead of skipping its quanta, so they are left out of a pass
+    beforehand. A visit with no raw image is not one of them: it makes no quanta.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visits : iterable of `int`
+        The visits.
+    collections : `str` or sequence of `str`
+        The pipeline's input collections, searched for both.
+    detectors : iterable of `str`, optional
+        The detectors to be reduced, e.g. ``b1``: a raw image of another
+        detector does not count. Default is every detector.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `list` [`int`]
+        Sorted.
+    """
+    raw = datasetDetectors(butler, "raw", visits, collections, instrument)
+    if detectors is not None:
+        raw = raw[(raw["arm"].astype(str) + raw["spectrograph"].astype(str)).isin(set(detectors))]
+    exposed = {int(visit) for visit in raw["visit"]}
+    return sorted(exposed - datasetVisits(butler, "pfsConfig", exposed, collections, instrument))
 
 
 def detectorHoldings(

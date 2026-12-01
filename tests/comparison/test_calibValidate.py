@@ -173,8 +173,9 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
     The set is a Neon sequence (10 to 12) and a trace sequence (20, 21); an arc each night
     (200 to 203) is the daily cadence. Left out: the set's engineering-fiber arcs (30 to 32), a
     bootstrap's arc (40), a one-off trace (2), a science exposure (50) and a dark (60).
-    Returns ``main``'s common arguments, the pipetask commands run and the exit status to give
-    each (by a string of the command, default 0).
+    Returns ``main``'s common arguments, the pipetask commands run, the exit status to give
+    each (by a string of the command, default 0) and ``withoutPfsConfig``: the visits the Butler
+    is to hold a raw image but no pfsConfig for (none unless a test names some).
     """
     group = {"group": 8}
     rows = [
@@ -223,6 +224,13 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
         return SimpleNamespace(returncode=next((code for key, code in status.items() if key in text), 0))
 
     monkeypatch.setattr(calibValidateCli.subprocess, "run", pipetask)
+    withoutPfsConfig, holdingsAsked = [], []
+
+    def visitsWithoutPfsConfig(butler, visits, collections, detectors=None):
+        holdingsAsked.append((sorted(int(v) for v in visits), list(collections), list(detectors)))
+        return sorted(set(withoutPfsConfig) & {int(v) for v in visits})
+
+    monkeypatch.setattr(butlerQueries, "visitsWithoutPfsConfig", visitsWithoutPfsConfig)
     arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--prefix", "u/me/validate"]
     arguments += [
         "--candidate",
@@ -232,7 +240,14 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
         "--work-dir",
         str(tmp_path / "logs"),
     ]
-    return SimpleNamespace(arguments=arguments, commands=commands, status=status, directory=tmp_path)
+    return SimpleNamespace(
+        arguments=arguments,
+        commands=commands,
+        status=status,
+        directory=tmp_path,
+        withoutPfsConfig=withoutPfsConfig,
+        holdingsAsked=holdingsAsked,
+    )
 
 
 def chosen(world, *extra):
@@ -314,6 +329,33 @@ def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
     assert "u/me/pick,PFS/defaults" in out and "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)" in out
 
 
+def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
+    """Pipetask refuses a whole graph over one visit with a raw image and no pfsConfig."""
+    world.withoutPfsConfig += [11, 201]
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2"]) == 0
+    assert "[11, 201]" in capsys.readouterr().out
+    # The Butler is asked about the chosen visits, for the detectors to reduce, in the inputs every candidate shares.
+    assert world.holdingsAsked == [(sorted(SET + DAILY), ["PFS/defaults"], ["b1", "r2"])]
+    assert len(world.commands) == 4
+    for command in world.commands:
+        assert command[command.index("-d") + 1].endswith("visit IN (10, 12, 20, 21, 200, 202, 203)")
+    # Negative control: with a pfsConfig for every visit, every chosen visit is in the pass.
+    world.withoutPfsConfig.clear()
+    world.commands.clear()
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2"]) == 0
+    assert world.commands[0][world.commands[0].index("-d") + 1].endswith(
+        "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)"
+    )
+    assert "left out" not in capsys.readouterr().out
+
+
+def testNoVisitWithAPfsConfigStopsTheCommand(world):
+    world.withoutPfsConfig += SET + DAILY
+    with pytest.raises(SystemExit, match="no visit with a pfsConfig"):
+        calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"])
+    assert world.commands == []
+
+
 def testRunReducesThenMeasuresEachCandidate(world):
     assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
     outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
@@ -357,13 +399,14 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
 
     monkeypatch.setattr(readers, "readMetrics", readMetrics)
     monkeypatch.setattr(butlerQueries, "readSlitOffsets", readSlitOffsets)
+    world.withoutPfsConfig.append(203)  # left out of the run, so not read for the report either
     out = world.directory / "validate.md"
     argv = ["report", *world.arguments, "--detectors", "b1", "--previous", "PFS/previous", "-o", str(out)]
     assert calibValidateCli.main(argv) == 0
 
     assert [(b.repo, b.writeable) for b in services.butlers] == [("/work/datastore", False)]
     assert read == [
-        ("dmLineResidualMetrics", (f"u/me/validate/{label}",), tuple(SET + DAILY))
+        ("dmLineResidualMetrics", (f"u/me/validate/{label}",), tuple(v for v in SET + DAILY if v != 203))
         for label in ("asis", "pick")
     ]
     table = pd.read_csv(out.with_suffix(".csv"))

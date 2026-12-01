@@ -45,6 +45,35 @@ def testNoCollectionsFindNothing():
     assert datasetDetectors(butler, "calexp", [1, 2], []).empty  # --fresh: no reductions to reuse
 
 
+def testVisitsWithoutPfsConfig():
+    from pfs.drp.qa.comparison.butlerQueries import visitsWithoutPfsConfig
+
+    # 1 has both; 2 a raw image and no pfsConfig; 3 neither; 4 a raw image of n4 alone, and no pfsConfig.
+    raw = [(1, "b", 1), (2, "b", 1), (2, "r", 2), (4, "n", 4)]
+    held = {
+        "raw": [{"visit": v, "arm": a, "spectrograph": s} for v, a, s in raw],
+        "pfsConfig": [{"visit": 1}],
+    }
+    asked = []
+
+    def query(datasetType, collections, bind, **kwargs):
+        asked.append((datasetType, collections, bind["visits"]))
+        return [SimpleNamespace(dataId=d) for d in held[datasetType] if d["visit"] in bind["visits"]]
+
+    butler = SimpleNamespace(query_datasets=query)
+    assert visitsWithoutPfsConfig(butler, [4, 3, 2, 1], ["PFS/defaults"]) == [2, 4]
+    # Both are searched in the pipeline's inputs, the pfsConfig for the visits with a raw image only.
+    assert asked == [("raw", ["PFS/defaults"], [1, 2, 3, 4]), ("pfsConfig", ["PFS/defaults"], [1, 2, 4])]
+    # A raw image of a detector that is not reduced does not count.
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["b1", "r2"]) == [2]
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["m3"]) == []
+    # Negative control: 3 has no pfsConfig either, but no raw image: it makes no quanta and stays.
+    assert 3 not in {d["visit"] for d in held["pfsConfig"]}
+    # Negative control: with its pfsConfig ingested, 2 is no longer left out.
+    held["pfsConfig"].append({"visit": 2})
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [4]
+
+
 def testEarlierReductions():
     from pfs.drp.qa.comparison.butlerQueries import earlierReductions
 
