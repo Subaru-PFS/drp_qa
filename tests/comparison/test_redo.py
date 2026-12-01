@@ -357,7 +357,7 @@ def testProcessReducesThenMeasures(planned, capsys):
     assert main(planned.arguments) == 0
     # The reduced arcs are measured alone; the trace is reduced then measured: three pipetask commands.
     measureJudge, reduce, measure = planned.commands
-    measureSubset = "drpQA.yaml#imageQualityQa,dmLineResiduals,reductionStats"
+    measureSubset = "drpQA.yaml#imageQualityQa,dmLineResiduals,reductionStats,fiberProfilesQa"
     assert measureJudge[measureJudge.index("-p") + 1].endswith(measureSubset)
     assert reduce[reduce.index("-p") + 1].endswith("reduceExposure.yaml#isr,cosmicray,reduceExposure")
     assert measure[measure.index("-p") + 1].endswith(measureSubset)

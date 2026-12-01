@@ -7,19 +7,22 @@ stores, per detector, one row per fiber of the calibration and the detector's
 metrics; the measurement is the stack-free `pfs.drp.qa.metrics.fiberProfiles`.
 It stores numbers only and judges nothing.
 
-It has a pipeline of its own, ``pipelines/fiberProfilesQa.yaml``, which
-``drpQa.py calib profiles`` runs on a candidate calibration before it is
-certified: the calibration measured is the one the collections resolve for the
-visit, so with the candidate's collection first in the inputs it is the
-candidate. ``calibVisit0`` and ``calibRun`` in both tables say which calibration
-a row is of and where it was read from.
+The calibration measured is the one the collections resolve for the visit.
+``calibVisit0`` and ``calibRun`` in both tables say which calibration a row is of
+and where it was read from.
 
-It is not in ``drpQA.yaml``: nothing reads its tables after a visit yet. It is
-written to join that pipeline: a visit that is not a quartz (``obsType``
-``trace``) is skipped from its raw header before the calibration is read, so
-there it would cost the header and the pfsConfig on every other visit, and
-measure the calibration in force on each quartz. ``anyFrameType`` measures on a
-visit of any type, as ``drpQa.py calib profiles`` does.
+It runs in two places:
+
+- In ``drpQA.yaml``, after each visit: a visit that is not a quartz (``obsType``
+  ``trace``) is skipped from its raw header before the calibration is read, so it
+  costs the header and the pfsConfig there, and on a quartz the calibration in
+  force is measured. ``drpQa.py load`` stores the detector metrics per image and
+  the per-fiber rows once per calibration (`pfs.drp.qa.qadb.loader`).
+- In a pipeline of its own, ``pipelines/fiberProfilesQa.yaml``, which
+  ``drpQa.py calib profiles`` runs on a candidate calibration before it is
+  certified: with the candidate's collection first in the inputs the calibration
+  resolved is the candidate. It sets ``anyFrameType``, which measures on a visit
+  of any type.
 """
 
 from typing import Any

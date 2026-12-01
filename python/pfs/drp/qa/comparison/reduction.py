@@ -23,10 +23,11 @@ REDUCE_PIPELINE = "$DRP_STELLA_DIR/pipelines/reduceExposure.yaml"
 REDUCE_LABELS = ("isr", "cosmicray", "reduceExposure")
 
 #: drp_qa's QA pipeline, and the labels a measure pass runs on the reductions: the image quality, the
-#: line residuals against the calibration and the visit's detectorMap, and the reduction statistics.
+#: line residuals against the calibration and the visit's detectorMap, the reduction statistics, and, on
+#: a quartz, the fiberProfiles calibration in force.
 #: Which tasks run changes what a pass writes, so this module, not the neutral ``plan``, holds them.
 MEASURE_PIPELINE = "$DRP_QA_DIR/pipelines/drpQA.yaml"
-MEASURE_LABELS = ("imageQualityQa", "dmLineResiduals", "reductionStats")
+MEASURE_LABELS = ("imageQualityQa", "dmLineResiduals", "reductionStats", "fiberProfilesQa")
 
 
 def drpActorConfig(sequenceType: str) -> dict[str, bool]:
