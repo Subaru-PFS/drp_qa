@@ -271,7 +271,7 @@ def plotRegions(regions: Mapping[tuple[str, str, str], np.ndarray]) -> Figure:
                 ax.set_axis_off()
                 continue
             image = ax.imshow(grid, origin="lower", cmap=_SEQUENTIAL, interpolation="nearest")
-            middle = np.nanmean(grid)
+            middle = (np.nanmin(grid) + np.nanmax(grid)) / 2
             for (yy, xx), value in np.ndenumerate(grid):
                 if np.isfinite(value):
                     text = f"{value:.0f}" if abs(value) >= 10 else f"{value:.2f}"

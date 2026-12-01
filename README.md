@@ -933,7 +933,10 @@ figures from them, without the stack.
   such frames share nothing but the masters subtracted from both, so the covariance between them
   (`pairCovariance`, from adjacent-pixel differences) is the variance the masters added, and it is set against
   what the masters' noise predicts (`sharedMasterVariance`); what is left of each frame is measured as well
-  (`residualFlatness`). The reduced frames are then removed. Name at least two frames of one length.
+  (`residualFlatness`). A control, one frame reduced each way, shares no master and gives what the method
+  measures for nothing. The reduced frames are then removed. Name at least two frames of one length. A frame the
+  masters in force were built from, such as a run's own pre-run darks, is not held out of them: it is reduced
+  with the candidates only.
 - **`reference`**: `--reference` names reduced science exposures (`--reference-collection`, by default
   `drpActor/reductions`). The median variance on their sky-fiber traces, less the variance planes of the
   masters they were reduced with, is what the masters' noise is a share of.
@@ -955,8 +958,8 @@ again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
 - **What stands out**: the detectors where the half-masters do not reproduce the candidate (the candidate was
   not built from the frames its header names, or not with the bias given); where the early and late halves
   differ over 64-pixel blocks by more than 2 times what alternate frames do (`DRIFT_RATIO_LIMIT`); where the
-  candidates add more than the masters in force; where held-out frames share a variance no pair of which reaches
-  the prediction; and where they are left less flat than with the masters in force.
+  candidates add more than the masters in force; where held-out frames share a variance further from the prediction
+  than any control pair is from zero; and where they are left less flat than with the masters in force.
 - **Noise added to an exposure** (`--exposure-time`, 900 s by default): each candidate's noise, the variance
   they add, the same for the masters in force (between held-out frames of that length, and by their variance
   planes), and each as a share of the exposure's own variance on sky-fiber traces.

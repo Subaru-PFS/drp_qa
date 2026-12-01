@@ -337,7 +337,7 @@ def _measureHeldOut(job: tuple[str, int]) -> tuple[list, list, dict, list]:
     arm, spectrograph = job
     butler, detector = _state["butler"], f"{job[0]}{job[1]}"
     frames, pairs, maps, masters = [], [], {}, {}
-    differences, keys = {}, {}
+    differences, keys, builtFrom = {}, {}, {}
     for visit in _state["visits"]:
         inForce = {}
         for kind in cm.KINDS:
@@ -345,10 +345,15 @@ def _measureHeldOut(job: tuple[str, int]) -> tuple[list, list, dict, list]:
             inForce[kind] = "" if ref is None else str(ref.id)
             if ref is not None and str(ref.id) not in masters:
                 master = readMaster(butler, ref, image=False)
-                masters[str(ref.id)] = _masterRow(
-                    master, "inForce", kind, arm, spectrograph, cm.masterInputs(master["metadata"])
-                )
+                inputs = cm.masterInputs(master["metadata"])
+                masters[str(ref.id)] = _masterRow(master, "inForce", kind, arm, spectrograph, inputs)
+                builtFrom[str(ref.id)] = set(inputs["visit"])
+        # A frame the masters in force were built from is not held out of them: with those it
+        # would be reduced with itself. It is measured with the candidates only.
+        inForceInput = any(visit in builtFrom.get(inForce[kind], ()) for kind in cm.KINDS)
         for config, collection in _state["collections"].items():
+            if config == IN_FORCE and inForceInput:
+                continue
             try:
                 frame = readFrame(butler, "postISRCCD", visit, arm, spectrograph, collection)
             except LookupError:
@@ -374,6 +379,7 @@ def _measureHeldOut(job: tuple[str, int]) -> tuple[list, list, dict, list]:
                     "variancePlane": float(np.median(frame["variance"][frame["good"]])),
                     "inForceBias": inForce["bias"],
                     "inForceDark": inForce["dark"],
+                    "inForceInput": inForceInput,
                 }
             )
             differences[config, visit] = (difference.astype(np.float32), usable)
@@ -467,7 +473,26 @@ def _pooled(function, jobs: list, processes: int, initargs: tuple, what: str) ->
     return results
 
 
-def heldOut(args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
+def inputsInForce(butler, args, visits: list[int]) -> list[int]:
+    """Return the visits that went into the bias or dark in force for them, on the first detector."""
+    from pfs.drp.qa.comparison.butlerQueries import findMaster, readMaster
+
+    arm, spectrograph = detectorsOf(args)[0]
+    builtFrom, found = {}, []
+    for visit in visits:
+        for kind in cm.KINDS:
+            ref = findMaster(butler, kind, arm, spectrograph, args.inputs, visit=visit)
+            if ref is None:
+                continue
+            if ref.id not in builtFrom:
+                metadata = readMaster(butler, ref, image=False)["metadata"]
+                builtFrom[ref.id] = set(cm.masterInputs(metadata)["visit"])
+            if visit in builtFrom[ref.id] and visit not in found:
+                found.append(visit)
+    return found
+
+
+def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
     """Reduce the held-out frames both ways, measure them, and remove them; return the exit status."""
     visits = sorted({int(visit) for visit in args.heldout})
     inMaster = sorted(set(visits) & set(inputs["visit"]))
@@ -480,12 +505,23 @@ def heldOut(args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
         IN_FORCE: cm.isrCollection(args.prefix, IN_FORCE),
     }
     reduceWith = {"candidate": heldOutInputs(args, cands), IN_FORCE: list(args.inputs)}
-    run = _Runner(args, total=4)
+    used = inputsInForce(butler, args, visits)
+    toReduce = {"candidate": visits, IN_FORCE: [visit for visit in visits if visit not in used]}
+    if used:
+        print(
+            f"{len(used)} of the {len(visits)} held-out frames went into the masters in force for them "
+            f"({' '.join(map(str, used))}): reduced with the candidates only",
+            flush=True,
+        )
+    collections = {config: collection for config, collection in collections.items() if toReduce[config]}
+    run = _Runner(args, total=2 * len(collections))
     detectors = args.detectors or None
     status = 0
     for config, collection in collections.items():
-        command = cm.isrCommand(args.butler, reduceWith[config], collection, visits, detectors, args.jobs)
-        status = status or run(f"held-out frames, {config}: reduce {len(visits)}", command)
+        command = cm.isrCommand(
+            args.butler, reduceWith[config], collection, toReduce[config], detectors, args.jobs
+        )
+        status = status or run(f"held-out frames, {config}: reduce {len(toReduce[config])}", command)
     if not status and not args.dry_run:
         state = {"visits": visits, "inputs": list(args.inputs), "collections": collections}
         jobs = detectorsOf(args)
@@ -707,7 +743,7 @@ def main(argv=None) -> int:
         if not args.dry_run:
             measureHalves(butler, args, cands, masters).to_parquet(out / "halves.parquet")
     if "heldout" in stages and not status:
-        status = heldOut(args, cands, inputs, out)
+        status = heldOut(butler, args, cands, inputs, out)
     if "reference" in stages and not status:
         status = reference(args, out)
     return status

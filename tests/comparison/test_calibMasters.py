@@ -33,6 +33,8 @@ EXPOSURE_TIME = 900.0
 #: The candidates: frames, and the dark frames' length. The masters in force: fewer and shorter.
 N_BIAS, N_DARK, FRAME_TIME = 40, 40, 900.0
 N_BEFORE, TIME_BEFORE = 10, 300.0
+#: A frame the dark in force was built from: not held out of it.
+IN_FORCE_INPUT = 205
 #: What ISR scales the dark to on r3, over the dark time, for each held-out frame.
 FACTORS = dict(zip(HELD_OUT, (0.4, 0.9, 1.3, 1.7), strict=True))
 
@@ -218,6 +220,10 @@ def world():
                 metadata=header(range(200, 200 + N_BEFORE), TIME_BEFORE),
             ),
         )
+        # One of the frames the dark in force was built from, reduced both ways like the held-out ones.
+        for collection in candidateRuns.values():
+            key = (collection, IN_FORCE_INPUT, arm, spectrograph)
+            butler.frames[key] = exposure(noise(rng, 1)[0], READ_NOISE**2, darkTime=EXPOSURE_TIME)
         for visit in HELD_OUT:
             scaled = EXPOSURE_TIME * (FACTORS[visit] if (arm, spectrograph) == ("r", 3) else 1.0)
             (raw,) = noise(rng, 1, level=DARK_RATE * scaled)
@@ -532,6 +538,44 @@ def testHeldOutFramesAreMeasuredBothWaysAndAsControl(tables):
     assert tables.maps[f"regions:inForce:r3:{HELD_OUT[0]}:{HELD_OUT[1]}"].shape == (8, 8)
 
 
+def testAFrameTheMastersInForceWereBuiltFromIsReducedWithTheCandidatesOnly(world, stack, tmp_path, capsys):
+    """Reduced with a dark it went into, a frame is reduced with itself: no test of that dark."""
+    visits = [HELD_OUT[0], HELD_OUT[1], IN_FORCE_INPUT]
+    assert calibMastersCli.inputsInForce(world, arguments(), visits) == [IN_FORCE_INPUT]
+    calibMastersCli._state.clear()
+    calibMastersCli._state.update(
+        butler=world,
+        visits=visits,
+        inputs=["PFS/defaults"],
+        collections={
+            "candidate": calibMasters.isrCollection(PREFIX, "new"),
+            "inForce": calibMasters.isrCollection(PREFIX, "inForce"),
+        },
+    )
+    frames, pairs, _, _ = calibMastersCli._measureHeldOut(("b", 1))
+    frames, pairs = pd.DataFrame(frames), pd.DataFrame(pairs)
+    mine = frames[frames["visit"] == IN_FORCE_INPUT]
+    assert mine["config"].tolist() == ["candidate"] and mine["inForceInput"].all()
+    assert not frames.loc[frames["visit"] != IN_FORCE_INPUT, "inForceInput"].any()
+    # It is in no pair reduced with the masters in force, nor in a control as the frame reduced with them.
+    others = pairs[pairs["config"] != "candidate"]
+    assert IN_FORCE_INPUT not in set(
+        others.loc[others["config"] == "inForce", ["visit1", "visit2"]].to_numpy().ravel()
+    )
+    assert IN_FORCE_INPUT not in set(others.loc[others["config"] == "control", "visit2"])
+    assert len(pairs[pairs["config"] == "candidate"]) == 3
+    # Negative control: the stub holds the frame reduced with the masters in force; it is the rule that leaves it out.
+    assert (calibMasters.isrCollection(PREFIX, "inForce"), IN_FORCE_INPUT, "b", 1) in world.frames
+
+    # The command does not reduce it with the masters in force either.
+    more = ["--detectors", "b1", "r3", "--stage", "heldout", "--dry-run", "--heldout", *map(str, visits)]
+    assert calibMastersCli.main(argv(tmp_path, *more)) == 0
+    out = capsys.readouterr().out
+    assert "1 of the 3 held-out frames went into the masters in force for them (205)" in out
+    assert f"-o {PREFIX}/isr.inForce" in out and "visit IN (9001, 9002)'" in out
+    assert "visit IN (205, 9001, 9002)" in out
+
+
 def testTheVarianceHeldOutFramesShareIsPredicted(tables):
     """Frames reduced with a set of masters share what `sharedMasterVariance` says of those masters."""
     predicted = calibMasters.predictPairs(tables.pairs, tables.frames, tables.halves, tables.masters)
@@ -722,8 +766,9 @@ def testWhatStandsOutNamesADriftARebuildAndANoisierCandidate(tables):
     noisy.loc[noisy["kind"] == "dark", "sigmaAB1"] *= 10
     found = section(buildReport(tables, halves=noisy), "What stands out")
     assert "The candidates add more to a 900 s exposure than the masters in force" in found
-    # And the frames then share less than predicted, on every pair.
-    assert "share a variance no pair of which reaches the prediction" in found
+    # And the frames then share less than predicted, by more than the control pairs scatter.
+    assert "further from the prediction than any control pair is from zero" in found
+    assert "b1 0.23 against 22." in found
 
 
 # ------------------------------------------------------------------ the command

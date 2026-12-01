@@ -691,9 +691,12 @@ def standsOut(
     `list` [`str`]
         The detectors where the half-masters do not reproduce the candidate (`REBUILT_LIMIT`),
         where the early and late halves differ (`DRIFT_RATIO_LIMIT`), where the candidates add
-        more than the masters in force, where held-out frames share a variance the prediction
-        is outside every pair of, where they are left less flat than with the masters in force,
-        and where ISR fits the dark's amplitude. Empty when nothing does.
+        more than the masters in force, where held-out frames share a variance far from the
+        prediction, where they are left less flat than with the masters in force, and where ISR
+        fits the dark's amplitude. Empty when nothing does. The shared variance is listed where
+        it is further from the prediction than any control pair of the same frames and detector
+        is from zero: the control is what the method gives for frames that share no master.
+        Frames with no control are not listed for it.
     """
     lines = []
     for kind, table in byHalf.groupby("kind", sort=False):
@@ -726,14 +729,20 @@ def standsOut(
                 break
     if len(heldOut):
         mine = heldOut[(heldOut["config"] == "candidate") & (heldOut["nPairs"] > 0)]
-        outside = mine[(mine["predicted"] < mine["sharedLow"]) | (mine["predicted"] > mine["sharedHigh"])]
+        # What the method gives for frames that share no master: the control pair furthest from zero.
+        control = heldOut[heldOut["config"] == "control"].set_index(["group", "detector"])
+        floor = control[["sharedLow", "sharedHigh"]].abs().max(axis=1)
+        reach = pd.Series(
+            [floor.get((row.group, row.detector), np.nan) for row in mine.itertuples()], index=mine.index
+        )
+        outside = mine[(mine["shared"] - mine["predicted"]).abs() > reach]
         for group, table in outside.groupby("group", sort=False):
             each = ", ".join(
                 f"{row.detector} {row.shared:.2f} against {row.predicted:.2f}" for row in table.itertuples()
             )
             lines.append(
-                f"Held-out frames ({group}) reduced with the candidates share a variance no pair of which "
-                f"reaches the prediction (e⁻², measured against predicted): {each}."
+                f"Held-out frames ({group}) reduced with the candidates share a variance further from the "
+                f"prediction than any control pair is from zero (e⁻², measured against predicted): {each}."
             )
         wide = heldOut.pivot_table(
             index=["group", "detector"], columns="config", values=["blockSigma", "level"]
@@ -938,8 +947,9 @@ def buildMasterReport(
             "covariance between them is the variance the masters added. It is measured from adjacent-pixel "
             "differences, between every pair of frames of the same length, reduced with the candidates and with "
             "the masters in force. Control: one frame reduced with the candidates against another with the "
-            "masters in force, which share none. The prediction is from the candidates' noise above, and for the "
-            "masters in force from their variance planes."
+            "masters in force, which share none: what the method gives for nothing. The prediction is from the "
+            "candidates' noise above, and for the masters in force from their variance planes. A frame the "
+            "masters in force were built from is not held out of them, and is reduced with the candidates only."
         ]
         if "shared" in figures:
             out += ["", f"![Variance shared by pairs of held-out frames, per detector]({figures['shared']})"]
