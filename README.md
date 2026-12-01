@@ -935,15 +935,17 @@ figures from them, without the stack.
   such frames share nothing but the masters subtracted from both, so the covariance between them
   (`pairCovariance`, from adjacent-pixel differences) is the variance the masters added, and it is set against
   what the masters' noise predicts (`sharedMasterVariance`); what is left of each frame is measured as well
-  (`residualFlatness`). A control, one frame reduced each way, shares no master and gives what the method
-  measures for nothing. The reduced frames are then removed. Name at least two frames of one length. A frame the
+  (`residualFlatness`). A control, one frame reduced each way, gives what the method measures for nothing: the
+  two share no master when a bias and a dark are both candidates, and with one kind alone they share the other,
+  in force, by an amount that is predicted (`sharedAcrossMasters`). The reduced frames are then removed. Name at least two frames of one length. A frame the
   masters in force were built from, such as a run's own pre-run darks, is not held out of them: it is reduced
   with the candidates only.
 - **`reference`**: `--reference` names reduced science exposures (`--reference-collection`, by default
   `drpActor/reductions`). The median variance on their sky-fiber traces, less the variance planes of the
   masters they were reduced with, is what the masters' noise is a share of.
 
-A stage with nothing to do is skipped, and `--stage` picks some. Everything is written under `--prefix`; the
+A stage with nothing to do is skipped, and `--stage` picks some. A run narrowed with `--detectors` replaces
+those detectors' rows in the tables and keeps the others'; an output directory holds one set of candidates. Everything is written under `--prefix`; the
 shared collections are only read.
 
 ```bash
@@ -960,8 +962,9 @@ again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
 - **What stands out**: the detectors where the half-masters do not reproduce the candidate (the candidate was
   not built from the frames its header names, or not with the bias given); where the early and late halves
   differ over 64-pixel blocks by more than 2 times what alternate frames do (`DRIFT_RATIO_LIMIT`); where the
-  candidates add more than the masters in force; where held-out frames share a variance further from the prediction
-  than any control pair is from zero; and where they are left less flat than with the masters in force.
+  candidates add more than the masters in force; where held-out frames share a variance further from the
+  prediction than any control pair is from its own; and where every held-out frame is left less flat than any
+  reduced with the masters in force.
 - **Noise added to an exposure** (`--exposure-time`, 900 s by default): each candidate's noise, the variance
   they add, the same for the masters in force (between held-out frames of that length, and by their variance
   planes), and each as a share of the exposure's own variance on sky-fiber traces.
@@ -974,8 +977,8 @@ again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
   and gives the detector a section: the factors, the shared variance by region of the detector, and what the
   candidates add over the factors seen.
 
-It is a listing for the person about to certify, not a verdict on an image: nothing is stored in the Butler or
-loaded into qadb. The NIR masters are not covered.
+It is a listing for the person about to certify, not a verdict on an image: nothing is loaded into qadb, and
+the Butler keeps only the half-masters, under `--prefix`. The NIR masters are not covered.
 
 ## Loading QA results into qadb
 

@@ -658,7 +658,9 @@ def readMaster(butler, ref, image: bool = True) -> dict:
         over them, in the square of the master's units) and ``metadata`` (the header, flat).
     """
     if isinstance(ref, str):
-        ref = butler.get_dataset(uuid.UUID(ref))
+        identifier, ref = ref, butler.get_dataset(uuid.UUID(ref))
+        if ref is None:
+            raise LookupError(f"dataset {identifier} is no longer in the repository")
     exposure = butler.get(ref)
     pixels = exposure.image.array
     good = (exposure.mask.array == 0) & np.isfinite(pixels)

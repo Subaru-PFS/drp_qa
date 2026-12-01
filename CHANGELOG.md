@@ -25,15 +25,16 @@ made, and earlier sections to the weekly tag alone.
   variance the candidates add to an exposure beside the masters in force and as a share of the exposure's own,
   the half-masters, the held-out frames against the prediction, and a section for a detector whose dark ISR
   fits per exposure (r3), where the fitted factor ISR logged enters the prediction. A listing for the person
-  certifying, recorded in `registry.EXCLUSIONS`: nothing is stored in the Butler or loaded into qadb. See *Checking a master bias or dark before
-  it is certified* in the README.
+  certifying, recorded in `registry.EXCLUSIONS`: nothing is loaded into qadb, and the Butler keeps only the
+  half-masters. See *Checking a master bias or dark before it is certified* in the README.
 - **`metrics.masterNoise`: the measurements behind it** (PIPE2D-1937) — stack-free: `halfDifferenceNoise` and
   `halfMasterNoise` (a master's noise from its half-masters, per pixel and for block means), `sharedVariance`,
   `highPass` and `pairCovariance` (the variance two reduced frames have in common, with its interval and its
-  map over the detector), `sharedMasterVariance` and `addedVariance` (what a bias and a dark put into two
-  exposures, or one: with the dark built with the same bias, the bias enters with one minus the ratio of the
-  time the dark is scaled to and the dark frames', so it cancels at equal lengths and is doubled at three
-  times), `residualFlatness` and `traceVariance`. No task uses it, so it does not change `drpQaVersion`.
+  map over the detector), `sharedMasterVariance`, `sharedAcrossMasters` and `addedVariance` (what a bias and
+  a dark put into two exposures, or one: with the dark built with the same bias, the bias enters with one
+  minus the ratio of the time the dark is scaled to and the dark frames', so it cancels at equal lengths and is
+  doubled at three times; and what two exposures reduced with different masters still share),
+  `residualFlatness` and `traceVariance`. No task uses it, so it does not change `drpQaVersion`.
 
 ## [0.19.0] - 2026-11-30
 

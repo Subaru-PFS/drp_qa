@@ -82,6 +82,10 @@ def candidates(args) -> dict[str, dict[str, str]]:
         label, equals, collection = item.partition("=")
         if not equals or not label or not collection:
             raise SystemExit(f"--{kind} {item}: give LABEL=COLLECTION")
+        if label == IN_FORCE:
+            raise SystemExit(
+                f"--{kind} {item}: the label {IN_FORCE} names the masters in force; choose another"
+            )
         out[kind] = {"label": label, "collection": collection}
     if not out:
         raise SystemExit("give a candidate: --bias LABEL=COLLECTION, --dark LABEL=COLLECTION, or both")
@@ -295,7 +299,7 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
     return 0
 
 
-def measureHalves(butler, args, cands: dict, masters: pd.DataFrame) -> pd.DataFrame:
+def measureHalves(butler, args, cands: dict, masters: pd.DataFrame, inputs: pd.DataFrame) -> pd.DataFrame:
     """Return the noise of each candidate from its half-masters, per kind and detector."""
     from pfs.drp.qa.comparison.butlerQueries import findHalfMaster, findMaster, readMaster
 
@@ -322,7 +326,13 @@ def measureHalves(butler, args, cands: dict, masters: pd.DataFrame) -> pd.DataFr
             master = readMaster(butler, ref)
             halves[half] = (master["image"].astype(np.float64), master["good"])
         candidate = readMaster(butler, findMaster(butler, kind, arm, spectrograph, cands[kind]["collection"]))
-        row = mn.halfMasterNoise(halves, (candidate["image"].astype(np.float64), candidate["good"]))
+        mine = inputs[
+            (inputs["kind"] == kind) & (inputs["arm"] == arm) & (inputs["spectrograph"] == spectrograph)
+        ]
+        counts = {half: len(visits) for half, visits in cm.splitHalves(mine["visit"]).items()}
+        row = mn.halfMasterNoise(
+            halves, (candidate["image"].astype(np.float64), candidate["good"]), frames=counts
+        )
         known = masters[
             (masters["kind"] == kind) & (masters["arm"] == arm) & (masters["spectrograph"] == spectrograph)
         ].iloc[0]
@@ -517,14 +527,9 @@ def inputsInForce(butler, args, visits: list[int]) -> list[int]:
     return found
 
 
-def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
+def heldOut(butler, args, cands: dict, out: Path) -> int:
     """Reduce the held-out frames both ways, measure them, and remove them; return the exit status."""
     visits = sorted({int(visit) for visit in args.heldout})
-    inMaster = sorted(set(visits) & set(inputs["visit"]))
-    if inMaster:
-        raise SystemExit(
-            f"--heldout: {' '.join(map(str, inMaster))} went into a candidate; a held-out frame is in no master"
-        )
     collections = {
         "candidate": cm.isrCollection(args.prefix, heldOutLabel(cands)),
         IN_FORCE: cm.isrCollection(args.prefix, IN_FORCE),
@@ -546,30 +551,36 @@ def heldOut(butler, args, cands: dict, inputs: pd.DataFrame, out: Path) -> int:
         command = cm.isrCommand(
             args.butler, reduceWith[config], collection, toReduce[config], detectors, args.jobs
         )
-        status = status or run(f"held-out frames, {config}: reduce {len(toReduce[config])}", command)
-    if not status and not args.dry_run:
-        state = {"visits": visits, "inputs": list(args.inputs), "collections": collections}
-        jobs = detectorsOf(args)
-        results = _pooled(
-            _measureHeldOut,
-            jobs,
-            min(args.jobs, len(jobs)),
-            (args.butler, None, state),
-            "measuring held-out frames, by detector",
-        )
-        frames = pd.DataFrame([row for result in results for row in result[0]])
-        pairs = pd.DataFrame([row for result in results for row in result[1]])
-        maps = {key: value for result in results for key, value in result[2].items()}
-        frames.to_parquet(out / "frames.parquet")
-        pairs.to_parquet(out / "pairs.parquet")
-        pd.DataFrame([row for result in results for row in result[3]]).to_parquet(out / "inForce.parquet")
-        np.savez_compressed(out / "maps.npz", **maps)
-        print(f"{len(frames)} reduced frames and {len(pairs)} pairs measured", flush=True)
-        if frames.empty:
-            status = 1
-    for config, collection in collections.items():
-        for what, command in zip(REMOVALS, cm.removeCommands(args.butler, collection), strict=True):
-            status = run(f"held-out frames, {config}: {what}", command) or status
+        if status:
+            run.done += 1  # not run: the first reduction failed
+            continue
+        status = run(f"held-out frames, {config}: reduce {len(toReduce[config])}", command)
+    try:
+        if not status and not args.dry_run:
+            state = {"visits": visits, "inputs": list(args.inputs), "collections": collections}
+            jobs = detectorsOf(args)
+            results = _pooled(
+                _measureHeldOut,
+                jobs,
+                min(args.jobs, len(jobs)),
+                (args.butler, None, state),
+                "measuring held-out frames, by detector",
+            )
+            frames = pd.DataFrame([row for result in results for row in result[0]])
+            pairs = pd.DataFrame([row for result in results for row in result[1]])
+            maps = {key: value for result in results for key, value in result[2].items()}
+            _store(out, "frames", frames, jobs)
+            _store(out, "pairs", pairs, jobs)
+            _store(out, "inForce", pd.DataFrame([row for result in results for row in result[3]]), jobs)
+            _storeMaps(out, maps, jobs)
+            print(f"{len(frames)} reduced frames and {len(pairs)} pairs measured", flush=True)
+            if frames.empty:
+                status = 1
+    finally:
+        # The reduced frames go whether or not they could be measured: they are 205 MB each.
+        for config, collection in collections.items():
+            for what, command in zip(REMOVALS, cm.removeCommands(args.butler, collection), strict=True):
+                status = run(f"held-out frames, {config}: {what}", command) or status
     return status
 
 
@@ -597,7 +608,7 @@ def reference(args, out: Path) -> int:
             f"no calexp of visits {' '.join(map(str, visits))} in {', '.join(collections)}", file=sys.stderr
         )
         return 1
-    table.to_parquet(out / "reference.parquet")
+    _store(out, "reference", table, detectorsOf(args))
     unknown = table[table["biasPlane"].isna() | table["darkPlane"].isna()]
     print(f"{len(table)} detector images of {table['visit'].nunique()} exposures measured", flush=True)
     if len(unknown):
@@ -606,6 +617,40 @@ def reference(args, out: Path) -> int:
             flush=True,
         )
     return 0
+
+
+def _ccd(arm: str, spectrograph: int) -> tuple[str, int]:
+    """Return the detector an arm is read with: the m arm is the r detector."""
+    return ("r" if arm == "m" else arm, int(spectrograph))
+
+
+def _store(out: Path, name: str, table: pd.DataFrame, detectors: list[tuple[str, int]]) -> None:
+    """Write a table, keeping what an earlier run stored for the detectors this one did not do.
+
+    A run narrowed with ``--detectors`` replaces those detectors' rows and leaves the others'.
+    """
+    path = out / f"{name}.parquet"
+    if path.exists():
+        earlier = pd.read_parquet(path)
+        if len(earlier):
+            done = set(detectors)
+            others = [
+                _ccd(arm, spec) not in done
+                for arm, spec in zip(earlier["arm"], earlier["spectrograph"], strict=True)
+            ]
+            table = pd.concat([earlier[others], table], ignore_index=True)
+    table.to_parquet(path)
+
+
+def _storeMaps(out: Path, maps: dict, detectors: list[tuple[str, int]]) -> None:
+    """Write the maps, keeping an earlier run's for the detectors this one did not do."""
+    path = out / "maps.npz"
+    done = {f"{arm}{spectrograph}" for arm, spectrograph in detectors}
+    if path.exists():
+        with np.load(path) as earlier:
+            # A key is ``<what>:<config>:<detector>:...``.
+            maps = {**{key: earlier[key] for key in earlier.files if key.split(":")[2] not in done}, **maps}
+    np.savez_compressed(path, **maps)
 
 
 def _read(out: Path, name: str) -> pd.DataFrame:
@@ -749,10 +794,19 @@ def main(argv=None) -> int:
 
     butler = Butler(args.butler, writeable=False)
     masters, inputs = readCandidates(butler, args, cands)
+    inMaster = (
+        sorted({int(visit) for visit in args.heldout} & set(inputs["visit"])) if "heldout" in stages else []
+    )
+    if inMaster:
+        raise SystemExit(
+            f"--heldout: {' '.join(map(str, inMaster))} went into a candidate; a held-out frame is in no master"
+        )
+    if (out / "run.json").exists() and json.loads((out / "run.json").read_text())["candidates"] != cands:
+        raise SystemExit(f"{out} holds the tables of other candidates: give this run its own -o")
     if not args.dry_run:
         out.mkdir(parents=True, exist_ok=True)
-        masters.to_parquet(out / "candidates.parquet")
-        inputs.to_parquet(out / "inputs.parquet")
+        _store(out, "candidates", masters, detectorsOf(args))
+        _store(out, "inputs", inputs, detectorsOf(args))
         settings = {
             "candidates": cands,
             "prefix": args.prefix,
@@ -764,9 +818,9 @@ def main(argv=None) -> int:
     if "halves" in stages:
         status = buildHalves(butler, args, cands, inputs)
         if not args.dry_run:
-            measureHalves(butler, args, cands, masters).to_parquet(out / "halves.parquet")
+            _store(out, "halves", measureHalves(butler, args, cands, masters, inputs), detectorsOf(args))
     if "heldout" in stages and not status:
-        status = heldOut(butler, args, cands, inputs, out)
+        status = heldOut(butler, args, cands, out)
     if "reference" in stages and not status:
         status = reference(args, out)
     return status

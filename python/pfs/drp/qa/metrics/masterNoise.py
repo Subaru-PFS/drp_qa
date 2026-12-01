@@ -52,6 +52,7 @@ __all__ = [
     "pairCovariance",
     "residualFlatness",
     "robustSigma",
+    "sharedAcrossMasters",
     "sharedMasterVariance",
     "sharedVariance",
     "traceVariance",
@@ -165,6 +166,7 @@ def halfMasterNoise(
     halves: Mapping[str, tuple[np.ndarray, np.ndarray]],
     candidate: tuple[np.ndarray, np.ndarray] | None = None,
     blockSides: tuple[int, ...] = BLOCK_SIDES,
+    frames: Mapping[str, int] | None = None,
 ) -> dict[str, float]:
     """Return a master's noise from its four half-masters, as one row.
 
@@ -178,6 +180,10 @@ def halfMasterNoise(
         the row says whether the halves reproduce it.
     blockSides : `tuple` [`int`], optional
         Sides of the blocks the differences are averaged over.
+    frames : mapping [`str`, `int`], optional
+        The number of frames in ``A`` and in ``B``. A master of an odd number of frames has
+        halves of unequal size, and is their mean weighted by it; without the numbers the two
+        count the same.
 
     Returns
     -------
@@ -198,7 +204,10 @@ def halfMasterNoise(
             row[f"sigma{name}{side}"] = robustSigma(_blockMean(difference, side)) / 2
     if candidate is not None:
         good = halves["A"][1] & halves["B"][1] & candidate[1]
-        mean = (np.asarray(halves["A"][0], dtype=np.float64) + halves["B"][0]) / 2
+        weightA, weightB = (frames["A"], frames["B"]) if frames else (1, 1)
+        mean = (weightA * np.asarray(halves["A"][0], dtype=np.float64) + weightB * halves["B"][0]) / (
+            weightA + weightB
+        )
         rebuilt = np.where(good, mean - candidate[0], np.nan)
         row["rebuiltMedian"] = float(np.nanmedian(rebuilt))
         row["rebuiltSigma"] = robustSigma(rebuilt)
@@ -458,6 +467,53 @@ def sharedMasterVariance(
     if darkBiasVariance is None:
         return float((1 - ratio1) * (1 - ratio2) * biasVariance + dark)
     return float(biasVariance + ratio1 * ratio2 * darkBiasVariance + dark)
+
+
+def sharedAcrossMasters(
+    common: str | None,
+    biasVariance: float,
+    darkVariance: float,
+    time1: float,
+    time2: float,
+    frameTime1: float,
+    frameTime2: float,
+) -> float:
+    """Return the variance two exposures share when reduced with different sets of masters.
+
+    The first exposure is reduced with candidates, the second with the masters in force. With
+    a candidate bias and a candidate dark they have no master in common and share nothing.
+    With one candidate only, the other master is the one in force for both:
+
+    - ``common="dark"``, a candidate bias with the dark in force, which was built with the bias
+      in force: the first exposure holds ``t1/T`` of the dark's frames and ``-t1/T`` of the bias
+      in force, the second ``t2/T`` and ``1 - t2/T`` of them.
+    - ``common="bias"``, a candidate dark built with the bias in force: each exposure keeps
+      ``1 - t/T`` of that bias, ``T`` being the frame time of its own dark.
+
+    Parameters
+    ----------
+    common : `str` or `None`
+        ``"bias"``, ``"dark"``, or `None` for no master in common.
+    biasVariance : `float`
+        Per-pixel variance of the bias in force.
+    darkVariance : `float`
+        Per-pixel variance of the dark in force, per second squared, without its bias's.
+    time1, time2 : `float`
+        The time the dark was scaled to in each exposure (s).
+    frameTime1, frameTime2 : `float`
+        Dark time of the frames of the dark each exposure was reduced with (s).
+
+    Returns
+    -------
+    variance : `float`
+        The shared variance; zero with no master in common.
+    """
+    if common == "bias":
+        return float((1 - time1 / frameTime1) * (1 - time2 / frameTime2) * biasVariance)
+    if common == "dark":
+        ratio1, ratio2 = time1 / frameTime2, time2 / frameTime2
+        return float(time1 * time2 * darkVariance - ratio1 * (1 - ratio2) * biasVariance)
+    return 0.0
 
 
 def addedVariance(

@@ -12,6 +12,8 @@ from pfs.drp.qa.metrics.masterNoise import (
     highPass,
     pairCovariance,
     residualFlatness,
+    robustSigma,
+    sharedAcrossMasters,
     sharedMasterVariance,
     sharedVariance,
     traceVariance,
@@ -37,11 +39,10 @@ def testHalfDifferenceNoiseIsTheNoiseOfTheFullMaster():
     # White noise falls as one over the block side.
     assert noise[8] == pytest.approx(expected / 8, rel=0.1)
 
-    # Negative control: the scatter of the difference over sqrt(2) is the noise of one half,
-    # not of the master.
-    oneHalf = noise[1] * 2 / np.sqrt(2)
-    assert not np.isclose(oneHalf, expected, rtol=0.2)
-    assert oneHalf > expected
+    # Negative control: a half itself scatters by the noise of 60 frames, not of the master's 120.
+    oneHalf = robustSigma(stack[0::2].mean(axis=0))
+    assert oneHalf == pytest.approx(READ_NOISE / np.sqrt(60), rel=0.03)
+    assert not np.isclose(oneHalf, noise[1], rtol=0.2)
 
 
 def testHalfDifferenceNoiseIgnoresStructureAndBadPixels():
@@ -103,10 +104,11 @@ def testAddedVarianceMatchesMastersBuiltAndApplied(exposureTime, darkFrameTime, 
     assert measured == pytest.approx(predicted, rel=0.1, abs=0.06)
 
     # Negative control: adding the bias's and the dark's noise as if the dark did not hold the
-    # bias gets the bias term wrong unless the exposure is half as long as the dark frames.
+    # bias is not what the frames share, where the two differ by more than the measurement's noise.
     independent = biasVariance + exposureTime**2 * darkVariance
-    if exposureTime != darkFrameTime / 2:
-        assert not np.isclose(independent, predicted, rtol=0.05)
+    if abs(independent - predicted) > 0.5:
+        assert not np.isclose(measured, independent, rtol=0.1, atol=0.06)
+    assert (darkFrameTime != 300.0) or abs(independent - predicted) > 0.5  # the first case is such a one
 
 
 def testAddedVarianceBiasTermBySign():
@@ -114,8 +116,9 @@ def testAddedVarianceBiasTermBySign():
     assert addedVariance(1.0, 0.0, 900.0, 900.0) == 0.0
     assert addedVariance(1.0, 0.0, 900.0, 300.0) == pytest.approx(4.0)
     assert addedVariance(1.0, 0.0, 0.0, 300.0) == pytest.approx(1.0)
-    # Negative control: the bias does not enter with the sum of the two factors.
-    assert addedVariance(1.0, 0.0, 900.0, 300.0) < (1 + 900.0 / 300.0) ** 2
+    # The sign matters once the dark's own noise is there: a short exposure keeps the bias, a long one inverts it.
+    assert addedVariance(1.0, 0.0, 150.0, 300.0) == pytest.approx(0.25)
+    assert sharedMasterVariance(1.0, 0.0, 150.0, 900.0, 300.0) == pytest.approx(-1.0)
 
 
 def testHalfMasterNoiseTellsDriftFromNoise():
@@ -218,8 +221,10 @@ def testSharedMasterVarianceBetweenExposuresOfDifferentLengths():
     # A dark built with another bias: nothing cancels, and that bias comes in through the dark.
     assert sharedMasterVariance(1.0, 0.0, 900.0, 900.0, 900.0, darkBiasVariance=0.5) == pytest.approx(1.5)
     assert sharedMasterVariance(1.0, 0.0, 900.0, 900.0, 300.0, darkBiasVariance=0.5) == pytest.approx(5.5)
-    # Negative control: with the same bias in the dark it cancels at the dark frames' length.
-    assert sharedMasterVariance(1.0, 0.0, 900.0, 900.0, 900.0, darkBiasVariance=1.0) > 1.0
+    # Negative control: another bias of the same noise is not the same bias, and does not cancel.
+    another = sharedMasterVariance(1.0, 0.0, 900.0, 900.0, 900.0, darkBiasVariance=1.0)
+    assert another == pytest.approx(2.0)
+    assert not np.isclose(another, sharedMasterVariance(1.0, 0.0, 900.0, 900.0, 900.0))
 
 
 def testADarkScaledPerExposureIsBuiltAndAppliedAsPredicted():
@@ -239,3 +244,65 @@ def testADarkScaledPerExposureIsBuiltAndAppliedAsPredicted():
     unscaled = sharedMasterVariance(biasVariance, darkVariance, darkTime, darkTime, darkFrameTime)
     assert not np.isclose(unscaled, predicted, atol=0.2)
     assert abs(measured - unscaled) > 0.2
+
+
+def testAMasterOfAnOddNumberOfFramesIsTheWeightedMeanOfItsHalves():
+    """The halves of 41 frames hold 21 and 20: their plain mean is not the master."""
+    rng = np.random.default_rng(10)
+    stack = frames(rng, 41)
+    good = np.ones(SHAPE, dtype=bool)
+    halves = {
+        "A": (stack[0::2].mean(axis=0), good),
+        "B": (stack[1::2].mean(axis=0), good),
+        "early": (stack[:20].mean(axis=0), good),
+        "late": (stack[20:].mean(axis=0), good),
+    }
+    master = (stack.mean(axis=0), good)
+    weighted = halfMasterNoise(halves, master, frames={"A": 21, "B": 20})
+    assert weighted["rebuiltSigma"] == pytest.approx(0.0, abs=1e-9)
+    # Negative control: counted the same, the halves miss the master by one part in 41 of its noise.
+    plain = halfMasterNoise(halves, master)
+    assert plain["rebuiltSigma"] / plain["sigmaAB1"] == pytest.approx(1 / 41, rel=0.1)
+
+
+@pytest.mark.parametrize(("common", "darkFrameTime"), [("dark", 300.0), ("bias", 300.0), (None, 300.0)])
+def testFramesReducedWithDifferentMastersShareTheOneInForceForBoth(common, darkFrameTime):
+    """A candidate bias alone leaves the dark in force in both reductions; a candidate dark alone, the bias."""
+    rng = np.random.default_rng(11)
+    nBefore, nNew, time, newFrameTime = 10, 40, 900.0, 900.0
+    biasBefore = frames(rng, nBefore).mean(axis=0)
+    darkBefore = (frames(rng, nBefore).mean(axis=0) - biasBefore) / darkFrameTime
+    biasNew = frames(rng, nNew).mean(axis=0)
+    # A candidate dark given alone was built with the bias in force; given with its bias, with that one.
+    darkNew = (frames(rng, nNew).mean(axis=0) - (biasBefore if common == "bias" else biasNew)) / newFrameTime
+    first, second = frames(rng, 2)
+    withCandidates = {
+        "dark": first - biasNew - time * darkBefore,
+        "bias": first - biasBefore - time * darkNew,
+        None: first - biasNew - time * darkNew,
+    }[common]
+    inForce = second - biasBefore - time * darkBefore
+    good = np.ones(SHAPE, dtype=bool)
+    measured = sharedVariance(withCandidates, inForce, good, good)
+    predicted = sharedAcrossMasters(
+        common,
+        READ_NOISE**2 / nBefore,
+        READ_NOISE**2 / nBefore / darkFrameTime**2,
+        time,
+        time,
+        darkFrameTime if common == "dark" else newFrameTime,
+        darkFrameTime,
+    )
+    expected = {"dark": (9 + 6) * READ_NOISE**2 / nBefore, "bias": 0.0, None: 0.0}[common]
+    assert predicted == pytest.approx(expected, abs=1e-9)
+    # One pair of frames of this size scatters by 0.05 e-^2 about what it shares.
+    assert measured == pytest.approx(predicted, rel=0.06, abs=0.2)
+    if common == "dark":
+        # Negative control: these two frames are not a pair that shares nothing.
+        assert not np.isclose(measured, 0.0, atol=1.0)
+
+
+def testACandidateDarkAloneSharesTheBiasInForceAwayFromItsFramesLength():
+    """At the dark frames' length the bias in force cancels in the candidate's reduction; elsewhere it does not."""
+    assert sharedAcrossMasters("bias", 0.9, 0.0, 900.0, 900.0, 900.0, 300.0) == 0.0
+    assert sharedAcrossMasters("bias", 0.9, 0.0, 450.0, 900.0, 900.0, 300.0) == pytest.approx(0.5 * -2 * 0.9)

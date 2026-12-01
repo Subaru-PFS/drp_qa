@@ -269,7 +269,7 @@ def tables(world):
     args = arguments()
     cands = calibMastersCli.candidates(args)
     masters, inputs = calibMastersCli.readCandidates(world, args, cands)
-    halves = calibMastersCli.measureHalves(world, args, cands, masters)
+    halves = calibMastersCli.measureHalves(world, args, cands, masters, inputs)
     calibMastersCli._state.clear()
     calibMastersCli._state.update(
         butler=world,
@@ -765,8 +765,91 @@ def testWhatStandsOutNamesADriftARebuildAndANoisierCandidate(tables):
     found = section(buildReport(tables, halves=noisy), "What stands out")
     assert "The candidates add more to a 900 s exposure than the masters in force" in found
     # And the frames then share less than predicted, by more than the control pairs scatter.
-    assert "further from the prediction than any control pair is from zero" in found
+    assert "further from the prediction than any control pair is from its own" in found
     assert "b1 0.23 against 22." in found
+
+
+def testACandidateIsSetAgainstWhatIsMeasuredWhereItIs(tables):
+    """The variance planes of the masters in force understate them: they are used only without a measurement."""
+    grouped = calibMasters.groupFrames(tables.frames)
+    predicted = calibMasters.predictPairs(tables.pairs, tables.frames, tables.halves, tables.masters)
+    own = calibMasters.referenceVariance(reference())
+    added = calibMasters.addedTable(tables.halves, tables.masters, grouped, predicted, own, EXPOSURE_TIME)
+    byHalf = calibMasters.halfTable(tables.halves, EXPOSURE_TIME)
+    heldOut = calibMasters.heldOutTable(predicted, grouped)
+    # Planes that state less than the candidates add, beside a measurement that says far more.
+    added["inForcePlanes"] = 0.5 * added["added"]
+    assert not any(
+        "add more" in line for line in calibMasters.standsOut(added, byHalf, heldOut, EXPOSURE_TIME)
+    )
+    # Negative control: without the measurement the planes are all there is, and the candidates are listed.
+    added["inForceShared"] = np.nan
+    assert any("add more" in line for line in calibMasters.standsOut(added, byHalf, heldOut, EXPOSURE_TIME))
+
+
+def testFramesAreLessFlatOnlyWhenEveryOneIs(tables):
+    """A difference within the frames' own spread is not listed."""
+    grouped = calibMasters.groupFrames(tables.frames)
+    predicted = calibMasters.predictPairs(tables.pairs, tables.frames, tables.halves, tables.masters)
+    heldOut = calibMasters.heldOutTable(predicted, grouped)
+    empty = pd.DataFrame()
+    b1 = heldOut["detector"] == "b1"
+    candidate, inForce = b1 & (heldOut["config"] == "candidate"), b1 & (heldOut["config"] == "inForce")
+    # The candidates' median above that in force, but their flattest frame below its least flat one.
+    heldOut.loc[candidate, ["blockSigmaLow", "blockSigma", "blockSigmaHigh"]] = [0.119, 0.125, 0.130]
+    heldOut.loc[inForce, ["blockSigmaLow", "blockSigma", "blockSigmaHigh"]] = [0.115, 0.120, 0.122]
+    found = calibMasters.standsOut(
+        empty, calibMasters.halfTable(empty, EXPOSURE_TIME), heldOut, EXPOSURE_TIME
+    )
+    assert not any("less flat" in line for line in found)
+    heldOut.loc[candidate, "blockSigmaLow"] = 0.123
+    found = calibMasters.standsOut(
+        empty, calibMasters.halfTable(empty, EXPOSURE_TIME), heldOut, EXPOSURE_TIME
+    )
+    assert any("less flat" in line and "b1 0.123 against 0.122" in line for line in found)
+
+
+def testTheControlOfACandidateBiasAloneSharesTheDarkInForce(tables):
+    """Both reductions then subtract the dark in force: the control is predicted, and is not zero."""
+    halves = tables.halves[tables.halves["kind"] == "bias"]
+    masters = tables.masters[
+        ~((tables.masters["config"] == "candidate") & (tables.masters["kind"] == "dark"))
+    ]
+    control = tables.pairs[(tables.pairs["config"] == "control") & (tables.pairs["arm"] == "b")]
+    predicted = calibMasters.predictPairs(control, tables.frames, halves, masters)
+    # 900 s frames with the 300 s dark in force: nine times its frames' noise, and six times its bias's.
+    assert predicted["predicted"].to_numpy() == pytest.approx((9 + 6) * READ_NOISE**2 / N_BEFORE)
+    # With the dark a candidate as well, nothing is shared.
+    both = calibMasters.predictPairs(control, tables.frames, tables.halves, tables.masters)
+    assert (both["predicted"] == 0.0).all()
+    # A candidate dark alone: the bias in force cancels in its reduction at the dark frames' length.
+    darkOnly = tables.masters[
+        ~((tables.masters["config"] == "candidate") & (tables.masters["kind"] == "bias"))
+    ]
+    alone = calibMasters.predictPairs(
+        control, tables.frames, tables.halves[tables.halves["kind"] == "dark"], darkOnly
+    )
+    assert alone["predicted"].to_numpy() == pytest.approx(0.0)
+
+
+def testWhatACandidateAddsNeedsTheOtherMasterInForce(tables):
+    """A dark alone, with no held-out frame to name the bias in force: the report says so, not nothing."""
+    halves = tables.halves[tables.halves["kind"] == "dark"]
+    masters = tables.candidates[tables.candidates["kind"] == "dark"]
+    empty = pd.DataFrame()
+    report = buildReport(tables, halves=halves, masters=masters, frames=empty, pairs=empty)
+    found = section(report, "What stands out")
+    assert "could not be worked out on b1 r3" in found and "Nothing does." not in found
+    # With frames reduced with the candidates only, the masters in force are still known.
+    onlyCandidates = tables.frames[tables.frames["config"] == "candidate"]
+    known = buildReport(
+        tables,
+        halves=halves,
+        masters=pd.concat([masters, tables.inForce]),
+        frames=onlyCandidates,
+        pairs=empty,
+    )
+    assert "could not be worked out" not in section(known, "What stands out")
 
 
 # ------------------------------------------------------------------ the command
@@ -838,9 +921,18 @@ def testADryRunPrintsTheCommandsAndRunsNothing(stack, tmp_path, capsys):
 
 
 def testAHeldOutFrameMustBeInNoMaster(stack, tmp_path):
+    # Said before anything is built, not after the hours a build takes.
     with pytest.raises(SystemExit, match="2003 went into a candidate"):
-        more = ["--detectors", "b1", "r3", "--stage", "heldout", "--dry-run"]
+        more = ["--detectors", "b1", "r3", "--rebuild", "--dry-run"]
         calibMastersCli.main(argv(tmp_path, "--heldout", "2003", "9001", *more))
+    with pytest.raises(SystemExit, match="the label inForce names the masters in force"):
+        calibMastersCli.candidates(arguments(dark=f"inForce={DARK}"))
+    (tmp_path / "run.json").write_text(
+        json.dumps({"candidates": {"dark": {"label": "x", "collection": "y"}}})
+    )
+    with pytest.raises(SystemExit, match="holds the tables of other candidates"):
+        calibMastersCli.main(argv(tmp_path, "--detectors", "b1", "--stage", "halves", "--dry-run"))
+    (tmp_path / "run.json").unlink()
     with pytest.raises(SystemExit, match="at least two frames"):
         calibMastersCli.main(argv(tmp_path, "--heldout", "9001", "--dry-run"))
     with pytest.raises(SystemExit, match="run needs --prefix"):
@@ -914,6 +1006,63 @@ def testAFailedBuildStopsAndStillRemovesTheReducedFrames(world, tmp_path, proces
     assert calibMastersCli.buildHalves(world, args, cands, inputs) == 1
     started = [what for event, what in processes.events if event == "start"]
     assert started == ["#isr", *["Combine"] * 4, "remove-runs", "remove-collections"]
+
+
+def testTheReducedFramesGoWhenMeasuringThemFails(world, tmp_path, processes, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("a worker died")
+
+    monkeypatch.setattr(calibMastersCli, "_pooled", broken)
+    args = arguments(tmp_path, dry_run=False)
+    with pytest.raises(RuntimeError, match="a worker died"):
+        calibMastersCli.heldOut(world, args, calibMastersCli.candidates(args), tmp_path)
+    started = [what for event, what in processes.events if event == "start"]
+    assert started == [
+        "#isr",
+        "#isr",
+        "remove-runs",
+        "remove-collections",
+        "remove-runs",
+        "remove-collections",
+    ]
+
+
+def testARunOfSomeDetectorsKeepsTheOthersTables(tmp_path):
+    """``--detectors r3`` after a full run replaces r3's rows and leaves b1's."""
+    full = pd.DataFrame({"arm": ["b", "r", "m"], "spectrograph": [1, 3, 3], "value": [1.0, 2.0, 3.0]})
+    calibMastersCli._store(tmp_path, "table", full, [("b", 1), ("r", 3)])
+    again = pd.DataFrame({"arm": ["r"], "spectrograph": [3], "value": [20.0]})
+    calibMastersCli._store(tmp_path, "table", again, [("r", 3)])
+    stored = pd.read_parquet(tmp_path / "table.parquet")
+    # The m arm is read with the r detector: its row goes with r3's.
+    assert sorted(zip(stored["arm"], stored["value"], strict=True)) == [("b", 1.0), ("r", 20.0)]
+    calibMastersCli._storeMaps(
+        tmp_path, {"residual:candidate:b1:1": np.ones(2), "regions:inForce:r3:1:2": np.ones(2)}, []
+    )
+    calibMastersCli._storeMaps(tmp_path, {"residual:candidate:r3:1": np.zeros(2)}, [("r", 3)])
+    with np.load(tmp_path / "maps.npz") as maps:
+        assert sorted(maps.files) == ["residual:candidate:b1:1", "residual:candidate:r3:1"]
+
+
+def testAFigureIsDrawnWithNothingMeasuredOneWay():
+    from pfs.drp.qa.plotting.masterNoise import plotShared
+
+    pairs = pd.DataFrame(
+        {
+            "config": ["candidate", "inForce"],
+            "group": ["900 s, 1-2"] * 2,
+            "detector": ["b1"] * 2,
+            "covariance": [0.2, np.nan],
+            "predicted": [0.21, np.nan],
+        }
+    )
+    assert len(plotShared(pairs).axes) == 2
+
+
+def testAMasterThatIsGoneIsNotRead(world):
+    world.byId[uuid.UUID(int=7)] = None
+    with pytest.raises(LookupError, match="no longer in the repository"):
+        butlerQueries.readMaster(world, str(uuid.UUID(int=7)))
 
 
 def testTheReportIsWrittenFromTheStoredTables(tables, tmp_path, capsys):

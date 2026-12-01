@@ -30,7 +30,12 @@ from collections.abc import Iterable, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from pfs.drp.qa.metrics.masterNoise import BLOCK_SIDES, addedVariance, sharedMasterVariance
+from pfs.drp.qa.metrics.masterNoise import (
+    BLOCK_SIDES,
+    addedVariance,
+    sharedAcrossMasters,
+    sharedMasterVariance,
+)
 
 __all__ = [
     "COMBINE_LABELS",
@@ -88,7 +93,7 @@ DRIFT_RATIO_LIMIT = 2.0
 
 #: The half-masters are listed as not describing the candidate when the mean of two of them
 #: differs from it by more than this share of the candidate's own noise. Rebuilt from the
-#: candidate's frames in the candidate's way, they reproduce it to 0.005 of it.
+#: candidate's frames in the candidate's way, they reproduce it to within 0.005 of it.
 REBUILT_LIMIT = 0.1
 
 #: Sides of the blocks the report quotes: per pixel, and the largest.
@@ -432,12 +437,13 @@ def predictPairs(
     -------
     `pandas.DataFrame`
         The pairs with ``detector``, ``group`` and ``predicted``: `sharedMasterVariance` for the
-        two frames' scaled times, and zero for a control pair, which shares no master.
+        two frames' scaled times. A control pair shares no master when a bias and a dark are
+        both candidates; with one kind alone it shares the other, in force
+        (`pfs.drp.qa.metrics.masterNoise.sharedAcrossMasters`).
     """
     if pairs.empty:
-        return pd.DataFrame(
-            columns=[*pairs.columns, "config", "detector", "group", "covariance", "predicted"]
-        )
+        columns = dict.fromkeys([*pairs.columns, "config", "detector", "group", "covariance", "predicted"])
+        return pd.DataFrame(columns=list(columns))
     out = pairs.copy()
     out["detector"] = _detector(out)
     out["group"] = ""
@@ -456,7 +462,20 @@ def predictPairs(
             continue
         out.loc[index, "group"] = first.group
         if pair.config == "control":
-            out.loc[index, "predicted"] = 0.0
+            # One frame reduced each way: they share the master that is not a candidate, if there is one.
+            common = (
+                None
+                if noise.given("bias") == noise.given("dark")
+                else "dark"
+                if noise.given("bias")
+                else "bias"
+            )
+            bias, _ = noise.inForce(first.inForceBias)
+            dark, frameTime = noise.inForce(first.inForceDark)
+            mine = noise.candidate("dark", pair.detector)[1] if noise.given("dark") else frameTime
+            out.loc[index, "predicted"] = sharedAcrossMasters(
+                common, bias, dark, first.scaleTime, second.scaleTime, mine, frameTime
+            )
             continue
         bias, dark, frameTime, other = noise.of(
             pair.config, pair.detector, first.inForceBias, first.inForceDark
@@ -483,8 +502,10 @@ def heldOutTable(pairs: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
         Per ``config``, ``group`` and ``detector``: ``nFrames``, ``darkTime``, the frames'
         median ``level``, ``blockSigma`` and ``ownVariance``, the range of the time the dark was
         scaled to over the dark time (``scaleLow``, ``scaleHigh``) and whether it was fitted;
-        and over the pairs, ``nPairs``, ``shared`` (the mean covariance), ``sharedLow`` and
-        ``sharedHigh`` (the lowest and highest single pair) and ``predicted``.
+        ``blockSigmaLow`` and ``blockSigmaHigh``, the frames with the least and the most block
+        scatter; and over the pairs, ``nPairs``, ``shared`` (the mean covariance), ``sharedLow``
+        and ``sharedHigh`` (the lowest and highest single pair), ``predicted`` and ``spread``,
+        how far the pair furthest from its own prediction is from it.
     """
     keys = ["config", "group", "detector"]
     perFrame = frames.assign(scale=frames["scaleTime"] / frames["darkTime"])
@@ -493,17 +514,21 @@ def heldOutTable(pairs: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
         darkTime=("darkTime", "median"),
         level=("level", "median"),
         blockSigma=("blockSigma", "median"),
+        blockSigmaLow=("blockSigma", "min"),
+        blockSigmaHigh=("blockSigma", "max"),
         ownVariance=("ownVariance", "median"),
         scaleLow=("scale", "min"),
         scaleHigh=("scale", "max"),
         fitted=("fitted", "any"),
     )
-    perPair = pairs.groupby(keys, sort=False).agg(
-        nPairs=("covariance", "size"),
+    offset = pairs.assign(offset=(pairs["covariance"] - pairs["predicted"]).abs())
+    perPair = offset.groupby(keys, sort=False).agg(
+        nPairs=("covariance", "count"),
         shared=("covariance", "mean"),
         sharedLow=("covariance", "min"),
         sharedHigh=("covariance", "max"),
         predicted=("predicted", "mean"),
+        spread=("offset", "max"),
     )
     table = table.join(perPair, how="outer").reset_index()
     table["fitted"] = _true(table["fitted"])
@@ -531,8 +556,9 @@ def referenceVariance(reference: pd.DataFrame) -> pd.DataFrame:
     """
     if reference.empty:
         return pd.DataFrame(columns=["arm", "spectrograph", "own", "withMasters", "nVisits"])
-    table = reference[np.isfinite(reference["var50"])].copy()
+    table = reference.copy()
     table["own"] = table["var50"] - table["biasPlane"] - table["scaleTime"] ** 2 * table["darkPlane"]
+    table = table[np.isfinite(table["own"])]
     return (
         table.groupby(["arm", "spectrograph"], sort=False)
         .agg(own=("own", "median"), withMasters=("var50", "median"), nVisits=("visit", "nunique"))
@@ -621,7 +647,11 @@ def addedTable(
     for detector in _order(detectors):
         latest = None
         if len(frames):
-            mine = frames[(frames["detector"] == detector) & (frames["config"] == "inForce")]
+            # The frames reduced with the masters in force; without any, every frame still names those
+            # in force for it.
+            mine = frames[frames["detector"] == detector]
+            reduced = mine[mine["config"] == "inForce"]
+            mine = reduced if len(reduced) else mine
             latest = mine.sort_values("visit").iloc[-1] if len(mine) else None
         inForce = (None, None) if latest is None else (latest.inForceBias, latest.inForceDark)
         bias, dark, frameTime, other = noise.of("candidate", detector, *inForce)
@@ -695,13 +725,14 @@ def standsOut(
     -------
     `list` [`str`]
         The detectors where the half-masters do not reproduce the candidate (`REBUILT_LIMIT`),
-        where the early and late halves differ (`DRIFT_RATIO_LIMIT`), where the candidates add
-        more than the masters in force, where held-out frames share a variance far from the
-        prediction, where they are left less flat than with the masters in force, and where ISR
-        fits the dark's amplitude. Empty when nothing does. The shared variance is listed where
-        it is further from the prediction than any control pair of the same frames and detector
-        is from zero: the control is what the method gives for frames that share no master.
-        Frames with no control are not listed for it.
+        where the early and late halves differ (`DRIFT_RATIO_LIMIT`), where what the candidates
+        add could not be worked out, where they add more than the masters in force, where
+        held-out frames share a variance far from the prediction, where every one of them is
+        left less flat than any reduced with the masters in force, and where ISR fits the dark's
+        amplitude. Empty when nothing does. The shared variance is listed where it is further
+        from the prediction than any control pair of the same frames and detector is from its
+        own: the control is what the method gives for nothing. Frames with no control are not
+        listed for it.
     """
     lines = []
     for kind, table in byHalf.groupby("kind", sort=False):
@@ -720,23 +751,27 @@ def standsOut(
                 f"64-pixel blocks by {_range(drift['drift'], '.1f')} times what alternate frames differ by "
                 f"(listed above {DRIFT_RATIO_LIMIT:g}). The level changed while the frames were taken."
             )
-    for column, name in (
-        ("inForceShared", "between held-out frames"),
-        ("inForcePlanes", "by their variance planes"),
-    ):
-        if len(added) and column in added:
-            more = added[added["added"] > added[column]]
-            if len(more):
-                lines.append(
-                    f"The candidates add more to a {exposureTime:g} s exposure than the masters in force "
-                    f"({name}) on {' '.join(_order(more['detector']))}."
-                )
-                break
+    if len(added):
+        unknown = added[added["added"].isna()]
+        if len(unknown):
+            lines.append(
+                f"What the candidates add could not be worked out on {' '.join(_order(unknown['detector']))}: "
+                "with one kind of candidate it takes the other master, in force, which is read for held-out "
+                "frames. Run the held-out stage."
+            )
+        # Against what is measured between held-out frames where it is, and the variance planes otherwise.
+        before = added["inForceShared"].where(added["inForceShared"].notna(), added["inForcePlanes"])
+        more = added[added["added"] > before]
+        if len(more):
+            lines.append(
+                f"The candidates add more to a {exposureTime:g} s exposure than the masters in force on "
+                f"{' '.join(_order(more['detector']))}."
+            )
     if len(heldOut):
         mine = heldOut[(heldOut["config"] == "candidate") & (heldOut["nPairs"] > 0)]
-        # What the method gives for frames that share no master: the control pair furthest from zero.
+        # What the method gives for nothing: how far the control pairs are from their own prediction.
         control = heldOut[heldOut["config"] == "control"].set_index(["group", "detector"])
-        floor = control[["sharedLow", "sharedHigh"]].abs().max(axis=1)
+        floor = control["spread"]
         reach = pd.Series(
             [floor.get((row.group, row.detector), np.nan) for row in mine.itertuples()], index=mine.index
         )
@@ -747,21 +782,24 @@ def standsOut(
             )
             lines.append(
                 f"Held-out frames ({group}) reduced with the candidates share a variance further from the "
-                f"prediction than any control pair is from zero (e⁻², measured against predicted): {each}."
+                f"prediction than any control pair is from its own (e⁻², measured against predicted): {each}."
             )
         wide = heldOut.pivot_table(
-            index=["group", "detector"], columns="config", values=["blockSigma", "level"]
+            index=["group", "detector"], columns="config", values=["blockSigmaLow", "blockSigmaHigh"]
         )
-        if {("blockSigma", "candidate"), ("blockSigma", "inForce")} <= set(wide.columns):
-            rougher = wide[wide["blockSigma", "candidate"] > wide["blockSigma", "inForce"]]
+        if {("blockSigmaLow", "candidate"), ("blockSigmaHigh", "inForce")} <= set(wide.columns):
+            # Every frame reduced with the candidates against any reduced with the masters in force.
+            rougher = wide[wide["blockSigmaLow", "candidate"] > wide["blockSigmaHigh", "inForce"]]
             for group, table in rougher.groupby(level="group", sort=False):
                 each = ", ".join(
-                    f"{detector} {row['blockSigma', 'candidate']:.3f} against {row['blockSigma', 'inForce']:.3f}"
+                    f"{detector} {row['blockSigmaLow', 'candidate']:.3f} against "
+                    f"{row['blockSigmaHigh', 'inForce']:.3f}"
                     for (_, detector), row in table.iterrows()
                 )
                 lines.append(
-                    f"Held-out frames ({group}) are left less flat with the candidates than with the masters "
-                    f"in force (scatter of 32-pixel block medians, e⁻): {each}."
+                    f"Every held-out frame ({group}) is left less flat with the candidates than any with the "
+                    f"masters in force (scatter of 32-pixel block medians, e⁻, the flattest against the least "
+                    f"flat): {each}."
                 )
         fitted = mine[mine["fitted"]]
         if len(fitted):
@@ -895,6 +933,11 @@ def buildMasterReport(
             f"({int(ownVariance['nVisits'].max())} exposures). Exposures to match: the number of coadded "
             "exposures at which the candidates' noise equals the coadd's own."
         )
+        if withShared and withPlanes:
+            notes.append(
+                "The share in force is of what is measured between held-out frames where that column has a "
+                "value, and of the variance planes' otherwise."
+            )
     if len(added) and added["fitted"].any():
         notes.append(
             "† ISR fits the dark's amplitude to each exposure here: the candidates' column is for a dark scaled "
@@ -952,9 +995,11 @@ def buildMasterReport(
             "covariance between them is the variance the masters added. It is measured from adjacent-pixel "
             "differences, between every pair of frames of the same length, reduced with the candidates and with "
             "the masters in force. Control: one frame reduced with the candidates against another with the "
-            "masters in force, which share none: what the method gives for nothing. The prediction is from the "
-            "candidates' noise above, and for the masters in force from their variance planes. A frame the "
-            "masters in force were built from is not held out of them, and is reduced with the candidates only."
+            "masters in force. With a bias and a dark as candidates they share no master; with one kind alone "
+            "they share the other, in force, by a known amount. How far the control is from that is what the "
+            "method gives for nothing. The prediction is from the candidates' noise above, and for the masters "
+            "in force from their variance planes. A frame the masters in force were built from is not held out "
+            "of them, and is reduced with the candidates only."
         ]
         if "shared" in figures:
             out += ["", f"![Variance shared by pairs of held-out frames, per detector]({figures['shared']})"]

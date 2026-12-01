@@ -126,8 +126,9 @@ def plotShared(pairs: pd.DataFrame) -> Figure:
     for ax, config in zip(axes, configs, strict=True):
         mine = pairs[pairs["config"] == config]
         means = mine.groupby(["group", "detector"])[["covariance", "predicted"]].mean()
-        low = min(0.0, np.nanmin(means.to_numpy()))
-        high = max(np.nanmax(means.to_numpy()), 1e-3)
+        finite = means.to_numpy()[np.isfinite(means.to_numpy())]
+        low = min(0.0, finite.min()) if len(finite) else 0.0
+        high = max(finite.max(), 1e-3) if len(finite) else 1.0
         pad = 0.25 * (high - low)
         low, high = low - pad, high + pad
         for place, group in enumerate(groups):
