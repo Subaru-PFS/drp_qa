@@ -14,9 +14,11 @@ with. The label names its collections under ``--prefix``, so a rebuilt candidate
 ``halves``
     Each candidate's input frames, read from its header, are reduced again as its build reduced
     them and combined in four halves: alternate frames, and early against late. One detector at a
-    time, and the reduced frames (205 MB each) are removed before the next. A detector whose
+    time, its four halves combined at once, and the reduced frames (205 MB each) are removed
+    before the next. A detector whose
     halves are already under the prefix is not built again without ``--rebuild``, which builds
-    them anew beside the old ones; the newest are read. A full dark of 120 frames takes about 2 h. The noise of each master is then measured from its halves.
+    them anew beside the old ones; the newest are read. A dark of 120 frames takes about 2 h, and
+    a bias of 270 about 1.5 h. The noise of each master is then measured from its halves.
 ``heldout``
     ``--heldout`` names dark frames that are in no master, of the run the candidates are for and
     of the length of a science exposure. They are reduced with the candidates and with the
@@ -127,23 +129,38 @@ class _Runner:
         self.logs = Path(args.output) / "logs"
 
     def __call__(self, name: str, command: list[str]) -> int:
-        self.done += 1
-        print(f"\n# {name} ({self.done} of {self.total})\n{shlex.join(command)}", flush=True)
+        """Run one command and return its exit status."""
+        return self.together([(name, command)])
+
+    def together(self, commands: list[tuple[str, list[str]]]) -> int:
+        """Run commands at the same time, each into its own log; return the first exit status that is not 0."""
+        for name, command in commands:
+            self.done += 1
+            print(f"\n# {name} ({self.done} of {self.total})\n{shlex.join(command)}", flush=True)
         if self.args.dry_run:
             return 0
         self.logs.mkdir(parents=True, exist_ok=True)
-        safe = "".join(char if char.isalnum() or char in ".-" else "_" for char in name)
-        log = self.logs / f"{datetime.datetime.now():%Y%m%dT%H%M%S}-{safe}.log"
-        with log.open("w") as stream:
-            status = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT).returncode
+        running = []
+        for name, command in commands:
+            safe = "".join(char if char.isalnum() or char in ".-" else "_" for char in name)
+            log = self.logs / f"{datetime.datetime.now():%Y%m%dT%H%M%S}-{safe}.log"
+            stream = log.open("w")
+            running.append(
+                (name, log, stream, subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT))
+            )
+        worst = 0
+        for name, log, stream, process in running:
+            status = process.wait()
+            stream.close()
+            worst = worst or status
+            print(f"{name}: exit {status}; log: {log}", flush=True)
         elapsed = time.time() - self.started
         left = elapsed / self.done * (self.total - self.done)
         print(
-            f"exit {status}; {self.done} of {self.total} commands, {elapsed / 60:.0f} min elapsed, "
-            f"about {left / 60:.0f} min left; log: {log}",
+            f"{self.done} of {self.total} commands, {elapsed / 60:.0f} min elapsed, about {left / 60:.0f} min left",
             flush=True,
         )
-        return status
+        return worst
 
 
 def _halvesBuilt(butler, args, kind: str, label: str, arm: str, spectrograph: int) -> bool:
@@ -251,16 +268,19 @@ def buildHalves(butler, args, cands: dict, inputs: pd.DataFrame) -> int:
                 args.jobs,
             ),
         )
+        combines = []
         for half in cm.HALVES:
-            if status:
-                run.done += 1
-                continue
             collection = cm.halfCollection(args.prefix, kind, label, half, arm)
             output = cm.halfRun(collection, stamp, arm, spectrograph)
-            status = run(
-                f"{name}: combine {half}",
-                cm.combineCommand(args.butler, kind, tmp, output, halves[half], arm, [spectrograph]),
+            command = cm.combineCommand(
+                args.butler, kind, tmp, output, halves[half], arm, [spectrograph], jobs=1
             )
+            combines.append((f"{name}: combine {half}", command))
+        # The four halves are combined at once: each is one quantum that reads half of the frames.
+        if status:
+            run.done += len(combines)
+        else:
+            status = run.together(combines)
         # The reduced frames go whether or not the build worked: they are 205 MB each.
         removed = run(f"{name}: remove the reduced frames", cm.removeCommand(args.butler, tmp))
         if status or removed:

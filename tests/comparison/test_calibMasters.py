@@ -13,6 +13,7 @@ import types
 import uuid
 from fnmatch import fnmatch
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pandas as pd
@@ -786,7 +787,7 @@ def stack(world, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("a dry run must not run a command")
 
-    monkeypatch.setattr(calibMastersCli.subprocess, "run", refuse)
+    monkeypatch.setattr(calibMastersCli.subprocess, "Popen", refuse)
 
 
 def argv(tmp_path, *more):
@@ -852,25 +853,71 @@ def testAHeldOutFrameMustBeInNoMaster(stack, tmp_path):
         )
 
 
-def testAFailedBuildStopsAndStillRemovesTheReducedFrames(world, tmp_path, monkeypatch, capsys):
+class FakeProcess:
+    """Stands in for ``subprocess.Popen``: records when each command starts and when it is waited for."""
+
+    events: ClassVar[list] = []
+    fails: ClassVar[str] = ""
+
+    def __init__(self, command, **kwargs):
+        self.command = command
+        FakeProcess.events.append(("start", self.what()))
+
+    def what(self):
+        text = " ".join(self.command)
+        for name in ("#isr", "Combine", "remove-runs"):
+            if name in text:
+                return name
+        return text
+
+    def wait(self):
+        FakeProcess.events.append(("wait", self.what()))
+        return 1 if FakeProcess.fails and FakeProcess.fails in " ".join(self.command) else 0
+
+
+@pytest.fixture
+def processes(monkeypatch):
+    FakeProcess.events, FakeProcess.fails = [], ""
+    monkeypatch.setattr(calibMastersCli.subprocess, "Popen", FakeProcess)
+    return FakeProcess
+
+
+def testTheFourHalvesOfADetectorAreCombinedAtOnce(world, tmp_path, processes):
+    """Each combine is one quantum reading half the frames: one after another they would take four times as long."""
+    args = arguments(tmp_path, dry_run=False, rebuild=True, dark=None, detectors=["b1"])
+    cands = calibMastersCli.candidates(args)
+    _, inputs = calibMastersCli.readCandidates(world, args, cands)
+    assert calibMastersCli.buildHalves(world, args, cands, inputs) == 0
+    events = processes.events
+    assert events[:2] == [("start", "#isr"), ("wait", "#isr")]
+    # All four are started before any is waited for, and all are done before the reduced frames go.
+    assert events[2:6] == [("start", "Combine")] * 4 and events[6:10] == [("wait", "Combine")] * 4
+    assert events[10:] == [("start", "remove-runs"), ("wait", "remove-runs")]
+    # Negative control: the frames are reduced before the first combine starts.
+    assert events.index(("wait", "#isr")) < events.index(("start", "Combine"))
+    assert len(list((tmp_path / "logs").iterdir())) == 6
+
+
+def testAFailedBuildStopsAndStillRemovesTheReducedFrames(world, tmp_path, processes, capsys):
     """The reduced frames are 205 MB each: they go even when the detector's build failed."""
-    ran = []
-
-    def run(command, **kwargs):
-        ran.append(command)
-        return SimpleNamespace(returncode=1 if "#isr" in " ".join(command) else 0)
-
-    monkeypatch.setattr(calibMastersCli.subprocess, "run", run)
+    processes.fails = "#isr"
     args = arguments(tmp_path, dry_run=False, rebuild=True, dark=None, detectors=["b1", "r3"])
     cands = calibMastersCli.candidates(args)
     _, inputs = calibMastersCli.readCandidates(world, args, cands)
     assert calibMastersCli.buildHalves(world, args, cands, inputs) == 1
-    assert [command[0] for command in ran] == [
-        "pipetask",
-        "butler",
-    ]  # nothing combined, and no second detector
+    # Nothing is combined, the reduced frames are removed, and no second detector is started.
+    assert [what for event, what in processes.events if event == "start"] == ["#isr", "remove-runs"]
     assert "the build failed; stopping before the next detector" in capsys.readouterr().err
     assert len(list((tmp_path / "logs").iterdir())) == 2
+
+    # A combine that fails stops the build as well, after the other halves and the removal.
+    processes.events, processes.fails = [], "early"
+    assert calibMastersCli.buildHalves(world, args, cands, inputs) == 1
+    assert [what for event, what in processes.events if event == "start"] == [
+        "#isr",
+        *["Combine"] * 4,
+        "remove-runs",
+    ]
 
 
 def testTheReportIsWrittenFromTheStoredTables(tables, tmp_path, capsys):
