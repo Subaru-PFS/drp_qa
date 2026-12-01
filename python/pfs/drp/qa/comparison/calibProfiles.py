@@ -14,8 +14,9 @@ fibers' profiles): the two are reported apart. A profile that goes below
 (`negativeProfiles`): the build had nothing to fit there, and what is stored is not a shape.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
+import numpy as np
 import pandas as pd
 
 from pfs.drp.qa.metrics.fiberProfiles import PROFILE_MINIMUM_LIMIT, WING_EXCESS_LIMIT
@@ -26,8 +27,10 @@ __all__ = [
     "calibrationSources",
     "detectorTable",
     "fibersOverLimit",
+    "figureLines",
     "negativeProfiles",
     "overLimit",
+    "sampleFibers",
     "whatToDo",
 ]
 
@@ -211,6 +214,36 @@ def detectorTable(
     return wide[list(DETECTOR_COLUMNS)].reset_index(drop=True)
 
 
+def sampleFibers(fiberId: Iterable[int], flagged: Iterable[int] = (), count: int = 25) -> list[int]:
+    """Return the fibers of a detector whose profiles are drawn swath by swath.
+
+    Random fibers seldom hold the ones a person needs to see, so the flagged ones come first and the
+    rest are spread along the slit.
+
+    Parameters
+    ----------
+    fiberId : iterable of `int`
+        The detector's fibers.
+    flagged : iterable of `int`
+        The fibers that most need looking at, worst first: at most half of ``count`` are taken.
+    count : `int`
+        How many fibers to return; every fiber when the detector has no more.
+
+    Returns
+    -------
+    `list` [`int`]
+        The chosen fibers, in order along the slit.
+    """
+    fibers = sorted({int(each) for each in fiberId})
+    chosen = [int(each) for each in dict.fromkeys(flagged) if int(each) in fibers][: count // 2]
+    others = [each for each in fibers if each not in chosen]
+    nOthers = min(count - len(chosen), len(others))
+    if nOthers > 0:
+        places = np.linspace(0, len(others) - 1, nOthers).round().astype(int)
+        chosen += [others[place] for place in dict.fromkeys(places.tolist())]
+    return sorted(chosen)
+
+
 def calibrationSources(fibers: pd.DataFrame, collection: str = "") -> tuple[dict[str, list[str]], list[str]]:
     """Return where each detector's calibration was read from, and the detectors not read from the candidate.
 
@@ -369,6 +402,15 @@ def whatToDo(
     return items
 
 
+#: What the figures of a candidate are, said once above them.
+_FIGURES_NOTE = (
+    "The statistics are drp_stella's own (`FiberProfile.calculateStatistics`), one value per fiber and swath: "
+    "its width is a second moment and its wings start 3 px from the center, so they are not the FWHM and wing "
+    "fraction of the tables above. Each arm's panels share one range per statistic. An arrow marks a fiber over "
+    "the limit."
+)
+
+
 def _number(value: float, spec: str) -> str:
     """Format a number, or leave the cell empty when it is missing."""
     return "" if pd.isna(value) else format(value, spec)
@@ -418,6 +460,47 @@ def _detectorLines(detectors: pd.DataFrame, withChange: bool) -> list[str]:
     return lines
 
 
+def figureLines(paths: Iterable[str]) -> list[str]:
+    """Return the Markdown that shows a candidate's figures: the mosaics, and a link per detector.
+
+    Parameters
+    ----------
+    paths : iterable of `str`
+        The figures ``drpQa.py calib profiles run`` drew, relative to the report: ``mosaic-<arm>.png``,
+        ``statistics-<detector>.png`` and ``profiles-<detector>.png``. Any other file is left out.
+
+    Returns
+    -------
+    `list` [`str`]
+        The mosaic of each arm as an image, then a table with a row per detector linking its
+        statistics and its profile shapes, arms in the order b, r, n, m.
+    """
+    mosaics: dict[str, str] = {}
+    detectors: dict[str, dict[str, str]] = {}
+    for path in paths:
+        kind, _, name = path.rsplit("/", 1)[-1].removesuffix(".png").partition("-")
+        if kind == "mosaic" and name:
+            mosaics[name] = path
+        elif kind in ("statistics", "profiles") and name:
+            detectors.setdefault(name, {})[kind] = path
+
+    def order(name: str):
+        return (_ARMS.find(name[0]), name)
+
+    lines = []
+    for arm in sorted(mosaics, key=order):
+        lines += ["", f"![Statistics of each swath, arm {arm}]({mosaics[arm]})"]
+    if detectors:
+        lines += ["", "| detector | statistics of each swath | profile shapes |", "|---|---|---|"]
+        for name in sorted(detectors, key=order):
+            cells = [
+                f"[{kind}]({detectors[name][kind]})" if kind in detectors[name] else ""
+                for kind in ("statistics", "profiles")
+            ]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def buildProfileReport(
     tables: Mapping[str, tuple[pd.DataFrame, pd.DataFrame]],
     candidates: Mapping[str, str],
@@ -428,6 +511,7 @@ def buildProfileReport(
     collections: Mapping[str, str] | None = None,
     figures: Mapping[str, str] | None = None,
     minimumLimit: float = PROFILE_MINIMUM_LIMIT,
+    drawn: Mapping[str, Iterable[str]] | None = None,
 ) -> str:
     """Return the Markdown report on candidate ``fiberProfiles`` calibrations.
 
@@ -453,12 +537,16 @@ def buildProfileReport(
         A figure file for a candidate, by label (`pfs.drp.qa.plotting.fiberProfiles.plotWingExcess`).
     minimumLimit : `float`
         Lowest value, as a fraction of its peak, below which a profile is listed (`negativeProfiles`).
+    drawn : mapping of `str` to iterable of `str`, optional
+        The figures ``drpQa.py calib profiles run`` drew of a candidate or of the calibration in
+        force, by label, relative to the report (`figureLines`).
 
     Returns
     -------
     `str`
         The report: for each candidate, what to do, the figure, the fibers over the limit, the
-        profiles that go far below zero (when there are any) and the detectors.
+        profiles that go far below zero (when there are any), the detectors and the figures drawn
+        of it; then the figures of the calibration in force.
     """
     out = [f"# {title}", ""]
     if note:
@@ -530,4 +618,10 @@ def buildProfileReport(
         if sources:
             out += ["", "Calibration read from:", ""]
             out += [f"- `{run}`: {' '.join(dets)}" for run, dets in sources.items()]
+        if drawn and label in drawn:
+            out += ["", f"## {label}: figures", "", _FIGURES_NOTE]
+            out += figureLines(drawn[label])
+    if drawn and previous in drawn and previous in tables:
+        out += ["", f"## {previous} (in force): figures", "", _FIGURES_NOTE]
+        out += figureLines(drawn[previous])
     return "\n".join(out) + "\n"

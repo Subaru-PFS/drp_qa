@@ -10,6 +10,21 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **`drpQa.py calib profiles run -o` draws each candidate's figures** (PIPE2D-2050) — into `<report>-<label>/`
+  beside the report: per detector the profile shapes (`profiles-<detector>.png`: every fiber overlaid with the
+  median and the six fibers with the most wing excess named, and 25 fibers swath by swath) and drp_stella's
+  eight per-swath statistics (`statistics-<detector>.png`: a histogram and a map with one cell per fiber and
+  swath for each), a mosaic of the statistics per arm (`mosaic-<arm>.png`), and the statistics themselves
+  (`statistics.parquet`). `report` shows the mosaics and links the rest. They take the place of the figures of
+  `examples/check_fiberProfiles.ipynb`, drawn anew: the notebook's maps were hexbins that averaged about six
+  fibers into a cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random
+  ones. New: `metrics.fiberProfiles.stellaStatistics` and `STELLA_STATISTICS`,
+  `plotting.fiberProfiles.plotStatistics`, `plotStatisticsMosaic`, `plotProfileShapes` and `statisticRanges`,
+  `comparison.calibProfiles.sampleFibers` and `figureLines`, `comparison.butlerQueries.findFiberProfiles`, and
+  `calibProfilesCli.drawFigures`. Without `-o`, `run` measures as before and draws nothing.
+
 ## [0.22.0] - 2026-12-01
 
 ### Added

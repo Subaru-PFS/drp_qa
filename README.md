@@ -910,6 +910,28 @@ force), into `<prefix>/<label>`. `--visit` names visits of the run the candidate
 each gives the fiber configuration, the date the calibration in force is resolved at and the detectors it
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
+
+Given `-o` (the report's file), `run` then draws each candidate's figures into a directory beside it,
+`<report>-<label>/`, from the calibration it measured:
+
+- `profiles-<detector>.png`: the shapes. Every fiber's profile (the mean of its swaths, as a fraction of its
+  peak) overlaid, with their median and the six fibers with the most wing excess named; and 25 fibers swath by
+  swath, a panel each, the swaths colored by detector row: up to 12 of the fibers over the limit, worst first,
+  and the rest spread along the slit (`comparison.calibProfiles.sampleFibers`). The value axis is linear near
+  zero, so a profile at or below zero is drawn.
+- `statistics-<detector>.png`: drp_stella's own per-swath statistics (`FiberProfile.calculateStatistics`:
+  centroid, width, min, max, skew, r90, wingFrac, variation), each as a histogram and as a map with one cell per
+  fiber and swath. The histogram's end bins hold the values outside the range, and say how many.
+- `mosaic-<arm>.png`: the same maps for the arm's spectrographs, a statistic per column, with the
+  spectrographs' histograms overlaid on top.
+- `statistics.parquet`: those statistics, one row per fiber and swath of every detector.
+
+An arm's panels share one range per statistic (`plotting.fiberProfiles.statisticRanges`: all but 0.5 % of the
+values at each end, centered on zero for a signed statistic), and an arrow at the edge of a map marks a fiber
+over the wing-excess limit. These are drp_stella's definitions, kept because the people who certify a
+calibration read them: its width is a second moment and its wings start 3 px from the center, so they are not
+the FWHM and wing fraction of the report's tables. Without `-o`, `run` measures and draws nothing.
+
 `report` writes a Markdown report (`pfs.drp.qa.comparison.calibProfiles`) with a figure of every fiber's wing
 light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candidate it gives:
 
@@ -923,6 +945,8 @@ light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candid
   (`metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT`). A profile is a share of light; one that negative was fitted
   where the build had nothing usable, such as a masked region of the detector, and is not a shape there.
 - **Detectors**: each detector's numbers, with the change from the calibration in force.
+- **Figures**, when `run` drew them: the mosaic of each arm, and a link to each detector's statistics and
+  profile shapes. The figures of the calibration in force follow at the end.
 
 A candidate is `LABEL=COLLECTION`. The label is a name of your choosing: it names the candidate in the report
 and its output collection, `<prefix>/<label>`. That collection is defined with the candidate's collection first, so

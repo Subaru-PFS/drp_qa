@@ -15,6 +15,7 @@ from pfs.drp.qa.metrics.fiberProfiles import (
     METRIC_COLUMNS,
     METRICS,
     PLACEHOLDER_FWHM,
+    STELLA_STATISTICS,
     SWATH_COLUMNS,
     compareFibers,
     coverage,
@@ -25,6 +26,7 @@ from pfs.drp.qa.metrics.fiberProfiles import (
     measureProfiles,
     neighbourResidual,
     profileQa,
+    stellaStatistics,
     summarizeFibers,
     swathStats,
 )
@@ -238,6 +240,41 @@ class TestMeasureProfiles:
         assert swaths.empty and list(swaths.columns) == list(SWATH_COLUMNS)
         fibers = summarizeFibers(swaths)
         assert fibers.empty and list(fibers.columns) == list(FIBER_COLUMNS)
+
+
+class TestStellaStatistics:
+    """drp_stella's own statistics, laid out as a table."""
+
+    @staticmethod
+    def calibration(masked=()):
+        """Return a calibration whose profiles answer ``calculateStatistics`` as drp_stella's do."""
+        calibration = StellaForm(makeFibers(3))
+        for fiberId in calibration.fiberId:
+            values = {name: np.ma.array([fiberId + 0.1, fiberId + 0.2]) for name in STELLA_STATISTICS}
+            if fiberId in masked:
+                values["width"] = np.ma.masked_array(values["width"], mask=[False, True])
+            calibration[fiberId].calculateStatistics = lambda values=values: SimpleNamespace(**values)
+        return calibration
+
+    def testOneRowPerFiberAndSwathWithEveryStatistic(self):
+        table = stellaStatistics(self.calibration())
+        assert list(table.columns) == ["fiberId", "row", *STELLA_STATISTICS]
+        assert len(STELLA_STATISTICS) == 8 and len(table) == 6
+        assert table["fiberId"].tolist() == [1, 1, 2, 2, 3, 3]
+        assert table["row"].tolist() == [1000.0, 3000.0] * 3
+        # Each value stays with its fiber and its swath.
+        np.testing.assert_allclose(table.loc[table["fiberId"] == 2, "skew"], [2.1, 2.2])
+
+    def testAMaskedValueIsNotANumber(self):
+        table = stellaStatistics(self.calibration(masked=(2,)))
+        width = table.loc[table["fiberId"] == 2, "width"].to_numpy()
+        assert width[0] == pytest.approx(2.1) and np.isnan(width[1])
+        # Negative control: the fibers that are not masked keep both values.
+        assert table.loc[table["fiberId"] != 2, "width"].notna().all()
+
+    def testEmptyCalibrationGivesAnEmptyTable(self):
+        table = stellaStatistics(StellaForm({}))
+        assert table.empty and list(table.columns) == ["fiberId", "row", *STELLA_STATISTICS]
 
 
 class TestSummarizeFibers:

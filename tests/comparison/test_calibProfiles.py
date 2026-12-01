@@ -1,5 +1,6 @@
 """The report on candidate ``fiberProfiles`` calibrations, and the command that measures them."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,11 +15,18 @@ from pfs.drp.qa.comparison.calibProfiles import (
     calibrationSources,
     detectorTable,
     fibersOverLimit,
+    figureLines,
     negativeProfiles,
     overLimit,
+    sampleFibers,
     whatToDo,
 )
-from pfs.drp.qa.metrics.fiberProfiles import METRICS, PROFILE_MINIMUM_LIMIT, WING_EXCESS_LIMIT
+from pfs.drp.qa.metrics.fiberProfiles import (
+    METRICS,
+    PROFILE_MINIMUM_LIMIT,
+    STELLA_STATISTICS,
+    WING_EXCESS_LIMIT,
+)
 
 
 def calibration(
@@ -482,3 +490,154 @@ def testFiberProfilesAreResolvedOncePerDetectorAtItsFirstNamedVisit():
     )
     assert [(row["arm"], row["spectrograph"]) for row in late] == [("b", 1), ("r", 4)]
     assert findFiberProfiles(ProfilesButler([]), "u/me/profiles/new", [156021]) == []
+
+
+def testSampleTakesTheFlaggedFirstAndSpreadsTheRestAlongTheSlit():
+    fiberId = range(1, 601)
+    sample = sampleFibers(fiberId, flagged=[300, 17, 9999], count=25)
+    assert len(sample) == 25 and sample == sorted(sample)
+    assert {300, 17} <= set(sample) and 9999 not in sample
+    # The rest reach both ends of the slit.
+    assert sample[0] == 1 and sample[-1] == 600
+    # At most half are flagged ones, the worst first.
+    many = sampleFibers(fiberId, flagged=range(100, 140), count=25)
+    assert len(many) == 25 and sum(100 <= each < 140 for each in many) >= 12
+    assert set(range(100, 112)) <= set(many)
+    # A detector with few fibers gives them all, once.
+    assert sampleFibers([5, 3, 4], flagged=[4], count=25) == [3, 4, 5]
+    # Negative control: without flagged fibers the one at 300 is not sought out.
+    assert 300 not in sampleFibers(fiberId, count=25)
+
+
+def testReportLinksTheFiguresOfEachCandidate():
+    drawn = {
+        "new": [
+            "r-new/mosaic-r.png",
+            "r-new/mosaic-b.png",
+            "r-new/profiles-r4.png",
+            "r-new/statistics-r4.png",
+            "r-new/statistics-b1.png",
+            "r-new/statistics.parquet",
+        ],
+        "asis": ["r-asis/mosaic-r.png"],
+    }
+    lines = figureLines(drawn["new"])
+    images = [line for line in lines if line.startswith("![")]
+    # A mosaic per arm, blue before red, and a row per detector with what was drawn of it.
+    assert [line[line.index("(") + 1 : -1] for line in images] == ["r-new/mosaic-b.png", "r-new/mosaic-r.png"]
+    rows = [line for line in lines if line.startswith("| b1") or line.startswith("| r4")]
+    assert "(r-new/statistics-b1.png)" in rows[0] and "profiles" not in rows[0]
+    assert "(r-new/statistics-r4.png)" in rows[1] and "(r-new/profiles-r4.png)" in rows[1]
+    assert not any("parquet" in line for line in lines)
+    tables = {"asis": ASIS, "new": NEW}
+    shown = {"asis": "`PFS/defaults`", "new": "`u/me/profilesGen`"}
+    report = buildProfileReport(tables, shown, "t", previous="asis", drawn=drawn)
+    assert "(r-new/mosaic-r.png)" in report and "(r-asis/mosaic-r.png)" in report
+    # The candidate's figures come before those of the calibration in force.
+    assert report.index("(r-new/mosaic-r.png)") < report.index("(r-asis/mosaic-r.png)")
+    # Negative control: nothing drawn, nothing linked.
+    assert "mosaic" not in buildProfileReport(tables, shown, "t", previous="asis")
+
+
+class FakeProfile:
+    """One fiber's profile as drp_stella holds it, with statistics that say which fiber and swath they are of."""
+
+    def __init__(self, fiberId, bump=0.0):
+        self.index = np.linspace(-10, 10, 41)
+        self.rows = np.array([500.0, 2000.0, 3500.0])
+        core = np.exp(-0.5 * (self.index / 1.3) ** 2) + bump * np.exp(-0.5 * ((self.index - 6.5) / 1.3) ** 2)
+        self.profiles = np.ma.masked_invalid(np.tile(core, (3, 1)))
+        self._fiberId = fiberId
+
+    def calculateStatistics(self):
+        value = np.array([self._fiberId, self._fiberId + 0.25, self._fiberId + 0.5])
+        return SimpleNamespace(**dict.fromkeys(STELLA_STATISTICS, value))
+
+
+class FakeProfileSet:
+    def __init__(self, fiberId, bump=None):
+        self._profiles = {int(ff): FakeProfile(int(ff), (bump or {}).get(int(ff), 0.0)) for ff in fiberId}
+
+    @property
+    def fiberId(self):
+        return np.array(sorted(self._profiles))
+
+    def __getitem__(self, fiberId):
+        return self._profiles[int(fiberId)]
+
+
+class FiguresButler(ProfilesButler):
+    """A Butler that also holds the tables of ``NEW`` and a calibration for each of its detectors."""
+
+    registry = SimpleNamespace(
+        queryDatasets=lambda name, **kwargs: [
+            SimpleNamespace(dataId={"visit": 156021, "arm": arm, "spectrograph": spectrograph}, table=name)
+            for arm, spectrograph in (("b", 1), ("r", 4))
+        ]
+    )
+
+    def get(self, ref):
+        if hasattr(ref, "table"):
+            table = NEW[0] if ref.table == "fiberProfilesQaFibers" else NEW[1]
+            return table[(table["arm"] == ref.dataId["arm"])]
+        fibers = NEW[0][NEW[0]["arm"] == ref.dataId["arm"]]
+        return FakeProfileSet(fibers["fiberId"], bump={9: 0.15})
+
+
+def testFiguresAreDrawnForEachDetectorAndArm(tmp_path):
+    butler = FiguresButler([(156021, "r", 4), (156021, "b", 1)])
+    lines = []
+    directory = tmp_path / "report-new"
+    written = calibProfilesCli.drawFigures(
+        butler, "u/me/profiles/new", [156021], directory, "new", echo=lines.append
+    )
+    assert sorted(path.name for path in written) == [
+        "mosaic-b.png",
+        "mosaic-r.png",
+        "profiles-b1.png",
+        "profiles-r4.png",
+        "statistics-b1.png",
+        "statistics-r4.png",
+        "statistics.parquet",
+    ]
+    assert all(path.exists() and path.stat().st_size > 0 for path in written)
+    # The statistics kept: drp_stella's eight for every fiber and swath of both detectors.
+    stored = pd.read_parquet(directory / "statistics.parquet")
+    assert set(STELLA_STATISTICS) <= set(stored.columns)
+    assert len(stored) == 2 * 20 * 3 and set(stored["arm"]) == {"b", "r"}
+    r4 = stored[(stored["arm"] == "r") & (stored["fiberId"] == 9)]
+    assert r4["wingFrac"].tolist() == [9.0, 9.25, 9.5] and r4["row"].tolist() == [500.0, 2000.0, 3500.0]
+    # Progress: what is about to be drawn and how much, then a line per figure with done of total.
+    assert "6 figures of 2 detectors" in lines[0]
+    assert sum("of 6 done" in line for line in lines) == 6
+    # Only the detectors asked for.
+    only = calibProfilesCli.drawFigures(
+        butler, "u/me/profiles/new", [156021], tmp_path / "only", "new", detectors=["r4"], echo=lines.append
+    )
+    assert sorted(path.name for path in only) == [
+        "mosaic-r.png",
+        "profiles-r4.png",
+        "statistics-r4.png",
+        "statistics.parquet",
+    ]
+    # Negative control: nothing measured, nothing drawn and no directory made.
+    nothing = calibProfilesCli.drawFigures(
+        FiguresButler([]), "u/me/profiles/new", [156021], tmp_path / "none", "new", echo=lines.append
+    )
+    assert nothing == [] and not (tmp_path / "none").exists()
+
+
+def testDryRunSaysWhereTheFiguresGo(capsys, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a dry run must not run pipetask")
+
+    monkeypatch.setattr(calibProfilesCli.subprocess, "run", refuse)
+    argv = ["run", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "new=u/me/gen", "--dry-run"]
+    assert calibProfilesCli.main([*argv, "-o", "out/profiles-run31.md"]) == 0
+    assert "out/profiles-run31-new" in capsys.readouterr().out
+    assert calibProfilesCli.figureDirectory(Path("out/profiles-run31.md"), "new") == Path(
+        "out/profiles-run31-new"
+    )
+    # Negative control: without -o no directory is named.
+    assert calibProfilesCli.main(argv) == 0
+    assert "profiles-run31" not in capsys.readouterr().out

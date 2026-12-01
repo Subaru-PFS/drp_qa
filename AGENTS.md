@@ -143,7 +143,12 @@ the pipeline/config glue to run them.
     are the run-level listing limits of `drpQa.py calib profiles`
     (`comparison/calibProfiles.py`, `calibProfilesCli.py`), which measures candidate calibrations before one
     is certified and reports what to do, the fibers over the limit (a row per fiber, an arm per column) and
-    the detectors, against the calibration in force, with `plotting/fiberProfiles.py`'s figure.
+    the detectors, against the calibration in force, with `plotting/fiberProfiles.py`'s figure. With `-o`,
+    `run` also draws what a person checks before certifying (`calibProfilesCli.drawFigures`): each
+    detector's profile shapes and drp_stella's eight per-swath statistics (`stellaStatistics`, which calls
+    `FiberProfile.calculateStatistics`; the names are `STELLA_STATISTICS`), and a mosaic of the statistics per
+    arm, with `plotStatistics`, `plotStatisticsMosaic` and `plotProfileShapes`; the calibration of each
+    detector is found with `butlerQueries.findFiberProfiles`.
   - `masterNoise` is the noise a master bias or dark adds to every exposure: a master's noise from its
     half-masters (`halfMasterNoise`), the variance two reduced frames share (`highPass`, `pairCovariance`) and
     what the masters' noise predicts of it (`sharedMasterVariance`, `addedVariance`), what is left of a reduced

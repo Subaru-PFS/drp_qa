@@ -78,6 +78,7 @@ __all__ = [
     "PLACEHOLDER_FWHM",
     "PROFILE_MINIMUM_LIMIT",
     "REPLACE_DONORS",
+    "STELLA_STATISTICS",
     "SWATH_COLUMNS",
     "WING_EXCESS_LIMIT",
     "WING_RADIUS",
@@ -90,6 +91,7 @@ __all__ = [
     "measureProfiles",
     "neighbourResidual",
     "profileQa",
+    "stellaStatistics",
     "summarizeFibers",
     "swathStats",
 ]
@@ -118,6 +120,20 @@ SWATH_STATS = ("fwhm", "centroid", "wingFrac", "wingMax", "minimum", "variation"
 
 #: Columns of the per-swath table.
 SWATH_COLUMNS = ("fiberId", "row", *SWATH_STATS)
+
+#: The per-swath statistics of drp_stella's ``FiberProfile.calculateStatistics``, in the order they are drawn:
+#: what each is, and whether it is signed (drawn about zero). They are drp_stella's definitions, not this
+#: module's: its width is a second moment and its wings start 3 px from the center.
+STELLA_STATISTICS = {
+    "centroid": ("center of the profile (px)", True),
+    "width": ("root of the second moment (px)", False),
+    "min": ("lowest value", True),
+    "max": ("highest value", False),
+    "skew": ("third moment, in units of the width", True),
+    "r90": ("half-width holding 90% of the light (px)", False),
+    "wingFrac": ("share of the light beyond 3 px", False),
+    "variation": ("RMS departure from the fiber's mean swath", False),
+}
 
 #: Columns of the per-fiber table.
 FIBER_COLUMNS = (
@@ -328,6 +344,40 @@ def iterProfiles(fiberProfiles: Any) -> Iterator[tuple[int, np.ndarray, np.ndarr
             np.asarray(profile.rows, dtype=np.float64),
             np.ma.atleast_2d(np.ma.asarray(profile.profiles, dtype=np.float64)),
         )
+
+
+def stellaStatistics(fiberProfiles: Any) -> pd.DataFrame:
+    """Return drp_stella's own statistics of every swath of every fiber in a calibration.
+
+    Parameters
+    ----------
+    fiberProfiles : `pfs.drp.stella.FiberProfileSet`
+        The calibration. Each profile's ``rows`` and ``calculateStatistics`` are used, so this needs
+        the stack's object, not the datamodel form.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        One row per fiber and swath: ``fiberId``, ``row`` (the detector row at the middle of the
+        swath) and the columns `STELLA_STATISTICS`, as ``FiberProfile.calculateStatistics`` gives
+        them; a masked value is NaN.
+    """
+    columns = ["fiberId", "row", *STELLA_STATISTICS]
+    frames = []
+    for fiberId in fiberProfiles.fiberId:
+        profile = fiberProfiles[fiberId]
+        rows = np.asarray(profile.rows, dtype=np.float64)
+        if len(rows) == 0:
+            continue
+        stats = profile.calculateStatistics()
+        values = {
+            name: np.ma.filled(np.ma.asarray(getattr(stats, name), dtype=np.float64), np.nan)
+            for name in STELLA_STATISTICS
+        }
+        frames.append(pd.DataFrame({"fiberId": int(fiberId), "row": rows, **values}))
+    if not frames:
+        return pd.DataFrame(columns=columns)
+    return pd.concat(frames, ignore_index=True)[columns]
 
 
 def measureProfiles(
