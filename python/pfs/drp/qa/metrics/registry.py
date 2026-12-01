@@ -827,10 +827,11 @@ CHECKS = {
             warn=0.02,
             fail=0.10,
         ),
-        # The fiberProfiles calibration in force, judged on each quartz: the measured profile with the most wing
-        # light above its slit neighbors. WARN is the limit the calibration report lists a fiber by; FAIL lies
-        # between the highest of the Run25 to Run30 calibrations (0.047) and the lowest detector of the Run31
-        # fault (0.056).
+        # The fiberProfiles calibration in force, judged on each quartz however it is lit: the measured profile
+        # with the most wing light above its slit neighbors. WARN is the limit the calibration report lists a
+        # fiber by: 8 to 10 of the 16 detectors of every calibration from Run24 to Run31 read over it. FAIL:
+        # 7 detectors of the Run31 calibration read over it (0.056 to 0.27) and 6 of Run24's; none of Run30's
+        # (0.047 at most); and one each of Run25's, Run28's and Run29's (0.060, 0.110 and 0.053, one fiber each).
         Check(
             "profileWingExcess",
             "wing light of the fiber profiles in use",
@@ -879,12 +880,16 @@ CHECKS = {
             by=("camera", "lamp"),
         ),
         # The calibration's median profile width: a camera's moved by 1.3 % at most between the Run25 to Run31
-        # calibrations, and by 5 % (m1) from Run24's.
+        # calibrations; Run24's was up to 5 % wider than Run25's (m1). Judged on the full-slit quartz, whose
+        # normal values these are: the number is the calibration's, the same on a quartz lit through the
+        # engineering fibers. A run's own quartzes give its normal value, so within the run every quartz equals
+        # it; a step from the run before shows when the run's values are made (drpQa.py values) and, until they
+        # are accepted, on its quartzes.
         Check(
             "profileWidth",
             "width of the fiber profiles in use",
             ("medProfileFwhm",),
-            _ANY_QUARTZ,
+            (QUARTZ,),
             warn=2.0,
             fail=4.0,
             kind=RELATIVE,
@@ -893,11 +898,12 @@ CHECKS = {
         # The calibration's median wing fraction, in its own units from the camera's normal value: the n arm's
         # sits near zero, so a percentage means nothing there. Between the Run24 to Run31 calibrations a
         # camera's rose by 0.005 at most from one to the next, but b4's, by 0.017 to 0.020 in three of five.
+        # On the full-slit quartz, and against the run before, as the width.
         Check(
             "profileWingFraction",
             "wing fraction of the fiber profiles in use",
             ("medWingFrac",),
-            _ANY_QUARTZ,
+            (QUARTZ,),
             warn=0.008,
             fail=0.015,
             kind=DIFFERENCE,
@@ -989,11 +995,16 @@ EXCLUSIONS = (
     ),
     (
         "The other statistics of the fiberProfiles calibration (fiberProfilesQa): its median swath-to-swath "
-        "variation, its counts of copies, placeholders and missing or unmeasured profiles, the wing "
+        "variation, its counts of profiles, copies, placeholders and missing or unmeasured profiles, the wing "
         "light of the copies, and the largest width difference and lowest value of a profile",
-        "Stored for the dashboard and for comparison across runs; no limit has been set. A copy's wing light is its "
+        "Stored for the dashboard and for comparison across runs; no check reads them. A copy's wing light is its "
         "donors', which the check on the measured profiles judges. drpQa.py calib profiles lists the fibers for the "
-        "person certifying a calibration.",
+        "person certifying a calibration, by the wing-excess WARN and metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT.",
+    ),
+    (
+        "The width and wing fraction of the fiber profiles on a quartz lit through the engineering fibers",
+        "They are the calibration's, not the frame's: judged on the full-slit quartzes, whose normal values they are "
+        "compared with. The wing-excess check needs no normal value and applies to both.",
     ),
     (
         "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",

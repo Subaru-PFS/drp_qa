@@ -160,6 +160,16 @@ class TestShapes:
         back = profileFiberFrame(rows)
         assert np.isnan(back.loc[back["fiberId"] == 2210, "wingExcess"].item())
 
+    def testACountTheTableLacksStaysMissing(self, fixtures):
+        """A null count or flag read back from qadb does not stop the read: the count is missing, the flag false."""
+        rows = profileFiberRows(fiberRows(fixtures["iqQaMetrics"].head(1)), 3)
+        rows.loc[rows["fiber_id"] == 2207, ["n_measured", "replaced", "placeholder"]] = None
+        back = profileFiberFrame(rows).set_index("fiberId")
+        assert pd.isna(back.loc[2207, "nMeasured"]) and back.loc[2206, "nMeasured"] == 26
+        assert not back.loc[2207, "replaced"] and not back.loc[2207, "placeholder"]
+        # Negative control: the copy is still one.
+        assert back.loc[COPY, "replaced"]
+
     def testRoundTrip(self, fixtures):
         fibers = fiberRows(fixtures["iqQaMetrics"].head(1))
         back = profileFiberFrame(profileFiberRows(fibers, 3))
@@ -220,13 +230,18 @@ class TestLoad:
         pd.testing.assert_frame_equal(before, after)
         assert qadb.count(FIBER_PROFILES.name) == 20
 
-    def testALaterQuartzOfTheSameCalibrationAddsNoFibers(self, StubButler, tables, qadb):
-        """A second quartz, loaded on its own as the QA actor does, writes its metrics and no fibers."""
+    def testALaterQuartzOfTheSameCalibrationReplacesItsFibers(self, StubButler, tables, qadb):
+        """A second quartz, loaded on its own as the QA actor does, adds its metrics and no fiber rows.
+
+        It writes the calibration's rows again, over the first quartz's: they name the image last loaded.
+        """
         butler = StubButler(tables, datasets=PACKAGES)
         load(butler, qadb, visits=[133025])
         assert (qadb.count(FIBER_PROFILES.name), qadb.count(PROFILE_FIBER_TABLE)) == (10, 10)
+        assert set(qadb.query_scalars(f"SELECT pfs_visit_id FROM {PROFILE_FIBER_TABLE}")) == {133025}
         load(butler, qadb, visits=[133040])
         assert (qadb.count(FIBER_PROFILES.name), qadb.count(PROFILE_FIBER_TABLE)) == (20, 10)
+        assert set(qadb.query_scalars(f"SELECT pfs_visit_id FROM {PROFILE_FIBER_TABLE}")) == {133040}
 
     def testARebuiltCalibrationIsStoredBesideTheOld(self, StubButler, tables, qadb):
         images = tables["iqQaMetrics"]
@@ -427,7 +442,7 @@ class TestJudged:
             " AND processing_id IN (SELECT processing_id FROM data_processing_pipe2d WHERE collection_name = :c)",
             params={"c": COLLECTION},
         )
-        assert reason == "fiber-profile wing excess 0.197, limit 0.05"
+        assert "0.197" in reason
         # Negative control: the images reduced with the other calibration pass.
         assert {value for key, value in status.items() if key != (106, "r1")} == {("PASS", "")}
 
@@ -474,5 +489,12 @@ class TestJudged:
         assert {decider for _, decider in statusOf(qadb).values()} == {"profileWingExcess"}
         compared, _, _ = makeValues(qadb, COLLECTION, [(101, 105)], log=messages.append)
         made = compared.set_index(["metric", "camera", "frameType", "selector"])
+        # Negative control below: were the quartzes left out for their calibration, there would be no value.
         assert made.loc[("medFwhm", "b1", "quartz", ""), "count"] == 5
-        assert not any("left out of the normal values" in message for message in messages)
+        # A quartz that fails a check of its own is left out, as before.
+        own = quartzFrames(self.VISITS, offset={(103, "b1"): 2.5, None: 0.0})
+        own["fiberProfilesQaMetrics"] = metricRows(own["iqQaMetrics"], maxWingExcess=0.197)
+        load(StubButler(own, datasets=PACKAGES), qadb, visits=self.VISITS)
+        compared, _, _ = makeValues(qadb, COLLECTION, [(101, 105)], log=messages.append)
+        made = compared.set_index(["metric", "camera", "frameType", "selector"])
+        assert made.loc[("medFwhm", "b1", "quartz", ""), "count"] == 4

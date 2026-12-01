@@ -391,7 +391,7 @@ def normalValueFrame(rows: pd.DataFrame) -> pd.DataFrame:
 
 #: ``fiber_profiles_qa_fiber``: by ``fiberProfilesQaFibers`` column after the calibration's, the type it is
 #: stored as. One row per fiber of a calibration, not of an image: every quartz of a run measures the same
-#: calibration, and its 600 fibers per detector are stored once.
+#: calibration, so its 600 fibers per detector are kept once, however many quartzes are loaded.
 PROFILE_FIBER = {
     "fiberId": "int",
     "calibObsDate": "datetime",
@@ -416,7 +416,7 @@ PROFILE_FIBER = {
 #: built from and the Butler RUN it was read from) and the fiber. Storing the same key again replaces it.
 PROFILE_FIBER_KEYS = ("camera_name", "calib_visit0", "calib_run", "fiber_id")
 
-#: Columns of ``fiber_profiles_qa_fiber``, in order: the key, the image the rows were measured on
+#: Columns of ``fiber_profiles_qa_fiber``, in order: the key, the image the rows were last loaded from
 #: (``processing_id``, ``pfs_visit_id``), then the fiber's statistics.
 PROFILE_FIBER_COLUMNS = (
     *PROFILE_FIBER_KEYS,
@@ -546,7 +546,7 @@ def profileFiberFrame(rows: pd.DataFrame) -> pd.DataFrame:
     -------
     `pandas.DataFrame`
         ``arm``, ``spectrograph``, ``calibVisit0``, ``calibRun``, ``visit`` (the image the rows were
-        measured on), then the columns of `PROFILE_FIBER`, with floats and booleans as such: what
+        last loaded from), then the columns of `PROFILE_FIBER`, with floats and booleans as such: what
         `pfs.drp.qa.plotting.fiberProfiles.plotWingExcess` draws.
     """
     camera = rows["camera_name"].astype(str)
@@ -564,7 +564,8 @@ def profileFiberFrame(rows: pd.DataFrame) -> pd.DataFrame:
         if dtype == "float":
             values = pd.to_numeric(values, errors="coerce").astype("float64")
         elif dtype == "int":
-            values = values.astype("int64")
+            # The fiber is part of the key; a count the table lacks stays missing.
+            values = values.astype("int64") if column == "fiberId" else pd.to_numeric(values).astype("Int64")
         elif dtype == "bool":
             # A null is a fiber whose flag was not stored: not a copy, not a placeholder.
             values = values.map(lambda value: False if pd.isna(value) else bool(value)).astype(bool)

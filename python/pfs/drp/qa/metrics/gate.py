@@ -44,10 +44,13 @@ What each check reads:
 - the three twilight checks: the twilight metrics' columns.
 - ``profileWingExcess``, ``profileWidth`` and ``profileWingFraction``: the
   calibration's ``maxWingExcess``, ``medProfileFwhm`` and ``medWingFrac`` of
-  ``fiberProfilesQaMetrics``, on a
-  quartz with an ``iqQaMetrics`` row, which says what the frame is. They judge
-  the calibration, so every quartz that uses it has the same verdict of them.
-  The table gives no image of its own: an image only it holds has no verdict.
+  ``fiberProfilesQaMetrics``, on a quartz with an ``iqQaMetrics`` row, which
+  says what the frame is: the first on a quartz however it is lit, the other
+  two on a full-slit quartz. They judge the calibration and say nothing of the
+  frame, so a quartz reduced with it has the same verdict of them as the next;
+  and they can make an image ``WARN`` or ``FAIL``, never ``PASS``: an image with
+  nothing of its own judged stays ``UNKNOWN`` (`PROFILE_CHECKS`). The table
+  gives no image of its own: an image only it holds has no verdict.
 
 On a visit read with the m arm, the b arm's standing x offset and the n arm's
 y offset (`pfs.drp.qa.metrics.registry.M_ARM_OFFSETS` rows of the normal
@@ -97,6 +100,7 @@ __all__ = [
     "IMAGE_KEYS",
     "MEASUREMENT_COLUMNS",
     "NORMAL_KEYS",
+    "PROFILE_CHECKS",
     "SKY_LINE",
     "STATUS_ORDER",
     "VERDICT_COLUMNS",
@@ -132,6 +136,10 @@ VERDICT_COLUMNS = (*IMAGE_KEYS, "frameType", "qaStatus", "qaDecidedBy", "qaReaso
 
 #: What identifies a normal value, with the visit it is valid from.
 NORMAL_KEYS = ("metric", "camera", "frameType", "selector")
+
+#: The checks on the fiberProfiles calibration an image is reduced with. They judge the calibration, not the
+#: frame: one that passes says nothing of the image, so it does not make an image ``PASS``.
+PROFILE_CHECKS = ("profileWingExcess", "profileWidth", "profileWingFraction")
 
 #: The sky species whose held-back lines give an arm's residual in km/s.
 SKY_LINE = {"b": "OI", "r": "OH", "n": "OH", "m": "OH"}
@@ -333,7 +341,6 @@ def _twilightRows(twilight: pd.DataFrame) -> list[pd.DataFrame]:
 
 def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.DataFrame]:
     """Return the measurements ``fiberProfilesQaMetrics`` gives: the calibration's wing light and width."""
-    checks = ("profileWingExcess", "profileWidth", "profileWingFraction")
     if iq is None or not len(iq):
         return []
     keys = list(IMAGE_KEYS)
@@ -353,7 +360,7 @@ def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.Dat
         spectrograph=rows["spectrograph"].astype("int64"),
     ).merge(known, on=keys, how="inner")
     frames = []
-    for check in checks:
+    for check in PROFILE_CHECKS:
         (name,) = CHECKS[check].metrics
         measured = rows[rows["metric"] == name]
         frames.append(_rows(measured, check, name, "", "", measured["value"]))
@@ -648,6 +655,8 @@ def gate(
 
     judged = judge(measurements(iq, lines, twilight, profiles), normalValues)
     verdicts = judged[judged["status"] != ""]
+    # A calibration that passes its checks says nothing of the frame: it gives the image no verdict.
+    verdicts = verdicts[~(verdicts["check"].isin(PROFILE_CHECKS) & (verdicts["status"] == "PASS"))]
     rank = verdicts["status"].map(STATUS_ORDER.index)
     verdicts = verdicts.assign(_rank=rank)
     status = verdicts.groupby(keys, sort=False)["_rank"].max().map(lambda index: STATUS_ORDER[int(index)])

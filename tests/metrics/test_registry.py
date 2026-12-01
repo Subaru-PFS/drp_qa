@@ -71,8 +71,10 @@ def testTheCalibrationReportListsByTheWingExcessWarn():
 
     assert WING_EXCESS_LIMIT == CHECKS["profileWingExcess"].warn == 0.01
     # The calibration is judged on every quartz, however it is lit; its width per camera.
-    profile = [CHECKS[name] for name in ("profileWingExcess", "profileWidth", "profileWingFraction")]
-    assert {check.frames for check in profile} == {("quartz", "iisQuartz")}
+    # The wing excess needs no normal value: it is judged on every quartz, however it is lit. The width and the
+    # wing fraction are judged on the full-slit quartz, whose normal values they are compared with, per camera.
+    assert CHECKS["profileWingExcess"].frames == ("quartz", "iisQuartz")
+    assert CHECKS["profileWidth"].frames == CHECKS["profileWingFraction"].frames == ("quartz",)
     assert CHECKS["profileWidth"].by == CHECKS["profileWingFraction"].by == ("camera",)
 
 

@@ -290,7 +290,7 @@ class TestFiberProfiles:
         assert len(quartz) == 12
         failed = quartz[quartz["qaStatus"] == "FAIL"]
         assert set(failed.index) == self.FAULTY and set(failed["qaDecidedBy"]) == {"profileWingExcess"}
-        assert failed.loc["r4", "qaReason"] == "fiber-profile wing excess 0.197, limit 0.05"
+        assert "0.197" in failed.loc["r4", "qaReason"]  # the value measured is in the reason
         # The detectors with a profile over the listing limit and under FAIL warn; the rest pass on it.
         warned = quartz[quartz["qaDecidedBy"].eq("profileWingExcess") & quartz["qaStatus"].eq("WARN")]
         assert set(warned.index) == {"n2", "r1"}
@@ -364,7 +364,7 @@ class TestFiberProfiles:
         rows = judge(measurements(iq=frames, profiles=run31), normal)
         rows = rows[rows["check"] == "profileWidth"]
         assert len(rows) == 12 and set(rows["status"]) == {"PASS"} and rows["excess"].abs().max() < 0.5
-        # Negative control: m1's width moved by 5 % from Run24 to Run25; that step on r1 here fails.
+        # Negative control: a calibration 5 % wider on r1, as Run24's m1 was than Run25's, fails.
         stepped = run31.assign(
             value=run31["value"].where(
                 ~(

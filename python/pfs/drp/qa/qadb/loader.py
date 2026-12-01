@@ -24,8 +24,10 @@ judged on the numbers ``twilight_qa`` already holds for it.
 ``fiberProfilesQa`` measures the ``fiberProfiles`` calibration in force on each
 quartz. Its detector metrics are loaded per image (``fiber_profiles_qa``), with
 the calibration they are of; its per-fiber rows are the same on every quartz of
-the calibration, so they are read for one image per calibration and stored
-under the calibration (``fiber_profiles_qa_fiber``, `calibrationFibers`).
+the calibration, so each load reads them for one image per calibration and
+writes them under the calibration (``fiber_profiles_qa_fiber``,
+`calibrationFibers`): a later load of another quartz replaces the same rows,
+and they name the image they were last loaded from.
 """
 
 import time
@@ -237,8 +239,8 @@ def calibrationFibers(
 ) -> pd.DataFrame:
     """Read the per-fiber rows of each calibration among the images loaded, once per calibration.
 
-    Every quartz of a calibration stores the same rows, so they are read for the first image of each
-    detector's calibration and no other: one visit for a night, a few for a run.
+    Every quartz of a calibration stores the same rows, so of the images of one load they are read for
+    the first of each detector's calibration and no other: one visit for a night, a few for a run.
 
     Parameters
     ----------
@@ -523,7 +525,7 @@ def loadCollection(
 
     # The calibration's detector metrics key to the image, as detector health does: a reload replaces every
     # loaded image's rows. Its fibers key to the calibration: one image's rows per calibration, which replace
-    # the calibration's.
+    # the calibration's, whatever load wrote them.
     if not profiles.empty:
         profileRows = imageRows(profiles, FIBER_PROFILES, ids)
         fiberRows = profileFiberRows(calibrationFibers(butler, collection, profiles, log=log), ids)

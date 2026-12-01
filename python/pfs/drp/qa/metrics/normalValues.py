@@ -121,8 +121,9 @@ def candidates(
         Images (``visit``, ``arm``, ``spectrograph``) to leave out: those
         that failed a fixed check.
     profiles : `pandas.DataFrame`, optional
-        ``fiberProfilesQaMetrics`` rows of those frames: the width of the
-        ``fiberProfiles`` calibration they are reduced with.
+        ``fiberProfilesQaMetrics`` rows of those frames: the width and the
+        wing fraction of the ``fiberProfiles`` calibration they are reduced
+        with.
 
     Returns
     -------
