@@ -91,9 +91,10 @@ ISR_PIPELINE = "$DRP_STELLA_DIR/pipelines/reduceExposure.yaml#isr"
 #: the darks of r3.
 DRIFT_RATIO_LIMIT = 2.0
 
-#: The half-masters are listed as not describing the candidate when the mean of two of them
-#: differs from it by more than this share of the candidate's own noise. Rebuilt from the
-#: candidate's frames in the candidate's way, they reproduce it to within 0.005 of it.
+#: The half-masters are listed as not describing the candidate when the mean of two of them,
+#: weighted by their frames, differs from it by more than this share of the candidate's own
+#: noise. Rebuilt from the candidate's frames in the candidate's way, they reproduce it to 0.002
+#: of it for the 2026-11-24 bias and to 0.011 or less for the Run21 and Run31 darks.
 REBUILT_LIMIT = 0.1
 
 #: Sides of the blocks the report quotes: per pixel, and the largest.
