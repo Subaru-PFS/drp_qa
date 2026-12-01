@@ -34,6 +34,16 @@ made, and earlier sections to the weekly tag alone.
   others because its calibration fails. The Run31 fault is in `tests/metrics/test_knownFaults.py`, on the stored
   metrics of the Run30 and Run31 calibrations. `EXCLUSIONS` names the calibration's other statistics.
   `drpQa.py judge` and `values` need the `spt_qa_database` revision too.
+- **A third kind of check, `DIFFERENCE`, and `profileWingFraction`** (PIPE2D-2039) — a difference check compares
+  a number with the camera's normal value, as a relative check does, with its limits in the metric's own units
+  and not in per cent: for a number that sits near zero on some cameras. `profileWingFraction` judges the
+  calibration's median wing fraction (`medWingFrac`) so, on each quartz: WARN at +0.008 and FAIL at +0.015 from
+  the camera's normal value. Between the Run24 to Run31 calibrations a camera's rose by 0.005 at most from one
+  to the next, but b4's, by 0.017 to 0.020 in three of five; in per cent b4's steps (+26 %, +36 %) are smaller
+  than r4's, m4's and n3's, and n1's value is 0.0005. `drpQa.py values` makes the normal values, prints a
+  difference check's shift in the metric's units and refuses one beyond FAIL without a reason, so a camera whose
+  calibration stepped is looked at once, when the run's values are made. b4's step from Run30 to Run31 is in
+  `tests/metrics/test_knownFaults.py`.
 
 ### Changed
 

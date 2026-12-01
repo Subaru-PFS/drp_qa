@@ -795,7 +795,7 @@ class TestFiberProfiles:
     def testTheOtherMetricsAreNotJudged(self):
         profiles = frame(
             profileRow("maxWingExcessReplaced", 0.09),
-            profileRow("medWingFrac", 0.08),
+            profileRow("medVariation", 0.3),
             profileRow("nReplaced", 21.0),
         )
         assert measurements(iq=self.quartz(), profiles=profiles).empty
@@ -835,6 +835,39 @@ class TestFiberProfiles:
             iq=self.quartz(), profiles=frame(profileRow("medProfileFwhm", 3.069)), normalValues=normal
         )
         assert row["qaStatus"] == "PASS"
+
+    @pytest.mark.parametrize(
+        "fraction, status", [(0.0660, "PASS"), (0.0739, "PASS"), (0.0741, "WARN"), (0.0823, "FAIL")]
+    )
+    def testWingFractionIsJudgedInItsOwnUnitsFromTheNormalValue(self, fraction, status):
+        normal = frame(normalRow("medWingFrac", "r1", "quartz", "", 0.0660))
+        row = verdict(
+            iq=self.quartz(), profiles=frame(profileRow("medWingFrac", fraction)), normalValues=normal
+        )
+        assert row["qaStatus"] == status
+        assert row["qaDecidedBy"] == ("" if status == "PASS" else "profileWingFraction")
+        if status == "FAIL":
+            assert row["qaReason"] == (
+                "fiber-profile wing fraction 0.0823 is +0.0163 from normal 0.0660, limit +0.015"
+            )
+
+    def testWingFractionNearZeroIsJudgedTheSame(self):
+        """The n arm's wing fraction sits near zero: eight times the normal value is a rise of 0.0035, and passes."""
+        normal = frame(normalRow("medWingFrac", "n1", "quartz", "", 0.0005))
+        quartz = self.quartz(arm="n")
+        rose = frame(profileRow("medWingFrac", 0.0040, arm="n"))
+        assert verdict(iq=quartz, profiles=rose, normalValues=normal)["qaStatus"] == "PASS"
+        # Negative control: the same rise as b4's, 0.017, fails there as anywhere.
+        stepped = frame(profileRow("medWingFrac", 0.0175, arm="n"))
+        row = verdict(iq=quartz, profiles=stepped, normalValues=normal)
+        assert (row["qaStatus"], row["qaDecidedBy"]) == ("FAIL", "profileWingFraction")
+
+    def testWingFractionNeedsANormalValueAndPassesWhenLower(self):
+        profiles = frame(profileRow("medWingFrac", 0.0823))
+        row = verdict(iq=self.quartz(), profiles=profiles)
+        assert row["qaStatus"] == "UNKNOWN" and row["qaReason"] == "no normal value"
+        normal = frame(normalRow("medWingFrac", "r1", "quartz", "", 0.12))
+        assert verdict(iq=self.quartz(), profiles=profiles, normalValues=normal)["qaStatus"] == "PASS"
 
     def testTheImageTakesItsWorstCheck(self):
         """A quartz that passes its own checks fails on the calibration, and says so beside any warning."""

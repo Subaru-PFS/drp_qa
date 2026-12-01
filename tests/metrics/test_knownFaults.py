@@ -315,6 +315,36 @@ class TestFiberProfiles:
         m = verdicts[verdicts["arm"] == "m"]
         assert len(m) == 4 and set(m["frameType"]) == {"fiberProfile"} and set(m["qaStatus"]) == {"UNKNOWN"}
 
+    def normal(self, profiles, metric):
+        """Return Run30's values of a metric on the quartz as the normal values in force."""
+        values = profiles[(profiles["calibration"] == "run30") & (profiles["metric"] == metric)]
+        values = values[values["visit"] == 150321]
+        return pd.DataFrame(
+            {
+                "metric": metric,
+                "camera": values["arm"] + values["spectrograph"].astype(str),
+                "frameType": "quartz",
+                "selector": "",
+                "value": values["value"],
+                "count": 5,
+                "validFrom": 148039,
+            }
+        )
+
+    def testB4sWingFractionSteppedFromRun30ToRun31(self, profiles, frames):
+        """With Run30's median wing fractions as the normal values, b4's Run31 calibration fails and no other does."""
+        run31 = profiles[profiles["calibration"] == "run31"]
+        rows = judge(measurements(iq=frames, profiles=run31), self.normal(profiles, "medWingFrac"))
+        rows = rows[rows["check"] == "profileWingFraction"]
+        assert len(rows) == 12
+        failed = rows[rows["status"] == "FAIL"]
+        assert failed[["arm", "spectrograph"]].to_dict("records") == [{"arm": "b", "spectrograph": 4}]
+        assert failed["excess"].item() == pytest.approx(0.0163, abs=0.0005)
+        assert failed["reason"].item().startswith("fiber-profile wing fraction 0.08")
+        # Negative control: every other detector of the quartz moved by under a quarter of WARN.
+        others = rows[rows["status"] != "FAIL"]
+        assert set(others["status"]) == {"PASS"} and others["excess"].abs().max() < 0.002
+
     def testTheWidthOfRun31sCalibrationIsRun30s(self, profiles, frames):
         """Run30's widths as the normal values: no camera's Run31 width is 2 % from them, and a 5 % step fails."""
         widths = profiles[(profiles["calibration"] == "run30") & (profiles["metric"] == "medProfileFwhm")]

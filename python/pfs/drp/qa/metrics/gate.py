@@ -42,8 +42,9 @@ What each check reads:
 - ``width``, ``linesPerFiberArc``, ``linesPerFiberQuartz`` and
   ``traceCentreOffset``: ``iqQaMetrics`` columns.
 - the three twilight checks: the twilight metrics' columns.
-- ``profileWingExcess`` and ``profileWidth``: the calibration's
-  ``maxWingExcess`` and ``medProfileFwhm`` of ``fiberProfilesQaMetrics``, on a
+- ``profileWingExcess``, ``profileWidth`` and ``profileWingFraction``: the
+  calibration's ``maxWingExcess``, ``medProfileFwhm`` and ``medWingFrac`` of
+  ``fiberProfilesQaMetrics``, on a
   quartz with an ``iqQaMetrics`` row, which says what the frame is. They judge
   the calibration, so every quartz that uses it has the same verdict of them.
   The table gives no image of its own: an image only it holds has no verdict.
@@ -73,6 +74,7 @@ from pfs.drp.qa.metrics.registry import (
     ALLSKY,
     ARC,
     CHECKS,
+    DIFFERENCE,
     FIXED,
     IIS_ARC,
     IIS_QUARTZ,
@@ -331,6 +333,7 @@ def _twilightRows(twilight: pd.DataFrame) -> list[pd.DataFrame]:
 
 def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.DataFrame]:
     """Return the measurements ``fiberProfilesQaMetrics`` gives: the calibration's wing light and width."""
+    checks = ("profileWingExcess", "profileWidth", "profileWingFraction")
     if iq is None or not len(iq):
         return []
     keys = list(IMAGE_KEYS)
@@ -350,7 +353,7 @@ def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.Dat
         spectrograph=rows["spectrograph"].astype("int64"),
     ).merge(known, on=keys, how="inner")
     frames = []
-    for check in ("profileWingExcess", "profileWidth"):
+    for check in checks:
         (name,) = CHECKS[check].metrics
         measured = rows[rows["metric"] == name]
         frames.append(_rows(measured, check, name, "", "", measured["value"]))
@@ -455,7 +458,8 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
     normalValues : `pandas.DataFrame`, optional
         The normal values that may judge these images
         (`pfs.drp.qa.metrics.normalValues.NORMAL_COLUMNS`): those of the
-        images' collection. Without them a relative check gives no verdict.
+        images' collection. Without them a relative or difference check
+        gives no verdict.
 
     Returns
     -------
@@ -467,11 +471,12 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
         ``mArmOffset``
             The offset subtracted, NaN where none was.
         ``normal``
-            The normal value in force, for a relative check.
+            The normal value in force, for a relative or difference check.
         ``excess``
             What is compared with the limits: the absolute value for an
             offset, the per cent from ``normal`` in the bad direction for a
-            relative check, else the value.
+            relative check, the value less ``normal`` in the bad direction
+            for a difference check, else the value.
         ``warn``, ``fail``
             The check's limits.
         ``status``
@@ -510,7 +515,9 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
         numRows = len(judged)
 
     checks = judged["check"].map(CHECKS)
-    relative = np.array([check.kind != FIXED for check in checks], dtype=bool)
+    kinds = np.array([check.kind for check in checks], dtype=object)
+    # Against a normal value: in per cent of it, or in the metric's units from it.
+    relative = kinds != FIXED
     higherIsWorse = np.array([specFor(name).higherIsWorse for name in judged["metric"]], dtype=bool)
     absolute = np.array([specFor(name).absolute for name in judged["metric"]], dtype=bool)
     judged["normal"] = _inForce(judged, normalValues)["normal"].where(relative).to_numpy() if numRows else []
@@ -518,7 +525,9 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
     normal = judged["normal"].to_numpy(dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         percent = np.where(higherIsWorse, 1.0, -1.0) * (value / normal - 1.0) * 100.0
-    excess = np.where(relative, percent, np.where(absolute, np.abs(value), value))
+        difference = np.where(higherIsWorse, 1.0, -1.0) * (value - normal)
+    fromNormal = np.where(kinds == DIFFERENCE, difference, percent)
+    excess = np.where(relative, fromNormal, np.where(absolute, np.abs(value), value))
     judged["excess"] = excess
     judged["warn"] = [check.warn for check in checks]
     judged["fail"] = [check.fail for check in checks]
@@ -566,6 +575,12 @@ def _reason(row: pd.Series) -> str:
         return text
     sign = "+" if spec.higherIsWorse else "-"
     change = row["excess"] if spec.higherIsWorse else -row["excess"]
+    if check.kind == DIFFERENCE:
+        shown = format(change, "+" + spec.valueFormat.lstrip("+"))
+        return (
+            f"{name} {spec.show(row['value'])} is {shown}{spec.unitSuffix} from normal "
+            f"{spec.show(row['normal'])}, limit {sign}{limit:g}{spec.unitSuffix}"
+        )
     return (
         f"{name} {spec.show(row['value'])} is {change:+.1f} % from normal {spec.show(row['normal'])}, "
         f"limit {sign}{limit:g} %"

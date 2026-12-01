@@ -115,7 +115,7 @@ the pipeline/config glue to run them.
 - **Metrics (`python/pfs/drp/qa/metrics/`)** — stack-free: the limits, the judging, and the
   measurements that need no Butler.
   - `registry` declares each metric once (`METRIC_SPECS`: direction, units, reference) and holds
-    every limit: `CHECKS`, 16 checks with a WARN and a FAIL each and the frame types they apply to,
+    every limit: `CHECKS`, 17 checks with a WARN and a FAIL each and the frame types they apply to,
     and `EXCLUSIONS`, what is measured but not judged, with the reason. Nothing else in the package
     holds a limit. It also says what a frame is, and nothing else does: `SEQUENCE_TYPES` gives each
     IIC sequence type (`seqType`, `W_SEQTYP` as the tasks store it) its frame type, `frameType` adds
@@ -136,8 +136,9 @@ the pipeline/config glue to run them.
     another calibration (`compareFibers`), and the profiles drp_stella replaced with the mean of two to four
     neighbours' (`findReplaced`), which are left out of that reference. Tested in `tests/fiberProfiles/`, on
     synthetic profiles and on the Run30 and Run31 calibrations of r4 (`data/makeProfileFixtures.py`).
-    The gate judges a detector's worst measured profile (`maxWingExcess`) and its median width
-    (`medProfileFwhm`) on each quartz (`profileWingExcess`, `profileWidth`); the other metrics are in `EXCLUSIONS`.
+    The gate judges a detector's worst measured profile (`maxWingExcess`), its median width
+    (`medProfileFwhm`) and its median wing fraction (`medWingFrac`) on each quartz (`profileWingExcess`,
+    `profileWidth`, `profileWingFraction`); the other metrics are in `EXCLUSIONS`.
     `WING_EXCESS_LIMIT` (the WARN of `profileWingExcess`, read from the registry) and `PROFILE_MINIMUM_LIMIT`
     are the run-level listing limits of `drpQa.py calib profiles`
     (`comparison/calibProfiles.py`, `calibProfilesCli.py`), which measures candidate calibrations before one

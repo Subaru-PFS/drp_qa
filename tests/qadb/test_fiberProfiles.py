@@ -457,6 +457,8 @@ class TestJudged:
         made = stored.set_index(["metric", "camera", "frameType", "selector"])
         assert made.loc[("medProfileFwhm", "r1", "quartz", ""), "value"] == pytest.approx(3.05)
         assert made.loc[("medProfileFwhm", "b1", "quartz", ""), "count"] == 5
+        # The wing fraction's normal value is made with it: the camera's median, for the difference check.
+        assert made.loc[("medWingFrac", "r1", "quartz", ""), "value"] == pytest.approx(0.012)
         status = statusOf(qadb)
         assert status[(106, "r1")] == ("FAIL", "profileWidth")
         # Negative control: b1 of the same visit, reduced with the calibration the values were made on, passes.
