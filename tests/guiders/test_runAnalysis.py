@@ -690,7 +690,9 @@ def testRunSummary(makeAgRunTables):
         error = summary["guideError"][axis]
         assert error["size"] == pytest.approx(expected, rel=0.3)
         assert error["jitter"] == pytest.approx(expected, rel=0.3)
-        assert error["size95"] >= error["size"] and error["jitter95"] >= error["jitter"]
+        # The quartiles bracket the median, and the 95th percentile is beyond them.
+        for name in ("size", "jitter"):
+            assert error[f"{name}25"] <= error[name] <= error[f"{name}75"] <= error[f"{name}95"]
 
 
 def testPrepareRunFromAnOlderRead(makeAgRunTables):

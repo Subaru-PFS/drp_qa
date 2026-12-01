@@ -193,7 +193,11 @@ def keyNumbers(summary: dict, config: RunConfig | None = None) -> list[tuple[str
     fraction = summary["matchedFraction"]
 
     def pair(axis: str, key: str) -> str:
-        return f"{error[axis][key]:.3f}″ (95%: {error[axis][key + '95']:.3f}″)"
+        values = error[axis]
+        return (
+            f"{values[key]:.3f}″ (half of the visits: {values[key + '25']:.3f}″ to {values[key + '75']:.3f}″; "
+            f"95% under {values[key + '95']:.3f}″)"
+        )
 
     settled = (
         f"median over {summary['measuredVisits']} of {summary['scienceVisits']} science visits, from the AG "

@@ -13,7 +13,8 @@ made, and earlier sections to the weekly tag alone.
 ### Added
 
 - **AG run report** (INSTRM-3073; see *End-of-run report* in the README):
-  - Key numbers at the top (`runAnalysis.runSummary`, also `summary` in `metrics.json`).
+  - Key numbers at the top (`runAnalysis.runSummary`, also `summary` in `metrics.json`); the guide error and its
+    jitter come with their quartiles, the middle half of the visits.
   - A caption under every figure (`runPlotting.captions`).
   - The guide error's size beside its jitter.
   - The six detectors on the PFI (`runPlotting.plotFocalPlane`): the matches rejected in each cell of a detector

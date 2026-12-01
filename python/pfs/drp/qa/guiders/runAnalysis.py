@@ -665,6 +665,9 @@ def compareRuns(runs: dict[str, tuple[AgRun, pd.DataFrame]]) -> pd.DataFrame:
             "science visits (measured)": f"{summary['scienceVisits']:,} ({summary['measuredVisits']:,})",
             "cameras in use": f"{len(summary['camerasInUse'])}",
             "guide error on the sky (″)": text(sky["size"], "{:.3f}"),
+            "half of the visits between (″)": (
+                f"{sky['size25']:.3f} and {sky['size75']:.3f}" if np.isfinite(sky["size25"]) else "–"
+            ),
             "95% of visits under (″)": text(sky["size95"], "{:.2f}"),
             "frame-to-frame jitter (″)": text(sky["jitter"], "{:.3f}"),
             "ΔInR (″)": text(summary["guideError"]["inr"]["size"], "{:.1f}"),
@@ -1595,9 +1598,10 @@ def runSummary(run: AgRun, jitter: pd.DataFrame) -> dict:
         (those `visitGuideErrors` could measure);
         ``camerasInUse`` (their names); ``guideError``, per axis (``ra`` on
         the sky, ``dec``, ``inr``, and ``sky``, a visit's ΔRA and ΔDec in
-        quadrature; arcsec) the median and 95th percentile over the measured
-        science visits of the offsets' RMS (``size``, ``size95``) and of
-        their jitter (``jitter``, ``jitter95``); ``matchedFraction``, the
+        quadrature; arcsec) the median, the quartiles and the 95th percentile
+        over the measured science visits of the offsets' RMS (``size``,
+        ``size25``, ``size75``, ``size95``) and of their jitter (``jitter``,
+        ``jitter25``, ``jitter75``, ``jitter95``); ``matchedFraction``, the
         median and the 5th and 95th percentiles over the science visits of
         the share of the designed guide stars on the cameras in use that
         were matched (`visitMatchFraction`), and how many ``visits``;
@@ -1625,22 +1629,17 @@ def runSummary(run: AgRun, jitter: pd.DataFrame) -> dict:
         values = values[np.isfinite(values)]
         return float(np.percentile(values, q)) if len(values) else float("nan")
 
-    guideError = {}
-    for axis in ("ra", "dec", "inr"):
-        guideError[axis] = {
-            "size": percentile(jitter[f"{axis}_size"], 50),
-            "size95": percentile(jitter[f"{axis}_size"], 95),
-            "jitter": percentile(jitter[axis], 50),
-            "jitter95": percentile(jitter[axis], 95),
-        }
+    def spread(values: pd.Series, name: str) -> dict:
+        """Return a quantity's median over the visits, its quartiles (their middle half) and its 95th percentile."""
+        return {name: percentile(values, 50), **{f"{name}{q}": percentile(values, q) for q in (25, 75, 95)}}
+
     # On the sky: a visit's ΔRA and ΔDec together, in quadrature.
     skySize, skyJitter = np.hypot(jitter.ra_size, jitter.dec_size), np.hypot(jitter.ra, jitter.dec)
-    guideError["sky"] = {
-        "size": percentile(skySize, 50),
-        "size95": percentile(skySize, 95),
-        "jitter": percentile(skyJitter, 50),
-        "jitter95": percentile(skyJitter, 95),
+    guideError = {
+        axis: {**spread(jitter[f"{axis}_size"], "size"), **spread(jitter[axis], "jitter")}
+        for axis in ("ra", "dec", "inr")
     }
+    guideError["sky"] = {**spread(skySize, "size"), **spread(skyJitter, "jitter")}
     matched = visitMatchFraction(run).fraction
     cameras = run.cameras[run.cameras.night.isin(run.plottedNights)]
     return {
