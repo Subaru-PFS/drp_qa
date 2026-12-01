@@ -20,6 +20,11 @@ made, and earlier sections to the weekly tag alone.
   passes of their own (`unvalidated-darks`, `unvalidated-masterDarks`), biases go with the other calibrations.
   Test exposures stay unmeasured.
 
+- **`scienceObject_binned` is an engineering frame** (PIPE2D-2019) — the sequence type was missing from
+  `registry.SEQUENCE_TYPES`, so its images (Run31's 155914 to 155934) had no frame type and read `UNKNOWN: no frame
+  type for sequence type scienceObject_binned`. It is named `engineering`, like `arcs_binned` and `flats_binned`,
+  and not judged. Stored images take the name when they are judged again.
+
 ### Fixed
 
 - **`drpQa.py redo`: a run's normal values judge the whole run** (PIPE2D-2019) — they were stored valid from the

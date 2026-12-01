@@ -145,6 +145,7 @@ SEQUENCE_TYPES = {
     "arcs_binned": ENGINEERING,
     "flats": ENGINEERING,
     "flats_binned": ENGINEERING,
+    "scienceObject_binned": ENGINEERING,
     "domeFlat": DOME_FLAT,
     "scienceTrace_windowed": WINDOWED,
 }
