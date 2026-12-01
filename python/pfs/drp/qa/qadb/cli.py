@@ -217,10 +217,11 @@ def judgeMain(argv: Sequence[str] | None = None) -> int:
 def markReduceFailedMain(argv: Sequence[str] | None = None) -> int:
     """Record a visit's reduceExposure failure in qadb, so the dashboard shows REDUCE FAILED, not Awaiting.
 
-    When reduceExposure fails the qaActor skips QA, so no numbers are loaded and the visit
-    reads as AWAITING / NO RESULT on the dashboard. This writes a ``REDUCE FAILED`` ``qa_gate``
-    verdict for each detector the visit exposed (read from the opdb), under the actor's collection
-    and a RUN of its own, so the dashboard reads the failure as a verdict. Idempotent; no schema change.
+    When reduceExposure fails, the detectors it did not reduce get no verdict and read as
+    AWAITING / NO RESULT on the dashboard. This writes a ``REDUCE FAILED`` ``qa_gate`` verdict for
+    each detector the visit exposed (read from the opdb), under the actor's collection and a RUN of
+    its own, so the dashboard reads the failure as a verdict. The qaActor runs it ahead of the visit's
+    QA, whose verdicts then replace it on the detectors they judge. Idempotent; no schema change.
     """
     parser = argparse.ArgumentParser(
         description="Mark a visit's reduceExposure failure in qadb as a REDUCE FAILED verdict."
