@@ -18,8 +18,9 @@ made, and earlier sections to the weekly tag alone.
   sequences named `Bootstrap` (`BOOTSTRAP_SEQUENCES`; with the lamp from Run30, `Bootstrap (Ne)`) the cadence
   `bootstrap`, by what they are. They were `set`, `daily` or `single` by the number of visits in a sequence and
   of nights their name recurred on: `set` through Run28, where a bootstrap sequence had two or three visits, so
-  `drpQa.py calib inputs` and the dashboard's set events took them for part of the calibration set. They stay
-  unvalidated, and count towards no set and no daily. `drpQa.py redo --cadence` takes `bootstrap`.
+  the defaults of `drpQa.py calib inputs` and `calib validate` and the dashboard's set events took them for part
+  of the calibration set. They stay unvalidated, and count towards no set and no daily. `drpQa.py redo --cadence`
+  takes `bootstrap`.
 
 ## [0.20.0] - 2026-12-01
 

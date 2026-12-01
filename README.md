@@ -750,8 +750,8 @@ opdb, the Butler and qadb are all reachable, and writes no parquet and no report
   may be what an engineering test expected. Biases and darks are not measured; test exposures are listed only.
 - **Daily arcs and traces are told from sets.** A calibration *set* is 3 exposures per arc lamp and 10
   traces; one-visit sequences of its sequence group (`group_id`) belong to it. Another one-visit sequence is *daily* when
-  its name recurs on 4 or more nights (from Run28, a neon arc and a trace, and IIS frames, each day, for drift), and a
-  one-off *single* otherwise (positioner scans).
+  its name recurs on 4 or more nights (from Run28, a neon arc and a trace, and IIS frames, each day, for drift), and
+  a one-off *single* otherwise (positioner scans).
 - **A bootstrap's arcs and traces are a cadence of their own**, *bootstrap*, by sequence name (`Bootstrap`,
   `Bootstrap (Ne)`), whatever the number of visits in a sequence or of nights they were taken on. They count
   towards no set and no daily.
