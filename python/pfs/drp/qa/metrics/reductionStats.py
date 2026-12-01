@@ -46,9 +46,11 @@ Metadata layout this reads (as recorded by drp_stella and obs_pfs):
       separate from this whole-detector table. The per-QA-fiber arrays are not read.
     - section ``reduceExposure:scatteredLight``: `SCATTERED_METRICS`.
     - section ``reduceExposure:pfiCorrection``: `PFI_METRICS`.
-- ``isr_metadata``: the n-arm whole-detector counts (`ISR_COUNT_METRICS`) and, on a
-  CCD with a dark, `ISR_DARK_METRICS`. Each is recorded only when the step that sets
-  it ran, so a row is written only for a statistic that is present.
+- ``isr_metadata``, section ``isr`` (the task's own scalars, beside its subtasks' sections
+  ``isr:assembleCcd`` …; `_isrScalars`): the n-arm whole-detector counts
+  (`ISR_COUNT_METRICS`) and, on a CCD with a dark, `ISR_DARK_METRICS`. Each is recorded
+  only when the step that sets it ran, so a row is written only for a statistic that is
+  present.
 - the ISR header: per-amplifier ``LSST GAIN <amp>`` and ``LSST READNOISE <amp>``,
   stored as the ``gain`` and ``readNoise`` metrics of that amplifier.
 """
@@ -214,6 +216,18 @@ def _adjustmentApplied(metadata: Mapping[str, Any]) -> bool:
     return False
 
 
+def _isrScalars(metadata: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return ISR's own scalars, from wherever its metadata holds them.
+
+    The serialized ``isr_metadata`` nests the task's scalars under the ``isr`` key, beside the
+    subtask sections (``isr:assembleCcd``, ``isr:crosstalk`` …), so they are read from there. A
+    mapping with no such section is taken as the scalars themselves, and a scalar the section
+    lacks is still read from the top level.
+    """
+    own = metadata.get("isr")
+    return {**metadata, **own} if isinstance(own, Mapping) else metadata
+
+
 def _toFloat(value: Any) -> float | None:
     """Return a scalar as a float, or `None` when it is missing or not a number."""
     if value is None:
@@ -304,7 +318,7 @@ def reductionStatsFrame(
 
     # Whole-detector ISR counts (n arm) and dark scale (CCDs with a dark).
     if isrMetadata is not None:
-        for name, value in _metrics(isrMetadata, ISR_COUNT_METRICS + ISR_DARK_METRICS):
+        for name, value in _metrics(_isrScalars(isrMetadata), ISR_COUNT_METRICS + ISR_DARK_METRICS):
             rows.append(("", name, value))
 
     # detectorMap fit, scattered light and PFI correction.

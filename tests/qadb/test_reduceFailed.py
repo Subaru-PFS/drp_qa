@@ -1,8 +1,13 @@
 """``markReduceFailed`` writes a REDUCE FAILED ``qa_gate`` verdict per exposed detector, no schema change."""
 
+from datetime import datetime
+
 import pandas as pd
 
+from pfs.drp.qa.qadb.reader import readGate
 from pfs.drp.qa.qadb.reduceFailed import REDUCE_FAILED_STATUS, markReduceFailed
+from pfs.drp.qa.qadb.tables import QA_GATE, gateRows
+from pfs.drp.qa.qadb.writer import processingId, upsert
 
 
 class FakeOpDB:
@@ -85,3 +90,49 @@ def testVisitDescriptionCopiedFromOpdbWhenKnown(qadb):
     assert (
         qadb.query_scalar("SELECT pfs_visit_description FROM pfs_visit WHERE pfs_visit_id = 7") == "Science"
     )
+
+
+def _judge(qadb, run: str, visit: int, camera: str, status: str) -> None:
+    """Write one detector's gate verdict under ``run``, as a load of the visit's QA does."""
+    verdicts = pd.DataFrame(
+        {
+            "visit": [visit],
+            "arm": [camera[0]],
+            "spectrograph": [int(camera[1:])],
+            "frameType": [None],
+            "qaStatus": [status],
+            "qaDecidedBy": ["lineResiduals"],
+            "qaReason": [""],
+        }
+    )
+    pid = processingId(qadb, "u/test/qa", run, None)
+    rows = gateRows(verdicts, pid, mode="realtime", decidedAt=datetime(2026, 11, 25, 2, 15))
+    upsert(qadb, "qa_gate", rows, list(QA_GATE[:3]))
+
+
+def testVerdictLoadedAfterTheMarkerReplacesItPerDetector(qadb):
+    # The qaActor marks a failed visit, then runs its QA and loads it: the load's processing is the later
+    # one, so the detectors it judges read as judged and the rest keep the marker.
+    opdb = FakeOpDB(_cameras(1000, ["b1", "n1", "r1"]))
+    markReduceFailed(qadb, opdb, "u/test/qa", "run/marker", 1000, returnCode=1, status="FAILED")
+    _judge(qadb, "run/qa", 1000, "b1", "PASS")
+    gate = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
+    assert gate.to_dict() == {"b": "PASS", "n": REDUCE_FAILED_STATUS, "r": REDUCE_FAILED_STATUS}
+    # Negative control: the order decides, not the status. A marker written after the load hides the
+    # verdict, which is why the actor marks first.
+    markReduceFailed(qadb, opdb, "u/test/qa", "run/marker-after", 1000, returnCode=1, status="FAILED")
+    after = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
+    assert after["b"] == REDUCE_FAILED_STATUS
+    assert not (after == gate).all()
+
+
+def testMarkerAndLoadUnderOneRunNameShareAProcessing(qadb):
+    # The actor names both RUNs by the second: when they coincide the load replaces the marker's row.
+    opdb = FakeOpDB(_cameras(1000, ["b1", "r1"]))
+    markReduceFailed(qadb, opdb, "u/test/qa", "run/same", 1000, returnCode=1, status="FAILED")
+    _judge(qadb, "run/same", 1000, "b1", "PASS")
+    assert qadb.query_scalar("SELECT count(*) FROM data_processing_pipe2d") == 1
+    gate = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
+    assert gate.to_dict() == {"b": "PASS", "r": REDUCE_FAILED_STATUS}
+    # Negative control: the marked row was replaced, not kept beside the verdict.
+    assert qadb.query_scalar("SELECT count(*) FROM qa_gate") == 2

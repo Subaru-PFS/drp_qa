@@ -10,7 +10,7 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-11-30
+## [0.20.0] - 2026-12-01
 
 ### Added
 
@@ -35,6 +35,18 @@ made, and earlier sections to the weekly tag alone.
   minus the ratio of the time the dark is scaled to and the dark frames', so it cancels at equal lengths and is
   doubled at three times; and what two exposures reduced with different masters still share),
   `residualFlatness` and `traceVariance`. No task uses it, so it does not change `drpQaVersion`.
+
+## [0.19.1] - 2026-12-01
+
+### Fixed
+
+- **`reductionStats`: ISR's counts and dark scale are written** (PIPE2D-2048) — the task read them at the top
+  level of `isr_metadata`, but ISR keeps its own scalars in the `isr` section, beside its subtasks' sections, so
+  on a real reduction none was written: `darkScale` and `darkScalePerSecond` on r3, and the n-arm counts
+  (`nCR`, `nSat`, `nGlitchPairs` and the rest of `ISR_COUNT_METRICS`). They are now read from the section
+  (`metrics.reductionStats._isrScalars`), as `detectorMapAdjustment` is from `reduceExposure`'s. From this
+  version on `detector_health_qa` gains those rows for each newly measured visit; visits measured before
+  keep only their coverage rows until they are measured again. This changes `drpQaVersion`.
 
 ## [0.19.0] - 2026-11-30
 
