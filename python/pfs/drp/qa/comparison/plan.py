@@ -317,9 +317,12 @@ def summarize(visits: pd.DataFrame, detectors: pd.DataFrame) -> pd.DataFrame:
     if detectors.empty:
         images = pd.DataFrame(columns=[*group, *STATUS_ORDER])
     else:
+        # Counted per reason too: gated and unvalidated visits of one type and cadence are separate rows.
+        reasons = visits[["pfs_visit_id", "reason"]].rename(columns={"pfs_visit_id": "visit"})
         images = (
-            detectors.pivot_table(
-                index=group,
+            detectors.merge(reasons, on="visit", how="left")
+            .pivot_table(
+                index=[*group, "reason"],
                 columns="status",
                 values="visit",
                 aggfunc="size",
@@ -329,7 +332,7 @@ def summarize(visits: pd.DataFrame, detectors: pd.DataFrame) -> pd.DataFrame:
             .reset_index()
         )
         images.columns.name = None
-    summary = counts.merge(images, on=group, how="left")
+    summary = counts.merge(images, on=[*group, *(["reason"] if "reason" in images else [])], how="left")
     for status in STATUS_ORDER:
         summary[status] = summary[status].fillna(0).astype(int)
     summary.loc[~summary["reason"].isin(["gated", "unvalidated"]), list(STATUS_ORDER)] = 0

@@ -5,6 +5,7 @@ import pytest
 
 from pfs.drp.qa.comparison.classify import classifyVisits
 from pfs.drp.qa.comparison.plan import (
+    STATUS_ORDER,
     Pass,
     coverage,
     drpActorConfig,
@@ -152,6 +153,25 @@ def testCoverageAndSummarizeSplitShaka(periods, visit, listing):
     summary = summarize(visits, coverage(visits, holdings)).set_index("shaka")
     assert summary.loc["shaka MOD4 group2", "visits"] == 1
     assert summary.loc["", "visits"] == 1
+
+
+def testSummarizeCountsImagesPerReason(periods, visit, listing):
+    """A gated arc and an engineering one, of the same type and cadence, each count their own images."""
+    visits = classifyVisits(
+        listing(
+            visit(1, "2026-01-03 18:00", "scienceArc", sequence=50, cameras="b1,r1"),
+            visit(2, "2026-01-03 18:10", "scienceArc", sequence=51, name="LineCheck Ne", cameras="b1"),
+        ),
+        periods.values(),
+    )
+    holdings = _holdings([(1, "b", 1, True, False, False), (1, "r", 1, True, False, False)])
+    holdings = pd.concat([holdings, _holdings([(2, "b", 1, True, True, False)])], ignore_index=True)
+    summary = summarize(visits, coverage(visits, holdings)).set_index("reason")
+    assert summary.loc["gated", ["visits", "to reduce", "to judge"]].tolist() == [1, 2, 0]
+    assert summary.loc["unvalidated", ["visits", "to reduce", "to judge"]].tolist() == [1, 0, 1]
+    # Negative control: neither row holds the three images of both.
+    assert summary[list(STATUS_ORDER)].sum(axis=1).tolist() != [3, 3]
+    assert int(summary[list(STATUS_ORDER)].to_numpy().sum()) == 3
 
 
 def testPassesGroupByConfigAndSequence(classified):
