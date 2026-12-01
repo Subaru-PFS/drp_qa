@@ -150,7 +150,9 @@ def _halvesBuilt(butler, args, kind: str, label: str, arm: str, spectrograph: in
     from pfs.drp.qa.comparison.butlerQueries import findMaster
 
     return all(
-        findMaster(butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm))
+        findMaster(
+            butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm), own=True
+        )
         is not None
         for half in cm.HALVES
     )
@@ -278,7 +280,12 @@ def measureHalves(butler, args, cands: dict, masters: pd.DataFrame) -> pd.DataFr
         label = cands[kind]["label"]
         refs = {
             half: findMaster(
-                butler, kind, arm, spectrograph, cm.halfCollection(args.prefix, kind, label, half, arm)
+                butler,
+                kind,
+                arm,
+                spectrograph,
+                cm.halfCollection(args.prefix, kind, label, half, arm),
+                own=True,
             )
             for half in cm.HALVES
         }
@@ -412,12 +419,16 @@ def _measureHeldOut(job: tuple[str, int]) -> tuple[list, list, dict, list]:
 
 def _measureReference(job: tuple[int, str, int]) -> dict | None:
     """Measure one reduced science detector image: the variance on its sky-fiber traces."""
-    from pfs.drp.qa.comparison.butlerQueries import readDarkScale, readFrame, readMaster, readSkyTraces
-    from pfs.drp.qa.utils.provenance import calibrationsUsed
+    from pfs.drp.qa.comparison.butlerQueries import (
+        mastersUsed,
+        readDarkScale,
+        readFrame,
+        readMaster,
+        readSkyTraces,
+    )
 
     visit, arm, spectrograph = job
     butler, collections = _state["butler"], _state["reference"]
-    dataId = {"instrument": "PFS", "visit": int(visit), "arm": arm, "spectrograph": int(spectrograph)}
     try:
         frame = readFrame(butler, "calexp", visit, arm, spectrograph, collections)
         centers = readSkyTraces(butler, visit, arm, spectrograph, collections)
@@ -434,13 +445,12 @@ def _measureReference(job: tuple[int, str, int]) -> dict | None:
         darkPlane=float("nan"),
         source="",
     )
-    used = calibrationsUsed(butler, dataId, datasetTypes=("calexp", "postISRCCD"), fallback=cm.KINDS)
     planes = _state.setdefault("planes", {})
-    for master in used[used["datasetType"].isin(cm.KINDS)].itertuples():
-        if master.id not in planes:
-            planes[master.id] = readMaster(butler, master.id, image=False)["variancePlane"]
-        row[f"{master.datasetType}Plane"] = planes[master.id]
-        row["source"] = master.source
+    for kind, (identifier, source) in mastersUsed(butler, visit, arm, spectrograph, collections).items():
+        if identifier not in planes:
+            planes[identifier] = readMaster(butler, identifier, image=False)["variancePlane"]
+        row[f"{kind}Plane"] = planes[identifier]
+        row["source"] = source
     return row
 
 

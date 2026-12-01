@@ -70,27 +70,50 @@ class StubButler:
         self.masters = {}  # (kind, collection, arm, spectrograph) -> exposure
         self.frames = {}  # (collection, visit, arm, spectrograph) -> exposure
         self.logs = {}  # (collection, visit, arm, spectrograph) -> messages
+        self.provenance = {}  # (visit, arm, spectrograph) -> the postISRCCD's header
         self.byId = {}
 
     def addMaster(self, kind, collection, arm, spectrograph, master):
         ref = SimpleNamespace(
             id=uuid.uuid5(uuid.NAMESPACE_URL, f"{kind}/{collection}/{arm}{spectrograph}"),
-            run=f"{collection}/run",
+            # A candidate is certified into its collection from the RUN it was built in, elsewhere.
+            run=f"{collection}Gen/run" if collection in (BIAS, DARK) else f"{collection}/run",
             key=(kind, collection, arm, spectrograph),
         )
         self.masters[ref.key] = (ref, master)
         self.byId[ref.id] = ref
 
-    def find_dataset(self, kind, dataId, collections=None, **kwargs):
-        for collection in collections or ["PFS/defaults"]:
-            if collection.startswith("u/nobody"):
-                raise MissingCollectionError(collection)
+    def query_dimension_records(self, element, where, bind, explain=True):
+        assert element == "visit" and "visit = visitId" in where
+        # A visit the Butler does not know has no record.
+        return [] if bind["visitId"] >= 99000 else [SimpleNamespace(timespan=("when", bind["visitId"]))]
+
+    def find_dataset(self, kind, dataId, collections=None, timespan=None, **kwargs):
+        """Find a certified master: as daf_butler, only through the time it is asked for."""
+        assert "visit" not in dataId  # a visit in the data ID does not resolve a calibration
+        if timespan is None:
+            return None
+        for collection in collections:
             found = self.masters.get((kind, collection, dataId["arm"], dataId["spectrograph"]))
-            if found is not None:
-                # A master that is not certified is found without a visit; one in force needs one.
-                assert ("visit" in dataId) == (collection == "PFS/defaults")
+            if found is not None and collection == "PFS/defaults":
                 return found[0]
         return None
+
+    def query_datasets(self, kind, collections, where, bind, find_first, limit, explain):
+        """Find a master whatever its validity range; an output collection chains its inputs after its own RUNs."""
+        assert find_first and limit == 1 and not explain
+        searched = []
+        for collection in collections:
+            if collection.startswith("u/nobody"):
+                raise MissingCollectionError(collection)
+            searched.append(collection)
+            if collection.startswith(PREFIX):
+                searched.append("PFS/defaults")
+        for collection in searched:
+            found = self.masters.get((kind, collection, bind["armName"], bind["spectrographId"]))
+            if found is not None:
+                return [found[0]]
+        return []
 
     def get_dataset(self, identifier):
         return self.byId[identifier]
@@ -99,6 +122,11 @@ class StubButler:
         if not isinstance(what, str):
             return self.masters[what.key][1]
         collections = [collections] if isinstance(collections, str) else collections
+        if what == "postISRCCD.metadata":
+            key = (dataId["visit"], dataId["arm"], dataId["spectrograph"])
+            if key not in self.provenance:
+                raise LookupError(f"no {what} for {dataId}")
+            return self.provenance[key]
         store = self.logs if what == "isr_log" else self.frames
         for collection in collections:
             key = (collection, dataId["visit"], dataId["arm"], dataId["spectrograph"])
@@ -372,10 +400,79 @@ def testACandidateIsLabelEqualsCollection():
 # ------------------------------------------------------------------ the Butler readers, on the stub
 
 
-def testAMissingCollectionHoldsNoMaster(world):
-    assert butlerQueries.findMaster(world, "bias", "b", 1, BIAS) is not None
+def testAMasterIsFoundInItsCollectionOrByTheVisitsTime(world):
+    candidate = butlerQueries.findMaster(world, "bias", "b", 1, BIAS)
+    assert candidate.run == f"{BIAS}Gen/run"
     assert butlerQueries.findMaster(world, "bias", "b", 1, "u/nobody/bias") is None
-    assert butlerQueries.findMaster(world, "bias", "b", 1, "PFS/defaults", visit=9001) is not None
+    inForce = butlerQueries.findMaster(world, "bias", "b", 1, "PFS/defaults", visit=9001)
+    assert inForce.run == "PFS/defaults/run"
+    assert butlerQueries.findMaster(world, "bias", "b", 1, "PFS/defaults", visit=99001) is None
+    # With the candidates first in the inputs, theirs are not the masters in force: those are certified.
+    assert (
+        butlerQueries.findMaster(world, "bias", "b", 1, [BIAS, "PFS/defaults"], visit=9001).id == inForce.id
+    )
+
+
+def testAHalfMasterMustBeInItsOwnCollection(world):
+    """An output collection chains its inputs: without a half of its own it would give a master in force."""
+    built = calibMasters.halfCollection(PREFIX, "dark", "new", "A", "b")
+    assert butlerQueries.findMaster(world, "dark", "b", 1, built, own=True).run == f"{built}/run"
+    missing = calibMasters.halfCollection(PREFIX, "dark", "other", "A", "b")
+    assert butlerQueries.findMaster(world, "dark", "b", 1, missing, own=True) is None
+    # Negative control: the search alone finds the dark in force behind the empty collection.
+    assert butlerQueries.findMaster(world, "dark", "b", 1, missing).run == "PFS/defaults/run"
+    assert not calibMastersCli._halvesBuilt(world, arguments(), "dark", "other", "b", 1)
+    assert calibMastersCli._halvesBuilt(world, arguments(), "dark", "new", "b", 1)
+
+
+def testTheMastersAScienceExposureUsedAreReadFromItsProvenance(world):
+    """ISR's output records the bias and dark it read; without it, the masters in force now are looked up."""
+    used = {
+        kind: butlerQueries.findMaster(world, kind, "r", 3, DARK if kind == "dark" else BIAS)
+        for kind in ("bias", "dark")
+    }
+    world.provenance[7001, "m", 3] = {
+        "LSST BUTLER INPUT 0 DATASETTYPE": "dark",
+        "LSST BUTLER INPUT 0 ID": str(used["dark"].id),
+        "LSST BUTLER INPUT 0 RUN": used["dark"].run,
+        "LSST BUTLER INPUT 1 DATASETTYPE": "bias",
+        "LSST BUTLER INPUT 1 ID": str(used["bias"].id),
+        "LSST BUTLER INPUT 1 RUN": used["bias"].run,
+        "LSST BUTLER INPUT 2 DATASETTYPE": "raw",
+        "LSST BUTLER INPUT 2 ID": "0",
+        "LSST BUTLER INPUT 2 RUN": "PFS/raw/all",
+    }
+    try:
+        recorded = butlerQueries.mastersUsed(world, 7001, "m", 3, ["PFS/defaults"])
+        assert recorded == {kind: (str(used[kind].id), "provenance") for kind in ("bias", "dark")}
+        # No postISRCCD stored: the m arm's masters are those of the r detector, in force for the visit.
+        looked = butlerQueries.mastersUsed(world, 7002, "m", 3, ["PFS/defaults"])
+        inForce = butlerQueries.findMaster(world, "dark", "r", 3, "PFS/defaults", visit=7002)
+        assert looked["dark"] == (str(inForce.id), "lookup")
+        # Negative control: what was recorded is not what is in force.
+        assert recorded["dark"][0] != looked["dark"][0]
+    finally:
+        world.provenance.clear()
+
+
+def testAReferenceExposureGivesTheVarianceOnItsSkyTraces(world, monkeypatch):
+    variance = np.full(SHAPE, 12.0)
+    variance[:, 98:103] = 50.0
+    key = ("drpActor/reductions", 7003, "b", 1)
+    world.frames[key] = exposure(np.zeros(SHAPE), variance, darkTime=EXPOSURE_TIME)
+    monkeypatch.setattr(butlerQueries, "readSkyTraces", lambda *args, **kwargs: np.full((1, SHAPE[0]), 100.0))
+    calibMastersCli._state.clear()
+    calibMastersCli._state.update(butler=world, reference=["drpActor/reductions", "PFS/defaults"])
+    try:
+        row = calibMastersCli._measureReference((7003, "b", 1))
+        assert row["var50"] == 50.0 and row["nSky"] == 1 and row["scaleTime"] == EXPOSURE_TIME
+        assert row["source"] == "lookup"
+        assert row["biasPlane"] == pytest.approx(READ_NOISE**2 / N_BEFORE)
+        assert row["darkPlane"] == pytest.approx(READ_NOISE**2 / N_BEFORE / TIME_BEFORE**2)
+        # A detector with no reduction is left out.
+        assert calibMastersCli._measureReference((7003, "r", 3)) is None
+    finally:
+        del world.frames[key]
     master = butlerQueries.readMaster(
         world, butlerQueries.findMaster(world, "dark", "r", 3, DARK), image=False
     )

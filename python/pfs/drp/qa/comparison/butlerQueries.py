@@ -21,12 +21,14 @@ __all__ = [
     "earlierRuns",
     "findMaster",
     "freshPipelines",
+    "mastersUsed",
     "readDarkScale",
     "readFrame",
     "readMaster",
     "readProfileQa",
     "readSkyTraces",
     "readSlitOffsets",
+    "visitTimespan",
 ]
 
 #: The data ID keys of a detector image.
@@ -479,6 +481,17 @@ def readProfileQa(
     return tables[0], tables[1]
 
 
+def visitTimespan(butler, visit: int, instrument: str = "PFS"):
+    """Return the time a visit was taken over, or `None` for a visit the Butler does not know."""
+    records = butler.query_dimension_records(
+        "visit",
+        where="instrument = instrumentName AND visit = visitId",
+        bind={"instrumentName": instrument, "visitId": int(visit)},
+        explain=False,
+    )
+    return records[0].timespan if records else None
+
+
 def findMaster(
     butler,
     kind: str,
@@ -486,6 +499,7 @@ def findMaster(
     spectrograph: int,
     collections: "str | Sequence[str]",
     visit: int | None = None,
+    own: bool = False,
     instrument: str = "PFS",
 ):
     """Return the reference of a master bias or dark, or `None` when there is none.
@@ -503,8 +517,14 @@ def findMaster(
     collections : `str` or sequence of `str`
         Where to look, in order.
     visit : `int`, optional
-        With a visit, the master in force for it: the one certified for its date. Without, a
-        master that is not certified: a candidate, or a half-master, in the RUN it was built in.
+        With a visit, the master in force for it: the one whose validity range holds the time
+        the visit was taken. Without, the first master the collections hold whatever its
+        validity range: a candidate in the collection it was certified into or the RUN it was
+        built in, or a half-master.
+    own : `bool`, optional
+        Without a visit: only a master in a RUN of the collections themselves counts. A
+        ``pipetask`` output collection chains its inputs after its own RUNs, so one that holds
+        no master of its own would otherwise give a master of its inputs.
     instrument : `str`, optional
         Instrument name. Default is ``PFS``.
 
@@ -516,13 +536,89 @@ def findMaster(
     dataId = {"instrument": instrument, "arm": arm, "spectrograph": int(spectrograph)}
     collections = [collections] if isinstance(collections, str) else list(collections)
     try:
-        if visit is None:
-            return butler.find_dataset(kind, dataId, collections=collections, timespan=None)
-        return butler.find_dataset(kind, {**dataId, "visit": int(visit)}, collections=collections)
+        if visit is not None:
+            timespan = visitTimespan(butler, visit, instrument)
+            if timespan is None:
+                return None
+            return butler.find_dataset(kind, dataId, collections=collections, timespan=timespan)
+        refs = butler.query_datasets(
+            kind,
+            collections=collections,
+            where="instrument = instrumentName AND arm = armName AND spectrograph = spectrographId",
+            bind={"instrumentName": instrument, "armName": arm, "spectrographId": int(spectrograph)},
+            find_first=True,
+            limit=1,
+            explain=False,
+        )
     except Exception as error:
         if type(error).__name__ == "MissingCollectionError":
             return None
         raise
+    ref = refs[0] if refs else None
+    if (
+        ref is not None
+        and own
+        and not any(ref.run == each or ref.run.startswith(f"{each}/") for each in collections)
+    ):
+        return None
+    return ref
+
+
+def mastersUsed(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> dict[str, tuple[str, str]]:
+    """Return the master bias and dark a reduced detector image was reduced with.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where its reduction is, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `dict` [`str`, (`str`, `str`)]
+        Per kind found (``bias``, ``dark``): the master's dataset identifier and how it was
+        found. ``provenance``: the ``postISRCCD`` records it as an input, which is what ISR
+        subtracted. ``lookup``: no ``postISRCCD`` is stored, and it is the master in force for
+        the visit now, which a later certification can have changed. The m arm is read with
+        the r detectors, whose masters are kept under the r arm.
+    """
+    from pfs.drp.qa.utils.provenance import provenanceInputs
+
+    found = {}
+    try:
+        metadata = butler.get(
+            "postISRCCD.metadata",
+            instrument=instrument,
+            visit=int(visit),
+            arm=arm,
+            spectrograph=int(spectrograph),
+            collections=collections,
+        )
+    except LookupError:
+        metadata = None
+    if metadata is not None:
+        inputs = provenanceInputs(metadata.toDict() if hasattr(metadata, "toDict") else metadata)
+        for row in inputs.itertuples():
+            if row.datasetType in ("bias", "dark"):
+                found[row.datasetType] = (row.id, "provenance")
+    for kind in ("bias", "dark"):
+        if kind not in found:
+            ref = findMaster(butler, kind, "r" if arm == "m" else arm, spectrograph, collections, visit=visit)
+            if ref is not None:
+                found[kind] = (str(ref.id), "lookup")
+    return found
 
 
 def readMaster(butler, ref, image: bool = True) -> dict:
