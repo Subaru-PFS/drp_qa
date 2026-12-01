@@ -23,7 +23,11 @@ traces for the calibrations) and, from Run28, as *daily* single exposures of one
 for drift. ``cadence`` tells them apart; they are reported apart. A set can include one-visit
 sequences, so a one-visit sequence in the same sequence group (``group_id``) as a longer one of its
 type belongs to the set; one whose name recurs on `DAILY_MIN_NIGHTS` nights is daily; any other is a one-off
-``single`` (a positioner scan, a bootstrap exposure), measured like a set.
+``single`` (a positioner scan), measured like a set.
+
+A bootstrap's arcs and traces (`BOOTSTRAP_SEQUENCES`, by sequence name) are none of these: their cadence is
+``bootstrap``, whatever the number of visits in a sequence or of nights they were taken on. They are left
+out of the counts that tell the others apart.
 
 Sky visits also get sub-labels from the telescope status: `focusSweep` (a telescope focus sweep,
 which changes how much light enters the fibers but not the spectrograph's line widths) and
@@ -45,6 +49,7 @@ import pandas as pd
 from pfs.drp.qa.comparison.runs import Period, nightOf, periodOf
 
 __all__ = [
+    "BOOTSTRAP_SEQUENCES",
     "CADENCE_TYPES",
     "DAILY_MIN_NIGHTS",
     "ENGINEERING_CATEGORIES",
@@ -55,6 +60,7 @@ __all__ = [
     "NOT_MEASURED_TYPES",
     "SKY_TYPES",
     "VALIDATED_TYPES",
+    "bootstrapSequences",
     "cadences",
     "classifyVisits",
     "designKinds",
@@ -72,11 +78,14 @@ VALIDATED_TYPES = ("scienceArc", "scienceTrace")
 #: Starts of sequence group names (case-insensitive) whose arcs and traces are engineering exposures.
 ENGINEERING_GROUPS = ("fiberprofiles",)
 
+#: Starts of sequence names (case-insensitive) that are a bootstrap's: a cadence of their own (`cadences`).
+BOOTSTRAP_SEQUENCES = ("bootstrap",)
+
 #: Starts of sequence names (case-insensitive) that are engineering sequences whatever their type:
 #: bootstraps, IIS image-quality frames and health checks light a handful of fibers, line checks and
 #: detectorMap tests take lamps and exposures off the calibration recipe. Unvalidated.
 ENGINEERING_SEQUENCES = (
-    "bootstrap",
+    *BOOTSTRAP_SEQUENCES,
     "imagequality",
     "image quality",
     "health check",
@@ -235,10 +244,25 @@ def focusSweeps(sky: pd.DataFrame) -> pd.Series:
     return sweep.astype("boolean").fillna(False).astype(bool)
 
 
+def _startsWith(names: pd.Series, starts: tuple[str, ...]) -> pd.Series:
+    """Return whether each name starts with one of ``starts``, whatever its case and leading spaces."""
+    lowered = names.fillna("").astype(str).str.strip().str.lower()
+    return lowered.str.startswith(starts)
+
+
 def engineeringSequences(names: pd.Series) -> pd.Series:
     """Return whether each sequence name is an engineering sequence (`ENGINEERING_SEQUENCES`)."""
-    lowered = names.fillna("").astype(str).str.strip().str.lower()
-    return lowered.str.startswith(ENGINEERING_SEQUENCES)
+    return _startsWith(names, ENGINEERING_SEQUENCES)
+
+
+def bootstrapSequences(names: pd.Series) -> pd.Series:
+    """Return whether each sequence name is a bootstrap's (`BOOTSTRAP_SEQUENCES`).
+
+    The name is what tells them: ``Bootstrap``, or ``Bootstrap (Ne)`` and the like with the lamp. The
+    ``forcePfsConfig`` and ``groupId=-1`` of their command are on other IIS sequences too, and not on
+    the bootstraps of every run.
+    """
+    return _startsWith(names, BOOTSTRAP_SEQUENCES)
 
 
 def engineeringGroups(groups: pd.Series) -> pd.Series:
@@ -253,7 +277,7 @@ def engineeringGroups(groups: pd.Series) -> pd.Series:
 
 
 def cadences(visits: pd.DataFrame) -> pd.Series:
-    """Return whether each arc or trace is part of a set, daily, or a one-off single.
+    """Return whether each arc or trace is part of a set, daily, a one-off single, or a bootstrap's.
 
     Parameters
     ----------
@@ -264,17 +288,22 @@ def cadences(visits: pd.DataFrame) -> pd.Series:
     Returns
     -------
     `pandas.Series`
-        ``set`` for a sequence of several visits, or a one-visit sequence in
-        a sequence group with one of the same type; ``daily`` for another one-visit sequence
-        whose type and name recur as one-visit sequences on
-        `DAILY_MIN_NIGHTS` nights or more; ``single`` otherwise; empty for
-        other sequence types. Aligned with ``visits``.
+        ``bootstrap`` for a bootstrap's arc or trace (`bootstrapSequences`),
+        whatever its sequence's length. Of the others: ``set`` for a sequence
+        of several visits, or a one-visit sequence in a sequence group with
+        one of the same type; ``daily`` for another one-visit sequence whose
+        type and name recur as one-visit sequences on `DAILY_MIN_NIGHTS`
+        nights or more; ``single`` otherwise. Empty for other sequence types.
+        Aligned with ``visits``.
     """
     result = pd.Series("", index=visits.index, dtype=object)
     isCadence = visits["sequence_type"].isin(CADENCE_TYPES)
-    if not isCadence.any():
+    # A bootstrap is told by what it is, and counts towards no set and no night of the others.
+    isBootstrap = isCadence & bootstrapSequences(visits["sequence_name"])
+    result[isBootstrap] = "bootstrap"
+    calib = visits[isCadence & ~isBootstrap]
+    if calib.empty:
         return result
-    calib = visits[isCadence]
     size = calib.groupby("iic_sequence_id")["pfs_visit_id"].transform("size").fillna(1)
     isSingle = (size == 1) | calib["iic_sequence_id"].isna()
     group = calib["group_id"] if "group_id" in calib else pd.Series(pd.NA, index=calib.index)
@@ -340,8 +369,8 @@ def classifyVisits(
         ``category``
             ``calibration`` or ``science``.
         ``cadence``
-            For an arc or trace, ``set``, ``daily`` or ``single`` (`cadences`);
-            empty otherwise.
+            For an arc or trace, ``set``, ``daily``, ``single`` or
+            ``bootstrap`` (`cadences`); empty otherwise.
         ``focusSweep``, ``dithered``
             Sky sub-labels (`bool`).
         ``shaka``
