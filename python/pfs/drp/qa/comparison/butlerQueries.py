@@ -5,8 +5,10 @@ as an argument and never imports one, so the package stays stack-free; read-only
 """
 
 import re
+import uuid
 from collections.abc import Iterable, Sequence
 
+import numpy as np
 import pandas as pd
 
 __all__ = [
@@ -17,9 +19,17 @@ __all__ = [
     "detectorHoldings",
     "earlierReductions",
     "earlierRuns",
+    "findHalfMaster",
+    "findMaster",
     "freshPipelines",
+    "mastersUsed",
+    "readDarkScale",
+    "readFrame",
+    "readMaster",
     "readProfileQa",
+    "readSkyTraces",
     "readSlitOffsets",
+    "visitTimespan",
 ]
 
 #: The data ID keys of a detector image.
@@ -470,3 +480,325 @@ def readProfileQa(
         frames = [butler.get(ref) for ref in refs]
         tables.append(pd.concat(frames, ignore_index=True) if frames else pd.DataFrame())
     return tables[0], tables[1]
+
+
+def visitTimespan(butler, visit: int, instrument: str = "PFS"):
+    """Return the time a visit was taken over, or `None` for a visit the Butler does not know."""
+    records = butler.query_dimension_records(
+        "visit",
+        where="instrument = instrumentName AND visit = visitId",
+        bind={"instrumentName": instrument, "visitId": int(visit)},
+        explain=False,
+    )
+    return records[0].timespan if records else None
+
+
+def findMaster(
+    butler,
+    kind: str,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    visit: int | None = None,
+    instrument: str = "PFS",
+):
+    """Return the reference of a master bias or dark, or `None` when there is none.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    kind : `str`
+        ``bias`` or ``dark``.
+    arm : `str`
+        The arm.
+    spectrograph : `int`
+        The spectrograph.
+    collections : `str` or sequence of `str`
+        Where to look, in order.
+    visit : `int`, optional
+        With a visit, the master in force for it: the one whose validity range holds the time
+        the visit was taken. Without, the first master the collections hold whatever its
+        validity range: a candidate in the collection it was certified into or the RUN it was
+        built in, or a half-master.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `lsst.daf.butler.DatasetRef` or `None`
+        `None` as well when a collection named does not exist.
+    """
+    dataId = {"instrument": instrument, "arm": arm, "spectrograph": int(spectrograph)}
+    collections = [collections] if isinstance(collections, str) else list(collections)
+    try:
+        if visit is not None:
+            timespan = visitTimespan(butler, visit, instrument)
+            if timespan is None:
+                return None
+            return butler.find_dataset(kind, dataId, collections=collections, timespan=timespan)
+        refs = butler.query_datasets(
+            kind,
+            collections=collections,
+            where="instrument = instrumentName AND arm = armName AND spectrograph = spectrographId",
+            bind={"instrumentName": instrument, "armName": arm, "spectrographId": int(spectrograph)},
+            find_first=True,
+            limit=1,
+            explain=False,
+        )
+    except Exception as error:
+        if type(error).__name__ == "MissingCollectionError":
+            return None
+        raise
+    return refs[0] if refs else None
+
+
+def findHalfMaster(butler, kind: str, arm: str, spectrograph: int, collection: str, instrument: str = "PFS"):
+    """Return the reference of a detector's half-master, or `None` when it was not built.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    kind : `str`
+        ``bias`` or ``dark``.
+    arm, spectrograph
+        The detector.
+    collection : `str`
+        The collection the half-masters of the arm were built under
+        (`pfs.drp.qa.comparison.calibMasters.halfCollection`).
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `lsst.daf.butler.DatasetRef` or `None`
+        The half-master in the newest RUN under the collection that holds one for the
+        detector. Only those RUNs are searched: a collection ``pipetask`` made chains its
+        inputs after its own RUNs, and a search of it would give a master of the inputs.
+    """
+    runs = ownRuns(butler, collection)
+    return findMaster(butler, kind, arm, spectrograph, runs, instrument=instrument) if runs else None
+
+
+def mastersUsed(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> dict[str, tuple[str, str]]:
+    """Return the master bias and dark a reduced detector image was reduced with.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where its reduction is, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `dict` [`str`, (`str`, `str`)]
+        Per kind found (``bias``, ``dark``): the master's dataset identifier and how it was
+        found. ``provenance``: the ``postISRCCD`` records it as an input, which is what ISR
+        subtracted. ``lookup``: no ``postISRCCD`` is stored, and it is the master in force for
+        the visit now, which a later certification can have changed. The m arm is read with
+        the r detectors, whose masters are kept under the r arm.
+    """
+    from pfs.drp.qa.utils.provenance import provenanceInputs
+
+    found = {}
+    try:
+        metadata = butler.get(
+            "postISRCCD.metadata",
+            instrument=instrument,
+            visit=int(visit),
+            arm=arm,
+            spectrograph=int(spectrograph),
+            collections=collections,
+        )
+    except LookupError:
+        metadata = None
+    if metadata is not None:
+        inputs = provenanceInputs(metadata.toDict() if hasattr(metadata, "toDict") else metadata)
+        for row in inputs.itertuples():
+            if row.datasetType in ("bias", "dark"):
+                found[row.datasetType] = (row.id, "provenance")
+    for kind in ("bias", "dark"):
+        if kind not in found:
+            ref = findMaster(butler, kind, "r" if arm == "m" else arm, spectrograph, collections, visit=visit)
+            if ref is not None:
+                found[kind] = (str(ref.id), "lookup")
+    return found
+
+
+def readMaster(butler, ref, image: bool = True) -> dict:
+    """Return a master bias or dark: its pixels, its variance plane's median and its header.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    ref : `lsst.daf.butler.DatasetRef` or `str`
+        The master's reference (`findMaster`), or its dataset identifier.
+    image : `bool`, optional
+        Without, the pixels are not returned.
+
+    Returns
+    -------
+    `dict`
+        ``id`` and ``run`` (where it was read from), ``image`` and ``good`` (the unmasked,
+        finite pixels) when asked for, ``variancePlane`` (the median of the variance plane
+        over them, in the square of the master's units) and ``metadata`` (the header, flat).
+    """
+    if isinstance(ref, str):
+        identifier, ref = ref, butler.get_dataset(uuid.UUID(ref))
+        if ref is None:
+            raise LookupError(f"dataset {identifier} is no longer in the repository")
+    exposure = butler.get(ref)
+    pixels = exposure.image.array
+    good = (exposure.mask.array == 0) & np.isfinite(pixels)
+    out = {
+        "id": str(ref.id),
+        "run": ref.run,
+        "variancePlane": float(np.nanmedian(exposure.variance.array[good])),
+        "metadata": exposure.getMetadata().toDict(),
+    }
+    if image:
+        out.update(image=pixels, good=good)
+    return out
+
+
+def readFrame(
+    butler,
+    datasetType: str,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> dict:
+    """Return a reduced detector image: its pixels, variance and times.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    datasetType : `str`
+        ``postISRCCD`` or ``calexp``.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where to look, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `dict`
+        ``image``, ``variance``, ``good`` (the unmasked pixels finite in both), ``darkTime``
+        and ``exposureTime`` (s).
+    """
+    exposure = butler.get(
+        datasetType,
+        instrument=instrument,
+        visit=int(visit),
+        arm=arm,
+        spectrograph=int(spectrograph),
+        collections=collections,
+    )
+    pixels, variance = exposure.image.array, exposure.variance.array
+    info = exposure.visitInfo
+    return {
+        "image": pixels,
+        "variance": variance,
+        "good": (exposure.mask.array == 0) & np.isfinite(pixels) & np.isfinite(variance),
+        "darkTime": float(info.darkTime),
+        "exposureTime": float(info.exposureTime),
+    }
+
+
+def readDarkScale(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> float | None:
+    """Return the time ISR scaled the dark to in one detector image, or `None`.
+
+    Read from the ``isr_metadata`` stored beside the reduced image, and from its ``isr_log``
+    for a reduction made before ISR recorded it there
+    (`pfs.drp.qa.comparison.calibMasters.darkScaleFromMetadata`, `darkScaleFromLog`). `None`
+    where ISR did not fit the dark's amplitude, and where neither is stored.
+    """
+    from pfs.drp.qa.comparison.calibMasters import darkScaleFromLog, darkScaleFromMetadata
+    from pfs.drp.qa.metrics.reductionStats import asMapping
+
+    readers = {
+        "isr_metadata": lambda stored: darkScaleFromMetadata(asMapping(stored)),
+        "isr_log": lambda stored: darkScaleFromLog(record.message for record in stored),
+    }
+    for name, read in readers.items():
+        try:
+            stored = butler.get(
+                name,
+                instrument=instrument,
+                visit=int(visit),
+                arm=arm,
+                spectrograph=int(spectrograph),
+                collections=collections,
+            )
+        except LookupError:
+            continue
+        scale = read(stored)
+        if scale is not None:
+            return scale
+    return None
+
+
+def readSkyTraces(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> np.ndarray:
+    """Return the trace centers of a detector image's sky fibers.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where the visit's ``detectorMap`` and ``pfsConfig`` are, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `numpy.ndarray` [`float`], shape ``(nFibers, height)``
+        The x center of each ``SKY`` fiber of the spectrograph in every row.
+    """
+    from pfs.datamodel import TargetType
+
+    dataId = {"instrument": instrument, "visit": int(visit)}
+    detectorMap = butler.get(
+        "detectorMap", arm=arm, spectrograph=int(spectrograph), collections=collections, **dataId
+    )
+    pfsConfig = butler.get("pfsConfig", collections=collections, **dataId)
+    sky = pfsConfig.select(targetType=TargetType.SKY, spectrograph=int(spectrograph)).fiberId
+    sky = np.intersect1d(sky, detectorMap.fiberId)
+    height = detectorMap.getBBox().getHeight()
+    centers = [np.asarray(detectorMap.getXCenter(int(fiberId)), dtype=np.float64) for fiberId in sky]
+    return np.array(centers).reshape(len(sky), height)

@@ -918,6 +918,11 @@ EXCLUSIONS = (
         "profiles, by metrics.fiberProfiles.WING_EXCESS_LIMIT): run-level, not stored per image or loaded into qadb.",
     ),
     (
+        "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",
+        "Measured before a master is certified and listed for the person certifying it (drpQa.py calib "
+        "masters): per master, not stored per image or loaded into qadb.",
+    ),
+    (
         "Count of fibers whose slit offset changed (nSlitOffsetChanged)",
         "Stored beside the slitOffsetInvariance check for context -- one fiber or all -- not judged itself; "
         "the per-fiber outlier count and the cross-arm confirmed set are run-level, from calibValidate.",

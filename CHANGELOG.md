@@ -10,6 +10,32 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-01
+
+### Added
+
+- **`drpQa.py calib masters`: a master bias or dark is checked before it is certified** (PIPE2D-1937) — for a
+  candidate bias, a candidate dark, or a dark with the bias it was built with, on the CCD detectors. `run`
+  rebuilds each candidate's input frames into four half-masters (alternate frames, and early against late), one
+  detector at a time, removing the reduced frames as it goes; reduces dark frames that are in no master
+  (`--heldout`) with the candidates and with the masters in force, measures the variance each pair shares and
+  what is left of each frame, and removes them; and reads the variance on the sky-fiber traces of reduced
+  science exposures (`--reference`). It writes only under `--prefix`, and stores parquet tables in its output
+  directory. `report` writes `report.md` and its figures from them, without the stack: what stands out, the
+  variance the candidates add to an exposure beside the masters in force and as a share of the exposure's own,
+  the half-masters, the held-out frames against the prediction, and a section for a detector whose dark ISR
+  fits per exposure (r3), where the fitted factor ISR recorded enters the prediction. A listing for the person
+  certifying, recorded in `registry.EXCLUSIONS`: nothing is loaded into qadb, and the Butler keeps only the
+  half-masters. See *Checking a master bias or dark before it is certified* in the README.
+- **`metrics.masterNoise`: the measurements behind it** (PIPE2D-1937) — stack-free: `halfDifferenceNoise` and
+  `halfMasterNoise` (a master's noise from its half-masters, per pixel and for block means), `sharedVariance`,
+  `highPass` and `pairCovariance` (the variance two reduced frames have in common, with its interval and its
+  map over the detector), `sharedMasterVariance`, `sharedAcrossMasters` and `addedVariance` (what a bias and
+  a dark put into two exposures, or one: with the dark built with the same bias, the bias enters with one
+  minus the ratio of the time the dark is scaled to and the dark frames', so it cancels at equal lengths and is
+  doubled at three times; and what two exposures reduced with different masters still share),
+  `residualFlatness` and `traceVariance`. No task uses it, so it does not change `drpQaVersion`.
+
 ## [0.19.1] - 2026-12-01
 
 ### Fixed
