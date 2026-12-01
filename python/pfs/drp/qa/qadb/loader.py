@@ -8,7 +8,8 @@ its images (from their ``pfsArm`` headers).
 
 The tasks store numbers only. The verdict is given here, once per image, by
 `pfs.drp.qa.metrics.gate.gate`, from the numbers just read and the collection's
-normal values in qadb, and written to ``qa_gate``.
+normal values in qadb, and written to ``qa_gate``. A quartz is also judged on
+the ``fiberProfiles`` calibration it is reduced with.
 
 A twilight exposure is judged against the other exposures of its sequence, so
 it has no numbers to judge until the sequence is complete. When a visit being
@@ -550,7 +551,11 @@ def loadCollection(
             log(f"twilight: {held['visit'].nunique()} visit(s) judged on the metrics qadb holds for them")
             judgedTwilight = pd.concat([twilight, held], ignore_index=True)
     verdicts = gate(
-        iq=iq, lines=tables["dmLineResidualMetrics"], twilight=judgedTwilight, normalValues=normalValues
+        iq=iq,
+        lines=tables["dmLineResidualMetrics"],
+        twilight=judgedTwilight,
+        normalValues=normalValues,
+        profiles=profiles,
     )
     verdicts = verdicts.merge(imageRuns(iq, summary, twilight), on=list(IMAGE_KEYS), how="left")
     orphans = verdicts["run"].isna()

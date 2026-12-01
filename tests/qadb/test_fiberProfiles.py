@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from pfs.drp.qa.metrics.fiberProfiles import FIBER_TABLE_COLUMNS, METRIC_COLUMNS
+from pfs.drp.qa.qadb.judge import judgeStored, makeValues, storedNumbers
 from pfs.drp.qa.qadb.loader import PROFILE_FIBER_TABLE, PROFILE_FIBERS, calibrationFibers, loadCollection
 from pfs.drp.qa.qadb.reader import PROCESSING_ID, readFiberProfiles, readProfileFibers
 from pfs.drp.qa.qadb.tables import (
@@ -379,3 +380,97 @@ class TestRead:
         rebuilt = readProfileFibers(qadb, calibrations[calibrations["calibVisit0"] == REBUILT_VISIT0])
         assert len(rebuilt) == 10 and set(rebuilt["calibVisit0"]) == {REBUILT_VISIT0}
         assert rebuilt["wingExcess"].max() == 0.05
+
+
+def statusOf(qadb) -> dict:
+    """Return each image's verdict and the check that decided it, by ``(visit, camera)``."""
+    rows = qadb.query_dataframe(
+        "SELECT g.* FROM qa_gate g JOIN data_processing_pipe2d p ON p.processing_id = g.processing_id"
+        " WHERE p.collection_name = :c",
+        params={"c": COLLECTION},
+    )
+    return {
+        (visit, camera): (status, decider)
+        for visit, camera, status, decider in zip(
+            rows["pfs_visit_id"], rows["camera_name"], rows["qa_status"], rows["qa_decided_by"], strict=True
+        )
+    }
+
+
+class TestJudged:
+    """The calibration's check on each quartz: at the load, when judged again from qadb, and its normal values.
+
+    The frames are ``quartzFrames`` of ``conftest.py``: b1 and r1 of visits 101 to 106, quartzes that pass
+    their own checks.
+    """
+
+    VISITS = (101, 102, 103, 104, 105, 106)
+
+    def frames(self, quartzFrames, **metrics):
+        tables = quartzFrames(self.VISITS)
+        images = tables["iqQaMetrics"]
+        r1 = (images["arm"] == "r") & (images["visit"] == 106)
+        # Every image measures the calibration of Run30 but r1 of the last visit, reduced with the rebuilt one.
+        tables["fiberProfilesQaMetrics"] = pd.concat(
+            [metricRows(images[~r1]), metricRows(images[r1], REBUILT_VISIT0, REBUILT_RUN, **metrics)],
+            ignore_index=True,
+        )
+        return tables
+
+    def testTheLoadFailsAQuartzOnItsCalibration(self, StubButler, quartzFrames, qadb):
+        tables = self.frames(quartzFrames, maxWingExcess=0.197)
+        load(StubButler(tables, datasets=PACKAGES), qadb, visits=self.VISITS)
+        status = statusOf(qadb)
+        assert status[(106, "r1")] == ("FAIL", "profileWingExcess")
+        reason = qadb.query_scalar(
+            "SELECT qa_reason FROM qa_gate WHERE pfs_visit_id = 106 AND camera_name = 'r1'"
+            " AND processing_id IN (SELECT processing_id FROM data_processing_pipe2d WHERE collection_name = :c)",
+            params={"c": COLLECTION},
+        )
+        assert reason == "fiber-profile wing excess 0.197, limit 0.05"
+        # Negative control: the images reduced with the other calibration pass.
+        assert {value for key, value in status.items() if key != (106, "r1")} == {("PASS", "")}
+
+    def testJudgedAgainFromQadbAsAtTheLoad(self, StubButler, quartzFrames, qadb):
+        tables = self.frames(quartzFrames, maxWingExcess=0.03)
+        load(StubButler(tables, datasets=PACKAGES), qadb, visits=self.VISITS)
+        atLoad = statusOf(qadb)
+        assert atLoad[(106, "r1")] == ("WARN", "profileWingExcess")
+        numbers = storedNumbers(qadb, COLLECTION, [(101, 106)])
+        assert len(numbers["profiles"]) == 12 * len(METRICS)
+        qadb.commit(
+            "UPDATE qa_gate SET qa_status = 'PASS', qa_decided_by = '' WHERE processing_id IN"
+            " (SELECT processing_id FROM data_processing_pipe2d WHERE collection_name = :c)",
+            params={"c": COLLECTION},
+        )
+        judgeStored(qadb, COLLECTION, 101, 106, log=lambda _: None, now=lambda: NOW)
+        assert statusOf(qadb) == atLoad
+
+    def testTheWidthsNormalValueIsMadeAndJudges(self, StubButler, quartzFrames, qadb):
+        """Visits 101 to 105 are the calibration frames: the width they store is the normal value from 106 on."""
+        tables = self.frames(quartzFrames, medProfileFwhm=3.05 * 1.05)
+        load(StubButler(tables, datasets=PACKAGES), qadb, visits=self.VISITS)
+        assert statusOf(qadb)[(106, "r1")] == ("PASS", "")  # no normal value yet: the width judges nothing
+        _, stored, _ = makeValues(
+            qadb, COLLECTION, [(101, 105)], store=True, acceptedBy="test", log=lambda _: None, now=lambda: NOW
+        )
+        made = stored.set_index(["metric", "camera", "frameType", "selector"])
+        assert made.loc[("medProfileFwhm", "r1", "quartz", ""), "value"] == pytest.approx(3.05)
+        assert made.loc[("medProfileFwhm", "b1", "quartz", ""), "count"] == 5
+        status = statusOf(qadb)
+        assert status[(106, "r1")] == ("FAIL", "profileWidth")
+        # Negative control: b1 of the same visit, reduced with the calibration the values were made on, passes.
+        assert status[(106, "b1")] == ("PASS", "")
+
+    def testACalibrationBeyondFailStillGivesItsQuartzesNormalValues(self, StubButler, quartzFrames, qadb):
+        """The check judges the calibration: a quartz it fails is no worse a frame for the trace width's value."""
+        tables = quartzFrames(self.VISITS)
+        images = tables["iqQaMetrics"]
+        tables["fiberProfilesQaMetrics"] = metricRows(images, maxWingExcess=0.197)
+        messages = []
+        load(StubButler(tables, datasets=PACKAGES), qadb, visits=self.VISITS)
+        assert {decider for _, decider in statusOf(qadb).values()} == {"profileWingExcess"}
+        compared, _, _ = makeValues(qadb, COLLECTION, [(101, 105)], log=messages.append)
+        made = compared.set_index(["metric", "camera", "frameType", "selector"])
+        assert made.loc[("medFwhm", "b1", "quartz", ""), "count"] == 5
+        assert not any("left out of the normal values" in message for message in messages)

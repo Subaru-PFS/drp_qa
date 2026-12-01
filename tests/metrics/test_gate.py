@@ -732,3 +732,116 @@ class TestSlitOffsetInvariance:
             "maxSpatialOffsetDelta", 0.5, description="SlitOffset", reference="slit", statusType="ALL"
         )
         assert gate(lines=frame(line)).iloc[0]["qaStatus"] == "UNKNOWN"
+
+
+def profileRow(metric, value, **keys):
+    """Return one ``fiberProfilesQaMetrics`` row: a metric of the calibration a quartz image is reduced with."""
+    row = {
+        "visit": VISIT,
+        "arm": "r",
+        "spectrograph": 1,
+        "calibVisit0": 153013,
+        "calibRun": "PFS/calib/run31/fiberProfiles",
+        "metric": metric,
+        "value": value,
+    }
+    return row | keys
+
+
+class TestFiberProfiles:
+    """The ``fiberProfiles`` calibration in force, judged on each quartz that is reduced with it."""
+
+    def quartz(self, **keys):
+        return frame(iqRow(obsType="trace", seqType="scienceTrace", seqName="Trace", **keys))
+
+    @pytest.mark.parametrize(
+        "excess, status",
+        [(0.004, "PASS"), (0.0099, "PASS"), (0.01, "WARN"), (0.047, "WARN"), (0.05, "FAIL"), (0.197, "FAIL")],
+    )
+    def testWingExcessIsAFixedCheck(self, excess, status):
+        row = verdict(iq=self.quartz(), profiles=frame(profileRow("maxWingExcess", excess)))
+        assert (row["frameType"], row["qaStatus"]) == ("quartz", status)
+        assert row["qaDecidedBy"] == ("" if status == "PASS" else "profileWingExcess")
+
+    def testTheReasonNamesTheValueAndTheLimit(self):
+        row = verdict(iq=self.quartz(), profiles=frame(profileRow("maxWingExcess", 0.1969)))
+        assert row["qaReason"] == "fiber-profile wing excess 0.197, limit 0.05"
+
+    def testAQuartzLitThroughTheEngineeringFibersIsJudgedToo(self):
+        """The calibration is the same however the quartz is lit."""
+        row = verdict(iq=self.quartz(illumination="iis"), profiles=frame(profileRow("maxWingExcess", 0.0844)))
+        assert (row["frameType"], row["qaStatus"], row["qaDecidedBy"]) == (
+            "iisQuartz",
+            "FAIL",
+            "profileWingExcess",
+        )
+
+    def testOnlyAQuartzIsJudgedOnIt(self):
+        """``drpQa.py calib profiles`` measures on any visit: an arc so measured is not judged on the calibration."""
+        profiles = frame(profileRow("maxWingExcess", 0.1969))
+        arc = verdict(iq=frame(iqRow(seqType="scienceArc")), profiles=profiles)
+        assert arc["frameType"] == "arc" and arc["qaDecidedBy"] == "" and arc["qaStatus"] != "FAIL"
+        # Negative control: the same number on a quartz fails it.
+        assert verdict(iq=self.quartz(), profiles=profiles)["qaStatus"] == "FAIL"
+
+    def testTheTableGivesNoImageOfItsOwn(self):
+        """What the frame is comes from ``iqQaMetrics``: without its row there is nothing to judge, and no row."""
+        profiles = frame(profileRow("maxWingExcess", 0.1969))
+        assert gate(profiles=profiles).empty
+        assert measurements(profiles=profiles).empty
+        other = gate(iq=self.quartz(spectrograph=2), profiles=profiles)
+        assert len(other) == 1 and other["spectrograph"].item() == 2 and other["qaDecidedBy"].item() == ""
+
+    def testTheOtherMetricsAreNotJudged(self):
+        profiles = frame(
+            profileRow("maxWingExcessReplaced", 0.09),
+            profileRow("medWingFrac", 0.08),
+            profileRow("nReplaced", 21.0),
+        )
+        assert measurements(iq=self.quartz(), profiles=profiles).empty
+
+    @pytest.mark.parametrize("width, status", [(3.05, "PASS"), (3.111, "WARN"), (3.172, "FAIL")])
+    def testWidthIsJudgedAgainstTheCamerasNormalValue(self, width, status):
+        normal = frame(normalRow("medProfileFwhm", "r1", "quartz", "", 3.05))
+        row = verdict(
+            iq=self.quartz(), profiles=frame(profileRow("medProfileFwhm", width)), normalValues=normal
+        )
+        assert row["qaStatus"] == status and row["qaDecidedBy"] == (
+            "" if status == "PASS" else "profileWidth"
+        )
+        if status == "FAIL":
+            assert row["qaReason"] == (
+                "fiber-profile width 3.172 px is +4.0 % from normal 3.050 px, limit +4 %"
+            )
+
+    def testWidthWithoutANormalValueIsNotJudged(self):
+        profiles = frame(profileRow("medProfileFwhm", 3.9))
+        row = verdict(iq=self.quartz(), profiles=profiles)
+        assert row["qaStatus"] == "UNKNOWN" and row["qaReason"] == "no normal value"
+        # Another camera's value does not judge it, nor one of too few frames.
+        for normal in (
+            normalRow("medProfileFwhm", "r2", "quartz", "", 3.05),
+            normalRow("medProfileFwhm", "r1", "quartz", "", 3.05, count=MIN_NORMAL_FRAMES - 1),
+        ):
+            assert (
+                verdict(iq=self.quartz(), profiles=profiles, normalValues=frame(normal))["qaStatus"]
+                == "UNKNOWN"
+            )
+
+    def testANarrowerCalibrationPasses(self):
+        """The width is judged in its bad direction, as the trace width is."""
+        normal = frame(normalRow("medProfileFwhm", "r1", "quartz", "", 3.226))
+        row = verdict(
+            iq=self.quartz(), profiles=frame(profileRow("medProfileFwhm", 3.069)), normalValues=normal
+        )
+        assert row["qaStatus"] == "PASS"
+
+    def testTheImageTakesItsWorstCheck(self):
+        """A quartz that passes its own checks fails on the calibration, and says so beside any warning."""
+        normal = frame(normalRow("medProfileFwhm", "r1", "quartz", "", 3.0))
+        profiles = frame(profileRow("maxWingExcess", 0.2), profileRow("medProfileFwhm", 3.07))
+        row = verdict(iq=self.quartz(), profiles=profiles, normalValues=normal)
+        assert (row["qaStatus"], row["qaDecidedBy"]) == ("FAIL", "profileWingExcess")
+        assert (
+            "fiber-profile wing excess 0.200" in row["qaReason"] and "fiber-profile width" in row["qaReason"]
+        )

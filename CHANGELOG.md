@@ -21,9 +21,24 @@ made, and earlier sections to the weekly tag alone.
   `qadb.reader.readFiberProfiles` and `readProfileFibers` read them back. Needs the `spt_qa_database` revision
   `26b384a2aeac`. A redo's measure pass runs the task too (`comparison.reduction.MEASURE_LABELS`), and the
   task's files count towards `drpQaVersion` again.
+- **Two checks judge the `fiberProfiles` calibration in force, on each quartz** (PIPE2D-2039) —
+  `profileWingExcess`, fixed: the measured profile with the most wing light above its slit neighbors
+  (`maxWingExcess`), WARN at 0.01 and FAIL at 0.05. Of the 16 detectors of the Run25 to Run30 calibrations 8 or 9
+  read over 0.01 and at most one over 0.05; of Run31's, 7 read over 0.05 (6 of Run24's). `profileWidth`, relative:
+  the median profile width (`medProfileFwhm`) against the camera's normal value, WARN at +2 % and FAIL at +4 %; a
+  camera's moved by 1.3 % at most between the Run25 to Run31 calibrations. Both apply to a quartz however it is
+  lit, and judge the calibration: every quartz reduced with it carries the same verdict of them until the
+  calibration is rebuilt, so a visit's verdict on a quartz can now be a `WARN` or `FAIL` of the calibration.
+  `gate`, `measurements`, `normalValues.candidates` and `qadb.judge.storedNumbers` take the calibration's
+  metrics (`profiles`); `drpQa.py values` makes the width's normal values, and does not leave a quartz out of the
+  others because its calibration fails. The Run31 fault is in `tests/metrics/test_knownFaults.py`, on the stored
+  metrics of the Run30 and Run31 calibrations. `EXCLUSIONS` names the calibration's other statistics.
+  `drpQa.py judge` and `values` need the `spt_qa_database` revision too.
 
 ### Changed
 
+- **`metrics.fiberProfiles.WING_EXCESS_LIMIT` is the WARN of `profileWingExcess`** (PIPE2D-2039) — read from the
+  registry, which holds every limit; its value is unchanged.
 - **`plotWingExcess` names the fibers under the limit in its legend** (PIPE2D-2039) — the small gray points had no
   entry. Its title and axis label, and `drpQa.py calib profiles`' figure title, read "neighboring".
 

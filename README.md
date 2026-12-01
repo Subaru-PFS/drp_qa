@@ -15,7 +15,7 @@ QA is four steps:
 1. **Tasks measure.** `imageQualityQa`, `dmLineResiduals` and `twilightFluxQa` write numbers per image
    (visit × detector) to the Butler: widths, offsets, scatter, line counts, sky-line residuals. No task holds a
    limit or gives a verdict.
-2. **One file holds the limits.** `pfs.drp.qa.metrics.registry.CHECKS` holds 13 checks, each a WARN and a FAIL
+2. **One file holds the limits.** `pfs.drp.qa.metrics.registry.CHECKS` holds 16 checks, each a WARN and a FAIL
    limit and the frame types it applies to. Nothing else in the package holds a limit.
 3. **One table holds each camera's normal values.** qadb's `qa_normal_value`, made once per run from the run's
    calibration frames (see [Normal values](#normal-values)).
@@ -42,7 +42,7 @@ measured. A relative check has its limits in per cent from the camera's normal v
 or species, in the metric's bad direction; without a normal value it gives no verdict. A value at a limit has
 crossed it.
 
-The 13 checks, as `CHECKS` holds them:
+The 16 checks, as `CHECKS` holds them:
 
 | Check | Judges | Metric | Frames | Arms | WARN | FAIL | Compared with |
 |---|---|---|---|---|---|---|---|
@@ -54,6 +54,8 @@ The 13 checks, as `CHECKS` holds them:
 | `twilightLevel` | twilight level offset | `twilightLevelOffset` | twilights | b, r, m | 2 % | 3 % | fixed limit |
 | `twilightScatter` | twilight residual scatter | `twilightResidRms` | twilights | b, r, m | 1.5 % | 2.5 % | fixed limit |
 | `twilightPatch` | twilight patch | `twilightPatch` | twilights | b, r, m | 2.5 % | 4 % | fixed limit |
+| `profileWingExcess` | wing light of the fiber profiles in use | `maxWingExcess` | quartz, engineering-fiber quartz | all | 0.01 | 0.05 | fixed limit |
+| `profileWidth` | width of the fiber profiles in use | `medProfileFwhm` | quartz, engineering-fiber quartz | all | +2 % | +4 % | normal value per camera |
 | `width` | line and trace width | `medFwhm` | arcs, quartz, engineering-fiber arcs and quartz | all | +3 % | +5 % | normal value per camera and lamp |
 | `scatterX` | line scatter in x | `robustRmsDeltaX` | arcs, quartz | all | +20 % | +50 % | normal value per camera and species |
 | `scatterY` | line scatter in y | `robustRmsDeltaY` | arcs | all | +50 % | +150 % | normal value per camera and species |
@@ -101,6 +103,13 @@ What each check reads (`gate.measurements`):
 - `width`, `linesPerFiberArc`, `linesPerFiberQuartz`, `traceCentreOffset`: `iqQaMetrics` columns.
 - `twilightLevel`, `twilightScatter`, `twilightPatch`: the twilight metrics, each exposure measured against the
   other exposures of its sequence (see [Twilights](#twilights)).
+- `profileWingExcess`, `profileWidth`: `fiberProfilesQaMetrics`, the `fiberProfiles` calibration the quartz is
+  reduced with: the measured profile with the most wing light above its slit neighbors (`maxWingExcess`), and
+  the median width of the measured profiles (`medProfileFwhm`). They judge the calibration, not the frame: every
+  quartz that uses it has the same verdict of them, until the calibration is rebuilt. WARN of the first is the
+  limit `drpQa.py calib profiles` lists a fiber by; its FAIL lies between the highest detector of the Run25 to
+  Run30 calibrations (0.047) and the lowest detector of the Run31 fault (0.056). Only a quartz with an
+  `iqQaMetrics` row, which says what the frame is, is judged on them.
 
 Only `iqQaMetrics` records a frame's illumination. An arc or quartz with line residuals and no `iqQaMetrics` row
 is not judged on them.
@@ -125,9 +134,11 @@ but not judged, each with its reason:
 - Flagged-line rate (`pctFlagged`). It is a property of the line list and the fit's flags, not of the frame.
 - Saturation (`nSaturatedLines`, `pctSaturatedPixels`) and line flux. Stored for cross-visit comparison; no limit
   has been set.
-- The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). Measured on each quartz, of the
-  calibration in force, and loaded into qadb; and before a calibration is certified, listed for the person
-  certifying it (`drpQa.py calib profiles`, by `metrics.fiberProfiles.WING_EXCESS_LIMIT`). No check reads them.
+- The other statistics of the `fiberProfiles` calibration (`fiberProfilesQa`): its median wing fraction and
+  swath-to-swath variation, its counts of copies, placeholders and missing or unmeasured profiles, the wing light
+  of the copies, and the largest width difference and lowest value of a profile. Stored for the dashboard and for
+  comparison across runs; no limit has been set. A copy's wing light is its donors', which the check on the
+  measured profiles judges. `drpQa.py calib profiles` lists the fibers for the person certifying a calibration.
 - The noise a master bias or dark adds to every exposure (`metrics.masterNoise`). Measured before a master is
   certified and listed for the person certifying it (`drpQa.py calib masters`): per master, not stored per image
   or loaded into qadb.

@@ -48,6 +48,8 @@ PAIRS = {
     "twilightLevel": (FIXED, 2.0, 3.0),
     "twilightScatter": (FIXED, 1.5, 2.5),
     "twilightPatch": (FIXED, 2.5, 4.0),
+    "profileWingExcess": (FIXED, 0.01, 0.05),
+    "profileWidth": (RELATIVE, 2.0, 4.0),
     "width": (RELATIVE, 3.0, 5.0),
     "scatterX": (RELATIVE, 20.0, 50.0),
     "scatterY": (RELATIVE, 50.0, 150.0),
@@ -56,9 +58,19 @@ PAIRS = {
 }
 
 
-def testFourteenPairs():
+def testSixteenPairs():
     assert {name: (check.kind, check.warn, check.fail) for name, check in CHECKS.items()} == PAIRS
-    assert len(CHECKS) == 14
+    assert len(CHECKS) == 16
+
+
+def testTheCalibrationReportListsByTheWingExcessWarn():
+    """The limit ``drpQa.py calib profiles`` lists a fiber by is the check's WARN: one number, in the registry."""
+    from pfs.drp.qa.metrics.fiberProfiles import WING_EXCESS_LIMIT
+
+    assert WING_EXCESS_LIMIT == CHECKS["profileWingExcess"].warn == 0.01
+    # The calibration is judged on every quartz, however it is lit; its width per camera.
+    assert CHECKS["profileWingExcess"].frames == CHECKS["profileWidth"].frames == ("quartz", "iisQuartz")
+    assert CHECKS["profileWidth"].by == ("camera",)
 
 
 def testChecksAreWellFormed():

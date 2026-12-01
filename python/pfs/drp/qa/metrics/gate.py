@@ -6,7 +6,7 @@ table of each camera's normal values (`pfs.drp.qa.metrics.normalValues`), and
 returns ``PASS``, ``WARN``, ``FAIL`` or ``UNKNOWN`` per image. An image takes
 its worst check; one with no check judged is ``UNKNOWN``, never ``PASS``.
 
-The numbers come as up to three tables, as the Butler or qadb holds them:
+The numbers come as up to four tables, as the Butler or qadb holds them:
 
 ``iq``
     ``iqQaMetrics``: one row per image, with ``seqType``, ``seqName``,
@@ -20,6 +20,9 @@ The numbers come as up to three tables, as the Butler or qadb holds them:
 ``twilight``
     The twilight metrics (`pfs.drp.qa.metrics.twilight.sequenceConsistency`):
     one row per image of a twilight sequence.
+``profiles``
+    ``fiberProfilesQaMetrics``: one row per quartz image and metric of the
+    ``fiberProfiles`` calibration the image is reduced with.
 
 `measurements` says which numbers each check reads, as one row per image,
 check and number. `judge` gives each a verdict, and `gate` the image's.
@@ -39,6 +42,11 @@ What each check reads:
 - ``width``, ``linesPerFiberArc``, ``linesPerFiberQuartz`` and
   ``traceCentreOffset``: ``iqQaMetrics`` columns.
 - the three twilight checks: the twilight metrics' columns.
+- ``profileWingExcess`` and ``profileWidth``: the calibration's
+  ``maxWingExcess`` and ``medProfileFwhm`` of ``fiberProfilesQaMetrics``, on a
+  quartz with an ``iqQaMetrics`` row, which says what the frame is. They judge
+  the calibration, so every quartz that uses it has the same verdict of them.
+  The table gives no image of its own: an image only it holds has no verdict.
 
 On a visit read with the m arm, the b arm's standing x offset and the n arm's
 y offset (`pfs.drp.qa.metrics.registry.M_ARM_OFFSETS` rows of the normal
@@ -321,8 +329,39 @@ def _twilightRows(twilight: pd.DataFrame) -> list[pd.DataFrame]:
     return frames
 
 
+def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.DataFrame]:
+    """Return the measurements ``fiberProfilesQaMetrics`` gives: the calibration's wing light and width."""
+    if iq is None or not len(iq):
+        return []
+    keys = list(IMAGE_KEYS)
+    # The table holds the calibration's numbers, not the frame's: iqQaMetrics says what the frame is.
+    known = pd.DataFrame(
+        {
+            "visit": iq["visit"].astype("int64").to_numpy(),
+            "arm": iq["arm"].astype(str).to_numpy(),
+            "spectrograph": iq["spectrograph"].astype("int64").to_numpy(),
+            "frameType": _frameTypes(iq),
+        }
+    ).drop_duplicates(keys)
+    rows = profiles.reset_index(drop=True)
+    rows = rows.assign(
+        visit=rows["visit"].astype("int64"),
+        arm=rows["arm"].astype(str),
+        spectrograph=rows["spectrograph"].astype("int64"),
+    ).merge(known, on=keys, how="inner")
+    frames = []
+    for check in ("profileWingExcess", "profileWidth"):
+        (name,) = CHECKS[check].metrics
+        measured = rows[rows["metric"] == name]
+        frames.append(_rows(measured, check, name, "", "", measured["value"]))
+    return frames
+
+
 def measurements(
-    iq: pd.DataFrame | None = None, lines: pd.DataFrame | None = None, twilight: pd.DataFrame | None = None
+    iq: pd.DataFrame | None = None,
+    lines: pd.DataFrame | None = None,
+    twilight: pd.DataFrame | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Return the numbers each check reads: one row per image, check and number.
 
@@ -334,6 +373,8 @@ def measurements(
         ``dmLineResidualMetrics`` rows (`longLines` of a wide table).
     twilight : `pandas.DataFrame`, optional
         Twilight metrics rows.
+    profiles : `pandas.DataFrame`, optional
+        ``fiberProfilesQaMetrics`` rows.
 
     Returns
     -------
@@ -352,6 +393,8 @@ def measurements(
         frames += _lineRows(lines, iq)
     if twilight is not None and len(twilight):
         frames += _twilightRows(twilight)
+    if profiles is not None and len(profiles):
+        frames += _profileRows(profiles, iq)
     result = pd.concat([frame for frame in frames if len(frame)] or [_empty()], ignore_index=True)
     return result[~np.isnan(result["value"])].reset_index(drop=True)
 
@@ -534,12 +577,13 @@ def gate(
     lines: pd.DataFrame | None = None,
     twilight: pd.DataFrame | None = None,
     normalValues: pd.DataFrame | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Give each image a verdict, the check that decided it, and why.
 
     Parameters
     ----------
-    iq, lines, twilight : `pandas.DataFrame`, optional
+    iq, lines, twilight, profiles : `pandas.DataFrame`, optional
         The numbers; see `measurements`.
     normalValues : `pandas.DataFrame`, optional
         The normal values of the images' collection; see `judge`.
@@ -547,7 +591,7 @@ def gate(
     Returns
     -------
     `pandas.DataFrame`
-        One row per image of any table, sorted, with `VERDICT_COLUMNS`:
+        One row per image of ``iq``, ``lines`` or ``twilight``, sorted, with `VERDICT_COLUMNS`:
 
         ``frameType``
             The image's frame type, `None` when it has none.
@@ -587,7 +631,7 @@ def gate(
         .astype({"visit": "int64", "spectrograph": "int64"})
     )
 
-    judged = judge(measurements(iq, lines, twilight), normalValues)
+    judged = judge(measurements(iq, lines, twilight, profiles), normalValues)
     verdicts = judged[judged["status"] != ""]
     rank = verdicts["status"].map(STATUS_ORDER.index)
     verdicts = verdicts.assign(_rank=rank)

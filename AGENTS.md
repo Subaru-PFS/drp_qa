@@ -115,7 +115,7 @@ the pipeline/config glue to run them.
 - **Metrics (`python/pfs/drp/qa/metrics/`)** — stack-free: the limits, the judging, and the
   measurements that need no Butler.
   - `registry` declares each metric once (`METRIC_SPECS`: direction, units, reference) and holds
-    every limit: `CHECKS`, 14 checks with a WARN and a FAIL each and the frame types they apply to,
+    every limit: `CHECKS`, 16 checks with a WARN and a FAIL each and the frame types they apply to,
     and `EXCLUSIONS`, what is measured but not judged, with the reason. Nothing else in the package
     holds a limit. It also says what a frame is, and nothing else does: `SEQUENCE_TYPES` gives each
     IIC sequence type (`seqType`, `W_SEQTYP` as the tasks store it) its frame type, `frameType` adds
@@ -136,7 +136,10 @@ the pipeline/config glue to run them.
     another calibration (`compareFibers`), and the profiles drp_stella replaced with the mean of two to four
     neighbours' (`findReplaced`), which are left out of that reference. Tested in `tests/fiberProfiles/`, on
     synthetic profiles and on the Run30 and Run31 calibrations of r4 (`data/makeProfileFixtures.py`).
-    `WING_EXCESS_LIMIT` and `PROFILE_MINIMUM_LIMIT` are the run-level listing limits of `drpQa.py calib profiles`
+    The gate judges a detector's worst measured profile (`maxWingExcess`) and its median width
+    (`medProfileFwhm`) on each quartz (`profileWingExcess`, `profileWidth`); the other metrics are in `EXCLUSIONS`.
+    `WING_EXCESS_LIMIT` (the WARN of `profileWingExcess`, read from the registry) and `PROFILE_MINIMUM_LIMIT`
+    are the run-level listing limits of `drpQa.py calib profiles`
     (`comparison/calibProfiles.py`, `calibProfilesCli.py`), which measures candidate calibrations before one
     is certified and reports what to do, the fibers over the limit (a row per fiber, an arm per column) and
     the detectors, against the calibration in force, with `plotting/fiberProfiles.py`'s figure.
@@ -551,13 +554,13 @@ drpQa.py load / pfs.drp.qa.qadb.loader.loadCollection   (after pipetask, not a t
              for a twilight visit, the opdb's visit_set and iic_sequence(_status), and once the
              sequence is complete the twilightFiberFlux of its visits;
              qa_normal_value (the collection's normal values)
-    → pfs.drp.qa.metrics.gate.gate: one verdict per image
+    → pfs.drp.qa.metrics.gate.gate: one verdict per image (a quartz also on its fiberProfiles calibration)
     → writes to qadb: image_quality_qa(_species), dm_line_residual_qa(_metric), twilight_qa,
              detector_health_qa, fiber_profiles_qa (per image), fiber_profiles_qa_fiber (per calibration),
              data_processing_pipe2d, pfs_visit, qa_gate (idempotent upserts)
 
 drpQa.py values / pfs.drp.qa.qadb.judge.makeValues   (qadb only: no Butler, no stack)
-    ← reads: the numbers of the run's calibration visits, qa_normal_value
+    ← reads: the numbers of the run's calibration visits (fiber_profiles_qa among them), qa_normal_value
     → writes, with --accept: qa_normal_value, then qa_gate for every frame the values cover
 
 drpQa.py judge / pfs.drp.qa.qadb.judge.judgeStored   (qadb only)

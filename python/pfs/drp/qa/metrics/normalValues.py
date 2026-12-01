@@ -99,7 +99,10 @@ def _relativeChecks() -> dict[tuple[str, str], str]:
 
 
 def candidates(
-    iq: pd.DataFrame | None = None, lines: pd.DataFrame | None = None, exclude: pd.DataFrame | None = None
+    iq: pd.DataFrame | None = None,
+    lines: pd.DataFrame | None = None,
+    exclude: pd.DataFrame | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Make candidate normal values from calibration frames' numbers.
 
@@ -111,6 +114,9 @@ def candidates(
     exclude : `pandas.DataFrame`, optional
         Images (``visit``, ``arm``, ``spectrograph``) to leave out: those
         that failed a fixed check.
+    profiles : `pandas.DataFrame`, optional
+        ``fiberProfilesQaMetrics`` rows of those frames: the width of the
+        ``fiberProfiles`` calibration they are reduced with.
 
     Returns
     -------
@@ -123,7 +129,7 @@ def candidates(
         (`pfs.drp.qa.metrics.registry.M_ARM_OFFSETS`) have an empty frame
         type, and count the visits of the mode with fewer.
     """
-    measured = measurements(iq, lines)
+    measured = measurements(iq, lines, profiles=profiles)
     if exclude is not None and len(exclude):
         keys = list(IMAGE_KEYS)
         dropped = exclude[keys].astype({"visit": "int64", "spectrograph": "int64"}).drop_duplicates()

@@ -4,7 +4,7 @@ A `MetricSpec` says what a measured number is: its units, direction, the
 reference it is measured against and how to phrase it. A `Check` is a rule
 that turns numbers into a verdict: the frames it applies to, a WARN and a FAIL
 limit, and whether the limits are fixed or a percentage from the camera's
-normal value. `CHECKS` holds every rule there is, 14 of them; nothing else in
+normal value. `CHECKS` holds every rule there is, 16 of them; nothing else in
 the package holds a limit. `pfs.drp.qa.metrics.gate` reads them to judge and
 `pfs.drp.qa.metrics.normalValues` to make the normal values, so the two cannot
 disagree on what a check covers.
@@ -555,6 +555,10 @@ _LINE_FLUX = (
 _NORMAL = (
     " Judged against the camera's normal value for the frame type: cameras differ by more than the tolerance."
 )
+_PROFILES = (
+    "The fiberProfiles calibration the image is reduced with, measured by itself: every exposure of the run is "
+    "extracted with its profiles, so the number is the calibration's, the same on every quartz that uses it."
+)
 _SLIT = (
     "The visit's own slit offsets against the calibration's. Normal reduction leaves them untouched "
     "(adjustDetectorMap.doSlitOffsets=False), so a change means they were refit, or the visit was reduced "
@@ -723,14 +727,41 @@ METRIC_SPECS = {
             unitSuffix=" px",
         ),
         MetricSpec("nSlitOffsetChanged", units="fibers", reference=_SLIT, valueFormat=".0f"),
+        # The fiberProfiles calibration in force (pfs.drp.qa.metrics.fiberProfiles), per detector.
+        MetricSpec(
+            "maxWingExcess",
+            units="of the profile's light",
+            reference=_PROFILES
+            + " Each measured profile's wing fraction is set against the median of the measured fibers beside it "
+            "on the slit; this is the largest.",
+            label="fiber-profile wing excess",
+            valueFormat=".3f",
+        ),
+        MetricSpec(
+            "medProfileFwhm",
+            units="pixels",
+            reference=_PROFILES + " The median width at half maximum of the measured profiles." + _NORMAL,
+            label="fiber-profile width",
+            valueFormat=".3f",
+            unitSuffix=" px",
+        ),
+        MetricSpec(
+            "medWingFrac",
+            units="of the profile's light",
+            reference=_PROFILES
+            + " The median, over the measured profiles, of the light 4 px or more from the center.",
+            label="fiber-profile wing fraction",
+            valueFormat=".4f",
+        ),
     )
 }
 
 _SKY = (SCIENCE, ALLSKY)
 _LAMP = (ARC, QUARTZ)
 _ALL_LAMP = (ARC, QUARTZ, IIS_ARC, IIS_QUARTZ)
+_ANY_QUARTZ = (QUARTZ, IIS_QUARTZ)
 
-#: Every rule, by name: the 14 pairs of limits. `pfs.drp.qa.metrics.gate` says which rows of which table each
+#: Every rule, by name: the 16 pairs of limits. `pfs.drp.qa.metrics.gate` says which rows of which table each
 #: reads.
 CHECKS = {
     check.name: check
@@ -789,6 +820,18 @@ CHECKS = {
             warn=0.02,
             fail=0.10,
         ),
+        # The fiberProfiles calibration in force, judged on each quartz: the measured profile with the most wing
+        # light above its slit neighbors. WARN is the limit the calibration report lists a fiber by; FAIL lies
+        # between the highest of the Run25 to Run30 calibrations (0.047) and the lowest detector of the Run31
+        # fault (0.056).
+        Check(
+            "profileWingExcess",
+            "wing light of the fiber profiles in use",
+            ("maxWingExcess",),
+            _ANY_QUARTZ,
+            warn=0.01,
+            fail=0.05,
+        ),
         # Twilights: each exposure against the sequence's others.
         Check(
             "twilightLevel",
@@ -827,6 +870,18 @@ CHECKS = {
             fail=5.0,
             kind=RELATIVE,
             by=("camera", "lamp"),
+        ),
+        # The calibration's median profile width: a camera's moved by 1.3 % at most between the Run25 to Run31
+        # calibrations, and by 5 % (m1) from Run24's.
+        Check(
+            "profileWidth",
+            "width of the fiber profiles in use",
+            ("medProfileFwhm",),
+            _ANY_QUARTZ,
+            warn=2.0,
+            fail=4.0,
+            kind=RELATIVE,
+            by=("camera",),
         ),
         Check(
             "scatterX",
@@ -913,10 +968,12 @@ EXCLUSIONS = (
         "Stored for cross-visit comparison; no limit has been set.",
     ),
     (
-        "The statistics of the fiberProfiles calibration (fiberProfilesQa)",
-        "Measured on each quartz, of the calibration in force, and loaded into qadb; and before a calibration is "
-        "certified, listed for the person certifying it (drpQa.py calib profiles, by "
-        "metrics.fiberProfiles.WING_EXCESS_LIMIT). No check reads them.",
+        "The other statistics of the fiberProfiles calibration (fiberProfilesQa): its median wing fraction and "
+        "swath-to-swath variation, its counts of copies, placeholders and missing or unmeasured profiles, the wing "
+        "light of the copies, and the largest width difference and lowest value of a profile",
+        "Stored for the dashboard and for comparison across runs; no limit has been set. A copy's wing light is its "
+        "donors', which the check on the measured profiles judges. drpQa.py calib profiles lists the fibers for the "
+        "person certifying a calibration.",
     ),
     (
         "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",

@@ -11,6 +11,9 @@ The normal values are made here as a run's are (`pfs.drp.qa.metrics.normalValues
 
 Run27's frames fall between: they are judged by Run25's values, as a run is judged by
 the previous one's until its own are accepted.
+
+The ``fiberProfiles`` calibrations of Run30 and Run31 have a table of their own
+(``data/makeProfileMetricsFixture.py``), judged in `TestFiberProfiles`.
 """
 
 from pathlib import Path
@@ -247,3 +250,101 @@ def testEveryImageHasOneVerdict(numbers, verdicts):
     images = pd.concat([iq[keys], lines[keys], twilight[keys]]).drop_duplicates()
     assert len(verdicts) == len(images) and not verdicts.duplicated(keys).any()
     assert set(verdicts["qaStatus"]) == {"PASS", "WARN", "FAIL", "UNKNOWN"}
+
+
+class TestFiberProfiles:
+    """The Run31 ``fiberProfiles`` calibration, some of whose profiles carry a neighbor's light, and Run30's.
+
+    Both were measured on quartz 150321 (b, r and n) and on 150146, an exposure of a ``fiberProfiles``
+    sequence (m). The frames' sequence types are the opdb's.
+    """
+
+    #: The detectors of the quartz whose worst measured profile is beyond FAIL in the Run31 calibration.
+    FAULTY = frozenset({"b4", "n3", "n4", "r3", "r4"})
+
+    @pytest.fixture(scope="class")
+    def profiles(self):
+        return pd.read_parquet(DATA / "fiberProfilesQaMetrics-run30-run31.parquet")
+
+    @pytest.fixture(scope="class")
+    def frames(self, profiles):
+        """Return the ``iqQaMetrics`` rows that say what the two visits are."""
+        images = profiles[["visit", "arm", "spectrograph"]].drop_duplicates().reset_index(drop=True)
+        kinds = {
+            150321: ("scienceTrace", "Trace", "trace"),
+            150146: ("fiberProfiles", "allHidden", "unknown"),
+        }
+        kind = pd.DataFrame(
+            [kinds[visit] for visit in images["visit"]], columns=["seqType", "seqName", "obsType"]
+        )
+        return pd.concat([images, kind], axis=1).assign(illumination="full")
+
+    def verdicts(self, profiles, frames, calibration, normalValues=None):
+        measured = profiles[profiles["calibration"] == calibration]
+        result = gate(iq=frames, profiles=measured, normalValues=normalValues)
+        return result.assign(camera=result["arm"] + result["spectrograph"].astype(str)).set_index("camera")
+
+    def testRun31sFaultFailsTheQuartz(self, profiles, frames):
+        verdicts = self.verdicts(profiles, frames, "run31")
+        quartz = verdicts[verdicts["frameType"] == "quartz"]
+        assert len(quartz) == 12
+        failed = quartz[quartz["qaStatus"] == "FAIL"]
+        assert set(failed.index) == self.FAULTY and set(failed["qaDecidedBy"]) == {"profileWingExcess"}
+        assert failed.loc["r4", "qaReason"] == "fiber-profile wing excess 0.197, limit 0.05"
+        # The detectors with a profile over the listing limit and under FAIL warn; the rest pass on it.
+        warned = quartz[quartz["qaDecidedBy"].eq("profileWingExcess") & quartz["qaStatus"].eq("WARN")]
+        assert set(warned.index) == {"n2", "r1"}
+        assert set(quartz.index) - self.FAULTY - set(warned.index) == {"b1", "b2", "b3", "n1", "r2"}
+
+    def testRun30sCalibrationDoesNotFail(self, profiles, frames):
+        """Negative control: the calibration in force before has detectors over the listing limit, none beyond FAIL."""
+        verdicts = self.verdicts(profiles, frames, "run30")
+        quartz = verdicts[verdicts["frameType"] == "quartz"]
+        assert not (quartz["qaStatus"] == "FAIL").any()
+        warned = quartz[quartz["qaDecidedBy"] == "profileWingExcess"]
+        assert set(warned.index) == {"b4", "n2", "n3", "n4", "r1", "r2"} and set(warned["qaStatus"]) == {
+            "WARN"
+        }
+
+    def testAFrameThatIsNotAQuartzIsNotJudgedOnIt(self, profiles, frames):
+        """The m arm's calibration was measured on a ``fiberProfiles`` exposure: m3 and m4 are faulty, and unjudged."""
+        measured = profiles[(profiles["calibration"] == "run31") & (profiles["metric"] == "maxWingExcess")]
+        worst = measured.assign(camera=measured["arm"] + measured["spectrograph"].astype(str))
+        assert worst.set_index("camera").loc[["m3", "m4"], "value"].min() > 0.15
+        verdicts = self.verdicts(profiles, frames, "run31")
+        m = verdicts[verdicts["arm"] == "m"]
+        assert len(m) == 4 and set(m["frameType"]) == {"fiberProfile"} and set(m["qaStatus"]) == {"UNKNOWN"}
+
+    def testTheWidthOfRun31sCalibrationIsRun30s(self, profiles, frames):
+        """Run30's widths as the normal values: no camera's Run31 width is 2 % from them, and a 5 % step fails."""
+        widths = profiles[(profiles["calibration"] == "run30") & (profiles["metric"] == "medProfileFwhm")]
+        widths = widths[widths["visit"] == 150321]
+        normal = pd.DataFrame(
+            {
+                "metric": "medProfileFwhm",
+                "camera": widths["arm"] + widths["spectrograph"].astype(str),
+                "frameType": "quartz",
+                "selector": "",
+                "value": widths["value"],
+                "count": 5,
+                "validFrom": 148039,
+            }
+        )
+        run31 = profiles[profiles["calibration"] == "run31"]
+        rows = judge(measurements(iq=frames, profiles=run31), normal)
+        rows = rows[rows["check"] == "profileWidth"]
+        assert len(rows) == 12 and set(rows["status"]) == {"PASS"} and rows["excess"].abs().max() < 0.5
+        # Negative control: m1's width moved by 5 % from Run24 to Run25; that step on r1 here fails.
+        stepped = run31.assign(
+            value=run31["value"].where(
+                ~(
+                    (run31["metric"] == "medProfileFwhm")
+                    & (run31["arm"] == "r")
+                    & (run31["spectrograph"] == 1)
+                ),
+                run31["value"] * 1.05,
+            )
+        )
+        rows = judge(measurements(iq=frames, profiles=stepped), normal)
+        failed = rows[(rows["check"] == "profileWidth") & (rows["status"] == "FAIL")]
+        assert failed[["arm", "spectrograph"]].to_dict("records") == [{"arm": "r", "spectrograph": 1}]

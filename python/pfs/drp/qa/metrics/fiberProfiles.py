@@ -67,6 +67,7 @@ import pandas as pd
 from numpy.typing import ArrayLike
 
 from pfs.drp.qa.crossDispersion import profileFwhm
+from pfs.drp.qa.metrics.registry import CHECKS
 
 __all__ = [
     "CORE_RADIUS",
@@ -164,10 +165,11 @@ REPLACE_CLOSER = 0.1
 #: Fibers either side that make up the neighbourhood of ``wingExcess`` and ``fwhmExcess``.
 NEIGHBOUR_HALF_WINDOW = 5
 
-#: The ``wingExcess`` above which the calibration report (``drpQa.py calib profiles``) lists a profile. Chosen on
+#: The ``wingExcess`` above which the calibration report (``drpQa.py calib profiles``) lists a profile: the WARN
+#: of the gate's check on a detector's worst measured profile, held in the registry as every limit is. Chosen on
 #: the Run24 to Run31 calibrations, b4 left out: it lists 19 to 31 fibers in an ordinary run, 62 in Run31 and 195
-#: in Run24. A run-level listing, as the slit-offset outliers are; it is not a verdict on an image.
-WING_EXCESS_LIMIT = 0.01
+#: in Run24.
+WING_EXCESS_LIMIT = CHECKS["profileWingExcess"].warn
 
 #: The lowest value of a profile, as a fraction of its peak, below which the calibration report lists it. A
 #: profile is a share of a fiber's light, so it is not negative beyond its noise: measured profiles of the Run24
