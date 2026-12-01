@@ -22,6 +22,11 @@ made, and earlier sections to the weekly tag alone.
   `26b384a2aeac`. A redo's measure pass runs the task too (`comparison.reduction.MEASURE_LABELS`), and the
   task's files count towards `drpQaVersion` again.
 
+### Changed
+
+- **`plotWingExcess` names the fibers under the limit in its legend** (PIPE2D-2039) — the small gray points had no
+  entry. Its title and axis label, and `drpQa.py calib profiles`' figure title, read "neighboring".
+
 ## [0.20.0] - 2026-12-01
 
 ### Added

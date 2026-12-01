@@ -37,7 +37,7 @@ CALIB_RUN = "PFS/calib/run30/fiberProfiles"
 REBUILT_RUN = "PFS/calib/run31/fiberProfiles"
 VISIT0, REBUILT_VISIT0 = 149068, 153013
 
-#: Fibers per detector in the tests' calibrations, and the one that is a copy of its neighbours.
+#: Fibers per detector in the tests' calibrations, and the one that is a copy of its neighbors.
 FIBERS = (2206, 2207, 2208, 2209, 2210)
 COPY = 2208
 
