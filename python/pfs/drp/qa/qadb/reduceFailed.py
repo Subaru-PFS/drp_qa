@@ -1,11 +1,13 @@
 """Mark a visit's reduceExposure failure in qadb, so the dashboard shows it as a verdict.
 
-When reduceExposure fails for a visit the qaActor skips QA, so no QA numbers are written and
-the dashboard -- reading qadb -- shows the visit as AWAITING (newer than the latest judged) or
-NO RESULT (older), indistinguishable from a visit still being reduced. `markReduceFailed` writes
-a ``qa_gate`` verdict of ``REDUCE FAILED`` for each detector the visit exposed, under the actor's
-own collection and a RUN of its own, so the dashboard reads the failure as a verdict and the visit
-leaves AWAITING / NO RESULT.
+When reduceExposure fails for a visit, QA has nothing to judge on the detectors it did not
+reduce, so no verdict is written for them and the dashboard -- reading qadb -- shows them as
+AWAITING (newer than the latest judged) or NO RESULT (older), indistinguishable from a visit still
+being reduced. `markReduceFailed` writes a ``qa_gate`` verdict of ``REDUCE FAILED`` for each
+detector the visit exposed, under the actor's own collection and a RUN of its own, so the dashboard
+reads the failure as a verdict. The qaActor writes it before it runs the visit's QA: the load's
+verdicts are then the later processing and replace the marker on each detector they judge
+(`pfs.drp.qa.qadb.reader.readGate` takes the highest processing).
 
 No qadb schema change: ``qa_gate.qa_status`` is free text, and the row needs only a
 ``data_processing_pipe2d`` row (made here by ``writer.processingId``) and a ``pfs_visit`` row

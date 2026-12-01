@@ -124,3 +124,15 @@ def testVerdictLoadedAfterTheMarkerReplacesItPerDetector(qadb):
     after = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
     assert after["b"] == REDUCE_FAILED_STATUS
     assert not (after == gate).all()
+
+
+def testMarkerAndLoadUnderOneRunNameShareAProcessing(qadb):
+    # The actor names both RUNs by the second: when they coincide the load replaces the marker's row.
+    opdb = FakeOpDB(_cameras(1000, ["b1", "r1"]))
+    markReduceFailed(qadb, opdb, "u/test/qa", "run/same", 1000, returnCode=1, status="FAILED")
+    _judge(qadb, "run/same", 1000, "b1", "PASS")
+    assert qadb.query_scalar("SELECT count(*) FROM data_processing_pipe2d") == 1
+    gate = readGate(qadb, "u/test/qa", 1000, 1000).set_index("arm")["qaStatus"]
+    assert gate.to_dict() == {"b": "PASS", "r": REDUCE_FAILED_STATUS}
+    # Negative control: the marked row was replaced, not kept beside the verdict.
+    assert qadb.query_scalar("SELECT count(*) FROM qa_gate") == 2
