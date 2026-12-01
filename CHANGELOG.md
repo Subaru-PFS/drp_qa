@@ -10,6 +10,17 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Changed
+
+- **`drpQa.py calib validate` and `calib profiles` measure the calibration in force by default** (PIPE2D-2028) —
+  it was a candidate given as `--candidate asis=`, a label with an empty collection. It is now a candidate
+  without being named: the inputs as they are, under the label `inForce` (`<prefix>/inForce`), and
+  `--no-in-force` leaves it out. `--candidate` takes `LABEL=COLLECTION` with both parts, so `asis=` is an error,
+  as is a candidate with no `=`, which `calib validate` used to take for the calibration in force under that
+  name. `calib profiles report` sets the candidates against the calibration in force without `--previous`,
+  which still names another candidate to set them against. `--candidate` is no longer required. The parsing is
+  `pfs.drp.qa.comparison.candidates`.
+
 ### Fixed
 
 - **`drpQa.py calib validate` leaves out a visit with no `pfsConfig` again** (PIPE2D-2028) — a chosen visit the

@@ -884,8 +884,10 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 `drpQa.py calib validate` is the verdict after the build: it compares candidate calibrations on the same
 visits. `run` reduces the period's set-cadence and daily arcs and traces (or `--visits`) once per candidate —
 `reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — the candidate's collection first in
-the inputs so its `detectorMap_calib` is the one used (an empty collection means the inputs as they are, e.g. the
-certified calibration in `PFS/defaults`), into `<prefix>/<label>`. `report` lays the candidates'
+the inputs so its `detectorMap_calib` is the one used, into `<prefix>/<label>`. The calibration in force is a
+candidate without being named: the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
+`<prefix>/inForce`; `--no-in-force` leaves it out, e.g. when it is reduced already and another candidate is
+added. A candidate is `--candidate LABEL=COLLECTION`, with both parts. `report` lays the candidates'
 `dmLineResidualMetrics` side by side per detector: the offsets and RMS of every line against the calibration (the
 drift it leaves) and the reserved-line RMS against the visit's own map, medians over the set's images and over
 the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibValidate`,
@@ -893,7 +895,7 @@ the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibVal
 
 ```bash
 python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --detectors b1 r2 \
-    --candidate asis= --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
+    --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
 python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 ```
 
@@ -933,15 +935,16 @@ a label stays with the collection it was first run with: measure a rebuilt candi
 `--prefix`. Give the collection the build's RUNs sit under, as `pipetask` names them; a RUN outside it counts as
 not the candidate's.
 
-With `--previous` the candidate is set against the calibration in force, which gets no section of its own.
-Give the calibration in force as `asis=`: it is then whatever is certified for each detector, whichever run built
-it. A named collection is a reference only for the detectors it holds.
+The calibration in force is measured without being named, with the inputs as they are, into `<prefix>/inForce`:
+it is whatever is certified for each detector, whichever run built it. The candidates are set against it, and it
+gets no section of its own. `--no-in-force` leaves it out; `--previous LABEL` sets the others against another
+candidate instead, and a named collection is a reference only for the detectors it holds.
 
 ```bash
 python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate asis= --candidate new=<the build's output collection>
+    --candidate new=<the build's output collection>
 python bin.src/drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate asis= --candidate new=<the build's output collection> --previous asis -o profiles-run31.md
+    --candidate new=<the build's output collection> -o profiles-run31.md
 ```
 
 A fiber is over the limit when its wing fraction is more than 0.01 (`metrics.fiberProfiles.WING_EXCESS_LIMIT`)

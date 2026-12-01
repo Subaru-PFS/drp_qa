@@ -1,7 +1,8 @@
 r"""``drpQa.py calib validate``: validate candidate detectorMap calibrations against each other on the same visits.
 
 ``run`` reduces the chosen visits once per candidate, with the candidate's collection first in the
-inputs so its ``detectorMap_calib`` is the one used, in two ``pipetask`` commands — ``reduceExposure``
+inputs so its ``detectorMap_calib`` is the one used, and once with the inputs as they are, for the
+calibration in force (``inForce``; ``--no-in-force`` leaves it out), in two ``pipetask`` commands — ``reduceExposure``
 with drpActor's arc/trace configuration, then ``dmLineResiduals`` on the reductions — into
 ``<prefix>/<label>``. ``report`` reads each candidate's ``dmLineResidualMetrics`` from the Butler and
 writes the Markdown comparison of `pfs.drp.qa.comparison.calibValidate` with a figure per detector,
@@ -9,7 +10,7 @@ and a slit-offset section per candidate -- the fibers whose slit offset is an ou
 arms -- with the change from the previous run's calibration when ``--previous`` names it.
 
     drpQa.py calib validate run --period run31 --opdb-host pfsa-db \\
-        --candidate asis= --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick \\
+        --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick \\
         --detectors b1 r2 --prefix u/wtg/pipe2d-1941/validate
     drpQa.py calib validate report ... -o validate-run31.md
 
@@ -35,6 +36,7 @@ from pfs.drp.qa.comparison.calibValidate import (
     compareCalibrations,
     slitOffsetHealth,
 )
+from pfs.drp.qa.comparison.candidates import candidates
 from pfs.drp.qa.comparison.classify import classifyVisits
 from pfs.drp.qa.comparison.reduction import (
     MEASURE_PIPELINE,
@@ -83,14 +85,6 @@ def dropWithoutPfsConfig(butler, args, visits: pd.DataFrame) -> pd.DataFrame:
     return visits
 
 
-def candidates(args) -> dict[str, str]:
-    out = {}
-    for item in args.candidate:
-        label, _, collection = item.partition("=")
-        out[label] = collection
-    return out
-
-
 def candidateCommands(
     args, label: str, collection: str, visits: pd.DataFrame, detectors: list[str]
 ) -> list[tuple[str, list[str]]]:
@@ -132,9 +126,14 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--candidate",
         action="append",
-        required=True,
         metavar="LABEL=COLLECTION",
-        help="a candidate: its collection first in the inputs; an empty collection means the inputs as they are",
+        help="a candidate besides the calibration in force: its collection goes first in the inputs",
+    )
+    parser.add_argument(
+        "--no-in-force",
+        dest="in_force",
+        action="store_false",
+        help="leave out the calibration in force (the inputs as they are), e.g. when it is reduced already",
     )
     parser.add_argument("--detectors", nargs="+", required=True, help="e.g. b1 r2")
     parser.add_argument("--butler", default="/work/datastore")
@@ -162,7 +161,7 @@ def main(argv=None) -> int:
 
     butler = Butler(args.butler, writeable=False)
     visits = dropWithoutPfsConfig(butler, args, chooseVisits(args))
-    cands = candidates(args)
+    cands = candidates(args.candidate, args.in_force)
     shown = {
         label: f"`{coll}`" if coll else "the inputs as they are: " + ", ".join(f"`{i}`" for i in args.inputs)
         for label, coll in cands.items()

@@ -41,7 +41,7 @@ def compareCalibrations(metrics: Mapping[str, pd.DataFrame], setVisits=None) -> 
     Parameters
     ----------
     metrics : mapping of `str` to `pandas.DataFrame`
-        ``dmLineResidualMetrics`` rows per candidate, by label (e.g. ``asis``, ``pick``).
+        ``dmLineResidualMetrics`` rows per candidate, by label (e.g. ``inForce``, ``pick``).
     setVisits : iterable of `int`, optional
         The calibration set's visits: rows get ``inSet``.
 

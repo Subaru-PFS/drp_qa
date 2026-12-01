@@ -226,6 +226,7 @@ RESULT_NEUTRAL_PATHS = (
             "calibProfilesCli.py",
             "calibValidate.py",
             "calibValidateCli.py",
+            "candidates.py",
             "classify.py",
             "data",
             "plan.py",

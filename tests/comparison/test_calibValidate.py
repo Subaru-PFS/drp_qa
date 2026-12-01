@@ -234,8 +234,6 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
     arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--prefix", "u/me/validate"]
     arguments += [
         "--candidate",
-        "asis=",
-        "--candidate",
         "pick=u/me/pick",
         "--work-dir",
         str(tmp_path / "logs"),
@@ -314,8 +312,8 @@ def testCandidateCollectionGoesFirstInTheInputs():
     assert measure[measure.index("-p") + 1].endswith("#dmLineResiduals")
     assert "--rebase" in measure and "--rebase" not in reduce and "-c" not in measure
     # The inputs as they are: nothing is put before them.
-    asis = calibValidateCli.candidateCommands(commandArguments(), "asis", "", visits, ["b1"])[0][1]
-    assert asis[asis.index("-i") + 1] == "PFS/defaults"
+    inForce = calibValidateCli.candidateCommands(commandArguments(), "inForce", "", visits, ["b1"])[0][1]
+    assert inForce[inForce.index("-i") + 1] == "PFS/defaults"
     # Negative control: the candidate after the inputs would resolve the calibration in force instead.
     assert not reduce[reduce.index("-i") + 1].startswith("PFS/defaults")
 
@@ -324,7 +322,7 @@ def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
     assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert world.commands == [] and not (world.directory / "logs").exists()
-    for heading in ("# asis (reduce)", "# asis (measure)", "# pick (reduce)", "# pick (measure)"):
+    for heading in ("# inForce (reduce)", "# inForce (measure)", "# pick (reduce)", "# pick (measure)"):
         assert heading in out
     assert "u/me/pick,PFS/defaults" in out and "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)" in out
 
@@ -356,31 +354,43 @@ def testNoVisitWithAPfsConfigStopsTheCommand(world):
     assert world.commands == []
 
 
+def testTheCalibrationInForceCanBeLeftOut(world):
+    """It is reduced by default, with the inputs as they are; a later candidate need not reduce it again."""
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "--no-in-force"]) == 0
+    assert {c[c.index("-o") + 1] for c in world.commands} == {"u/me/validate/pick"}
+    # Negative control: the default reduces it too (the test below).
+    world.commands.clear()
+    alone = [word for word in world.arguments if word not in ("--candidate", "pick=u/me/pick")]
+    assert calibValidateCli.main(["run", *alone, "--detectors", "b1"]) == 0
+    assert {c[c.index("-o") + 1] for c in world.commands} == {"u/me/validate/inForce"}
+    assert {c[c.index("-i") + 1] for c in world.commands} == {"PFS/defaults"}
+
+
 def testRunReducesThenMeasuresEachCandidate(world):
     assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
     outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
     assert outputs == [
-        ("u/me/validate/asis", False),
-        ("u/me/validate/asis", True),
+        ("u/me/validate/inForce", False),
+        ("u/me/validate/inForce", True),
         ("u/me/validate/pick", False),
         ("u/me/validate/pick", True),
     ]
     logs = sorted(path.name for path in (world.directory / "logs").iterdir())
     assert len(logs) == 4 and all(name.startswith("validate-run1-") for name in logs)
-    assert sum("-asis-reduce-" in name for name in logs) == 1
+    assert sum("-inForce-reduce-" in name for name in logs) == 1
 
 
 def testACandidateWhoseReductionFailedIsNotMeasured(world, capsys):
-    world.status["-o u/me/validate/asis"] = 1
+    world.status["-o u/me/validate/inForce"] = 1
     assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 1
     outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
-    # asis stops at its reduction; pick is still reduced and measured.
+    # inForce stops at its reduction; pick is still reduced and measured.
     assert outputs == [
-        ("u/me/validate/asis", False),
+        ("u/me/validate/inForce", False),
         ("u/me/validate/pick", False),
         ("u/me/validate/pick", True),
     ]
-    assert "asis (reduce)" in capsys.readouterr().err
+    assert "inForce (reduce)" in capsys.readouterr().err
     # Negative control: with every command succeeding the status is 0 (the test above).
 
 
@@ -389,7 +399,7 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
 
     def readMetrics(butler, visits, datasetType, collections, progress=False):
         read.append((datasetType, tuple(collections), tuple(visits)))
-        offset = 0.5 if collections == ["u/me/validate/asis"] else 0.1
+        offset = 0.5 if collections == ["u/me/validate/inForce"] else 0.1
         # 999 is no visit of the period, and b2 was not asked for: neither is compared.
         return _metrics(offset, 0.10, visits=(10, 11, 200, 999))
 
@@ -407,22 +417,22 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
     assert [(b.repo, b.writeable) for b in services.butlers] == [("/work/datastore", False)]
     assert read == [
         ("dmLineResidualMetrics", (f"u/me/validate/{label}",), tuple(v for v in SET + DAILY if v != 203))
-        for label in ("asis", "pick")
+        for label in ("inForce", "pick")
     ]
     table = pd.read_csv(out.with_suffix(".csv"))
-    assert set(table["calibration"]) == {"asis", "pick"} and set(table["detector"]) == {"b1"}
+    assert set(table["calibration"]) == {"inForce", "pick"} and set(table["detector"]) == {"b1"}
     assert set(table["visit"]) == {10, 11, 200}
     assert (
         table.loc[table["visit"] == 10, "inSet"].all() and not table.loc[table["visit"] == 200, "inSet"].any()
     )
     later = table[(table["visit"] == 200) & (table["metric"] == "offset x vs calib")]
-    assert later.groupby("calibration")["value"].first().to_dict() == {"asis": 0.5, "pick": 0.1}
+    assert later.groupby("calibration")["value"].first().to_dict() == {"inForce": 0.5, "pick": 0.1}
     assert (world.directory / "validate-b1.png").exists() and not (
         world.directory / "validate-b2.png"
     ).exists()
     # Each candidate's slit offsets, read from its own collection, against the previous run's.
-    assert offsetsRead == ["PFS/previous", "u/me/validate/asis", "u/me/validate/pick"]
-    for label in ("asis", "pick"):
+    assert offsetsRead == ["PFS/previous", "u/me/validate/inForce", "u/me/validate/pick"]
+    for label in ("inForce", "pick"):
         flagged = pd.read_parquet(world.directory / f"validate-{label}.slitoffsets.parquet")
         assert set(flagged.loc[flagged["outlier"], "fiberId"]) == {27}
     report = out.read_text()
