@@ -884,7 +884,7 @@ def _parser() -> argparse.ArgumentParser:
         "--cadence",
         action="append",
         default=[],
-        choices=["set", "daily", "single"],
+        choices=["set", "daily", "single", "bootstrap"],
         help="process only the arcs and traces of this cadence, e.g. set for the calibration sets; repeatable",
     )
     parser.add_argument(
