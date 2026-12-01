@@ -25,9 +25,10 @@ judged on the numbers ``twilight_qa`` already holds for it.
 quartz. Its detector metrics are loaded per image (``fiber_profiles_qa``), with
 the calibration they are of; its per-fiber rows are the same on every quartz of
 the calibration, so each load reads them for one image per calibration and
-writes them under the calibration (``fiber_profiles_qa_fiber``,
-`calibrationFibers`): a later load of another quartz replaces the same rows,
-and they name the image they were last loaded from.
+writes them under the collection and the calibration
+(``fiber_profiles_qa_fiber``, `calibrationFibers`): a later load of another
+quartz of the collection replaces the same rows, and they name the image they
+were last loaded from.
 """
 
 import time
@@ -525,10 +526,12 @@ def loadCollection(
 
     # The calibration's detector metrics key to the image, as detector health does: a reload replaces every
     # loaded image's rows. Its fibers key to the calibration: one image's rows per calibration, which replace
-    # the calibration's, whatever load wrote them.
+    # the calibration's in this collection, whatever load wrote them.
     if not profiles.empty:
         profileRows = imageRows(profiles, FIBER_PROFILES, ids)
-        fiberRows = profileFiberRows(calibrationFibers(butler, collection, profiles, log=log), ids)
+        fiberRows = profileFiberRows(
+            calibrationFibers(butler, collection, profiles, log=log), ids, collection
+        )
         if sink is not None:
             write(FIBER_PROFILES.name, profileRows, list(FIBER_PROFILES.keys))
             write(PROFILE_FIBER_TABLE, fiberRows, list(PROFILE_FIBER_KEYS))

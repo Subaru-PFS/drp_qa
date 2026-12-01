@@ -65,7 +65,7 @@ the pipeline/config glue to run them.
     (`fiberProfilesQaMetrics`). Numbers only; the stack-free measurement is `metrics/fiberProfiles.py`.
     In `drpQA.yaml` it measures the calibration in force on each quartz and skips any other visit at
     the raw header. `drpQa.py load` stores the metrics per image (`fiber_profiles_qa`) and the fibers
-    once per calibration (`fiber_profiles_qa_fiber`). It also has a pipeline of its own,
+    once per collection and calibration (`fiber_profiles_qa_fiber`). It also has a pipeline of its own,
     `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs with `anyFrameType` on a
     candidate calibration before it is certified
 - **QA modules *not* wired into `drpQA.yaml`** — these exist as `PipelineTask`s or CLIs

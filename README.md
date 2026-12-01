@@ -1028,11 +1028,12 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
   per-flag percentages of `iqQaMetrics` stay in the Butler. No numbers table holds a verdict.
 - **Fiber profiles.** `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the detector metrics of the calibration in
   force on each quartz image, with the calibration they are of (`calib_visit0`, `calib_run`).
-  `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber`, keyed by the camera, the calibration and the fiber, not
-  by the image: every quartz of a run measures the same calibration, so each load reads its rows from the Butler
-  for one image per calibration and writes them under the calibration. A later load of another quartz replaces
-  the same rows, which name the image they were last loaded from; so does a load of another collection that
-  measured the same calibration. `pfs.drp.qa.qadb.reader.readFiberProfiles` reads the
+  `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber`, keyed by the collection, the camera, the calibration and
+  the fiber, not by the image: every quartz of a run measures the same calibration, so each load reads its rows
+  from the Butler for one image per calibration and writes them under the collection and the calibration. A
+  later load of another quartz of the collection replaces the same rows, which name the image they were last
+  loaded from. Another collection that measures the same calibration, a redo with a newer drp_qa, keeps its
+  own. `pfs.drp.qa.qadb.reader.readFiberProfiles` reads the
   metrics back and `readProfileFibers` the fibers of the calibrations they name.
 - **Twilights.** `twilight_qa` holds the twilight metrics per image. The loader measures them from
   `twilightFiberFlux` once the sequence is complete; see [Twilights](#twilights).

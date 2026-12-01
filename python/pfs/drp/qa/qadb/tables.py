@@ -9,8 +9,8 @@ sequence is complete. ``qa_gate`` holds the one verdict per image
 values (`pfs.drp.qa.metrics.normalValues`). No numbers table holds a verdict.
 
 One numbers table is not keyed by the image: ``fiber_profiles_qa_fiber``, the
-per-fiber rows of a ``fiberProfiles`` calibration, is keyed by the detector and
-the calibration, which every quartz of a run shares.
+per-fiber rows of a ``fiberProfiles`` calibration, is keyed by the collection,
+the detector and the calibration, which every quartz of a run shares.
 
 Nothing here touches a database: every function takes and returns
 `pandas.DataFrame`, with Python scalars and `None` for missing values, ready
@@ -412,9 +412,12 @@ PROFILE_FIBER = {
     "donors": "str",
 }
 
-#: What identifies a ``fiber_profiles_qa_fiber`` row: the detector, the calibration (the first visit it was
-#: built from and the Butler RUN it was read from) and the fiber. Storing the same key again replaces it.
-PROFILE_FIBER_KEYS = ("camera_name", "calib_visit0", "calib_run", "fiber_id")
+#: What identifies a ``fiber_profiles_qa_fiber`` row: the collection whose quartzes measured it, the detector,
+#: the calibration (the first visit it was built from and the Butler RUN it was read from) and the fiber. Storing
+#: the same key again replaces it. The collection is part of it because two collections can measure one
+#: calibration with different drp_qa versions, a redo beside the QA actor's: each keeps the rows its own detector
+#: metrics were made from.
+PROFILE_FIBER_KEYS = ("collection_name", "camera_name", "calib_visit0", "calib_run", "fiber_id")
 
 #: Columns of ``fiber_profiles_qa_fiber``, in order: the key, the image the rows were last loaded from
 #: (``processing_id``, ``pfs_visit_id``), then the fiber's statistics.
@@ -498,7 +501,9 @@ def slitOffsetConfirmedFrame(rows: pd.DataFrame) -> pd.DataFrame:
     return frame.reindex(columns=list(_SLIT_OFFSET_READ.values())).reset_index(drop=True)
 
 
-def profileFiberRows(fibers: pd.DataFrame, processingId: int | Mapping[str, int]) -> pd.DataFrame:
+def profileFiberRows(
+    fibers: pd.DataFrame, processingId: int | Mapping[str, int], collection: str
+) -> pd.DataFrame:
     """Return ``fiberProfilesQaFibers`` rows as ``fiber_profiles_qa_fiber`` rows.
 
     Parameters
@@ -509,6 +514,8 @@ def profileFiberRows(fibers: pd.DataFrame, processingId: int | Mapping[str, int]
         calibration: the same fiber of the same calibration given twice is written twice.
     processingId : `int` or mapping [`str`, `int`]
         As for `imageRows`.
+    collection : `str`
+        The collection the images were loaded from.
 
     Returns
     -------
@@ -518,6 +525,7 @@ def profileFiberRows(fibers: pd.DataFrame, processingId: int | Mapping[str, int]
         both are part of the key.
     """
     rows = {
+        "collection_name": [collection] * len(fibers),
         "camera_name": [
             cameraName(arm, spectrograph)
             for arm, spectrograph in zip(fibers["arm"], fibers["spectrograph"], strict=True)

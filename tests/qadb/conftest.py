@@ -72,7 +72,7 @@ CREATE TABLE fiber_profiles_qa (
     camera_name VARCHAR(2), metric TEXT, value DOUBLE PRECISION, calib_visit0 INTEGER, calib_run TEXT,
     PRIMARY KEY (processing_id, pfs_visit_id, camera_name, metric));
 CREATE TABLE fiber_profiles_qa_fiber (
-    camera_name VARCHAR(2), calib_visit0 INTEGER, calib_run TEXT, fiber_id INTEGER,
+    collection_name TEXT, camera_name VARCHAR(2), calib_visit0 INTEGER, calib_run TEXT, fiber_id INTEGER,
     processing_id INTEGER REFERENCES data_processing_pipe2d ON DELETE SET NULL,
     pfs_visit_id INTEGER REFERENCES pfs_visit,
     calib_obs_date TIMESTAMP, n_swath INTEGER, n_measured INTEGER, fwhm DOUBLE PRECISION,
@@ -80,7 +80,7 @@ CREATE TABLE fiber_profiles_qa_fiber (
     wing_max DOUBLE PRECISION, minimum DOUBLE PRECISION, variation DOUBLE PRECISION,
     masked_frac DOUBLE PRECISION, placeholder BOOLEAN, wing_excess DOUBLE PRECISION,
     fwhm_excess DOUBLE PRECISION, replaced BOOLEAN, donors TEXT,
-    PRIMARY KEY (camera_name, calib_visit0, calib_run, fiber_id));
+    PRIMARY KEY (collection_name, camera_name, calib_visit0, calib_run, fiber_id));
 CREATE TABLE dm_line_residual_qa (
     processing_id INTEGER REFERENCES data_processing_pipe2d ON DELETE CASCADE,
     pfs_visit_id INTEGER REFERENCES pfs_visit,

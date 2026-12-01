@@ -134,7 +134,7 @@ ORDER BY t.pfs_visit_id, t.camera_name, t.metric
 """
 
 _PROFILE_FIBERS_SQL = (
-    "SELECT * FROM fiber_profiles_qa_fiber WHERE calib_run = ANY(:runs)"
+    "SELECT * FROM fiber_profiles_qa_fiber WHERE collection_name = :collection AND calib_run = ANY(:runs)"
     " ORDER BY camera_name, calib_visit0, calib_run, fiber_id"
 )
 
@@ -412,13 +412,15 @@ def readFiberProfiles(
     return _butlerFrame(rows, FIBER_PROFILES).reset_index(drop=True)
 
 
-def readProfileFibers(qadb: Any, calibrations: pd.DataFrame) -> pd.DataFrame:
-    """Read the per-fiber rows of some ``fiberProfiles`` calibrations.
+def readProfileFibers(qadb: Any, collection: str, calibrations: pd.DataFrame) -> pd.DataFrame:
+    """Read the per-fiber rows of some ``fiberProfiles`` calibrations, as a collection measured them.
 
     Parameters
     ----------
     qadb : `pfs.utils.database.qadb.QaDB`
         The qadb, read-only.
+    collection : `str`
+        The collection, as loaded: the one `readFiberProfiles` read the calibrations from.
     calibrations : `pandas.DataFrame`
         The calibrations wanted, per detector: ``arm``, ``spectrograph``, ``calibVisit0`` and
         ``calibRun``, e.g. rows of `readFiberProfiles`. Repeats are read once.
@@ -427,7 +429,8 @@ def readProfileFibers(qadb: Any, calibrations: pd.DataFrame) -> pd.DataFrame:
     -------
     `pandas.DataFrame`
         `pfs.drp.qa.qadb.tables.profileFiberFrame`: one row per fiber of each calibration, ordered by
-        detector, calibration and fiber. No rows for a calibration whose fibers were never loaded.
+        detector, calibration and fiber. No rows for a calibration whose fibers the collection never
+        loaded, whatever another collection holds of it.
     """
     keys = ["arm", "spectrograph", "calibVisit0", "calibRun"]
     wanted = calibrations[keys].drop_duplicates().astype({"spectrograph": "int64", "calibVisit0": "int64"})
@@ -435,7 +438,7 @@ def readProfileFibers(qadb: Any, calibrations: pd.DataFrame) -> pd.DataFrame:
     runs = sorted(set(wanted["calibRun"]))
     if not runs:
         return profileFiberFrame(pd.DataFrame(columns=list(PROFILE_FIBER_COLUMNS)))
-    rows = qadb.query_dataframe(_PROFILE_FIBERS_SQL, params={"runs": runs})
+    rows = qadb.query_dataframe(_PROFILE_FIBERS_SQL, params={"collection": collection, "runs": runs})
     fibers = profileFiberFrame(rows)
     # A RUN holds every detector's calibration, and may hold more than one of a detector: keep those asked for.
     return fibers.merge(wanted, on=keys, how="inner").reset_index(drop=True)

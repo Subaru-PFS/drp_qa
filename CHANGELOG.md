@@ -16,9 +16,9 @@ made, and earlier sections to the weekly tag alone.
   joins `pipelines/drpQA.yaml`, so the QA actor measures the `fiberProfiles` calibration in force on each quartz;
   any other visit is skipped at its raw header. `drpQa.py load` stores `fiberProfilesQaMetrics` per image in
   `fiber_profiles_qa`, with the calibration it is of, and `fiberProfilesQaFibers` in `fiber_profiles_qa_fiber`,
-  keyed by the camera, the calibration (`calib_visit0`, `calib_run`) and the fiber: each load reads the rows for
-  one image per calibration and replaces the calibration's, so they are kept once however many quartzes measured
-  it.
+  keyed by the collection, the camera, the calibration (`calib_visit0`, `calib_run`) and the fiber: each load
+  reads the rows for one image per calibration and replaces the calibration's in its collection, so a collection
+  keeps them once however many quartzes measured it, and a redo of the same calibration keeps its own.
   `qadb.reader.readFiberProfiles` and `readProfileFibers` read them back. Needs the `spt_qa_database` revision
   `26b384a2aeac`. A redo's measure pass runs the task too (`comparison.reduction.MEASURE_LABELS`), and the
   task's files count towards `drpQaVersion` again.

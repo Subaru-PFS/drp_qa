@@ -26,6 +26,7 @@ from pfs.drp.qa.qadb.tables import (
 )
 
 COLLECTION = "u/test/qa"
+OTHER = "u/test/redo"
 RUN = "u/test/qa/20261026T000000Z"
 NEWER_RUN = "u/test/qa/20261027T000000Z"
 NOW = datetime(2026, 10, 26, 12, 0, 0)
@@ -124,8 +125,8 @@ class TestShapes:
         assert list(FIBER_PROFILES.qadbColumns) == ddlColumns[FIBER_PROFILES.name]
         assert FIBER_PROFILES.keys == (*KEYS, "metric")
         assert list(PROFILE_FIBER_COLUMNS) == ddlColumns[PROFILE_FIBER_TABLE]
-        # Negative control: the per-fiber table is keyed by the calibration, not by the image.
-        assert not set(KEYS[:2]) & set(PROFILE_FIBER_KEYS)
+        # Negative control: the per-fiber table is keyed by the collection and the calibration, not by the image.
+        assert not set(KEYS[:2]) & set(PROFILE_FIBER_KEYS) and PROFILE_FIBER_KEYS[0] == "collection_name"
 
     def testEveryColumnTheTaskStoresIsLoaded(self):
         """A column added to the task's per-fiber table must reach the schema, or be left out here by name."""
@@ -133,9 +134,10 @@ class TestShapes:
 
     def testFiberRows(self, fixtures):
         fibers = fiberRows(fixtures["iqQaMetrics"].head(1)).assign(run=RUN)
-        rows = profileFiberRows(fibers, {RUN: 7})
+        rows = profileFiberRows(fibers, {RUN: 7}, COLLECTION)
         assert list(rows.columns) == list(PROFILE_FIBER_COLUMNS)
         copy = rows[rows["fiber_id"] == COPY].iloc[0]
+        assert copy["collection_name"] == COLLECTION
         assert (copy["camera_name"], copy["calib_visit0"], copy["calib_run"]) == ("b1", VISIT0, CALIB_RUN)
         assert (copy["processing_id"], copy["pfs_visit_id"]) == (7, 133025)
         assert copy["replaced"] is True and copy["donors"] == "2206 2207 2209"
@@ -147,14 +149,14 @@ class TestShapes:
     def testAnUnknownCalibrationStillHasAKey(self, fixtures):
         """A calibration read without its first visit or RUN is -1 and empty: neither part of the key is null."""
         fibers = fiberRows(fixtures["iqQaMetrics"].head(1), calibRun="").drop(columns=["calibVisit0"])
-        rows = profileFiberRows(fibers, 3)
+        rows = profileFiberRows(fibers, 3, COLLECTION)
         assert set(rows["calib_visit0"]) == {-1} and set(rows["calib_run"]) == {""}
         assert rows[list(PROFILE_FIBER_KEYS)].notna().all().all()
 
     def testAFiberWithNoMeasurableSwathKeepsItsRow(self, fixtures):
         fibers = fiberRows(fixtures["iqQaMetrics"].head(1))
         fibers.loc[fibers["fiberId"] == 2210, ["fwhm", "wingFrac", "wingExcess"]] = np.nan
-        rows = profileFiberRows(fibers, 3)
+        rows = profileFiberRows(fibers, 3, COLLECTION)
         dead = rows[rows["fiber_id"] == 2210].iloc[0]
         assert dead["fwhm"] is None and dead["wing_excess"] is None
         back = profileFiberFrame(rows)
@@ -162,7 +164,7 @@ class TestShapes:
 
     def testACountTheTableLacksStaysMissing(self, fixtures):
         """A null count or flag read back from qadb does not stop the read: the count is missing, the flag false."""
-        rows = profileFiberRows(fiberRows(fixtures["iqQaMetrics"].head(1)), 3)
+        rows = profileFiberRows(fiberRows(fixtures["iqQaMetrics"].head(1)), 3, COLLECTION)
         rows.loc[rows["fiber_id"] == 2207, ["n_measured", "replaced", "placeholder"]] = None
         back = profileFiberFrame(rows).set_index("fiberId")
         assert pd.isna(back.loc[2207, "nMeasured"]) and back.loc[2206, "nMeasured"] == 26
@@ -172,7 +174,7 @@ class TestShapes:
 
     def testRoundTrip(self, fixtures):
         fibers = fiberRows(fixtures["iqQaMetrics"].head(1))
-        back = profileFiberFrame(profileFiberRows(fibers, 3))
+        back = profileFiberFrame(profileFiberRows(fibers, 3, COLLECTION))
         for column in ("arm", "spectrograph", "calibVisit0", "calibRun", "visit", "fiberId", "donors"):
             assert back[column].tolist() == fibers[column].tolist(), column
         for column in ("wingExcess", "fwhm", "wingFrac"):
@@ -369,17 +371,41 @@ class TestRead:
     def testTheFibersOfTheCalibrationsAskedFor(self, StubButler, tables, qadb):
         load(StubButler(tables, datasets=PACKAGES), qadb)
         calibrations = readFiberProfiles(qadb, COLLECTION)
-        fibers = readProfileFibers(qadb, calibrations)
+        fibers = readProfileFibers(qadb, COLLECTION, calibrations)
         assert len(fibers) == 10 and sorted(set(fibers["arm"])) == ["b", "r"]
         assert fibers.loc[fibers["replaced"], "fiberId"].tolist() == [COPY, COPY]
         assert fibers["wingExcess"].dtype == "float64" and fibers["wingExcess"].max() == 0.004
         # One detector's calibration alone.
-        onlyR = readProfileFibers(qadb, calibrations[calibrations["arm"] == "r"])
+        onlyR = readProfileFibers(qadb, COLLECTION, calibrations[calibrations["arm"] == "r"])
         assert len(onlyR) == 5 and set(onlyR["arm"]) == {"r"}
         # Negative control: a calibration that was never loaded has no fibers.
         other = calibrations.assign(calibRun=REBUILT_RUN)
-        assert readProfileFibers(qadb, other).empty
-        assert readProfileFibers(qadb, calibrations.head(0)).empty
+        assert readProfileFibers(qadb, COLLECTION, other).empty
+        assert readProfileFibers(qadb, COLLECTION, calibrations.head(0)).empty
+
+    def testAnotherCollectionKeepsItsOwnRowsOfTheSameCalibration(self, StubButler, tables, qadb):
+        """A redo measures the calibration the QA actor's collection did: its load leaves that one's fibers."""
+        load(StubButler(tables, datasets=PACKAGES), qadb)
+        redo = dict(tables)
+        redo[PROFILE_FIBERS] = fiberRows(tables["iqQaMetrics"], excess=0.03)
+        redo["fiberProfilesQaMetrics"] = metricRows(tables["iqQaMetrics"], maxWingExcess=0.03)
+        loadCollection(
+            StubButler(redo, datasets=PACKAGES),
+            qadb,
+            OTHER,
+            visits=VISITS,
+            pipelineVersions=False,
+            now=lambda: NOW,
+            log=lambda _: None,
+        )
+        assert qadb.count(PROFILE_FIBER_TABLE) == 20
+        mine = readProfileFibers(qadb, COLLECTION, readFiberProfiles(qadb, COLLECTION))
+        theirs = readProfileFibers(qadb, OTHER, readFiberProfiles(qadb, OTHER))
+        assert len(mine) == len(theirs) == 10
+        # Each collection's fibers agree with the detector metrics it stored.
+        assert mine["wingExcess"].max() == 0.004 and theirs["wingExcess"].max() == 0.03
+        # Negative control: a collection that never loaded the calibration reads none of it.
+        assert readProfileFibers(qadb, "u/test/none", readFiberProfiles(qadb, COLLECTION)).empty
 
     def testTwoCalibrationsInOneRunAreToldApartByTheirFirstVisit(self, StubButler, tables, qadb):
         images = tables["iqQaMetrics"]
@@ -392,7 +418,9 @@ class TestRead:
         )
         load(StubButler(tables, datasets=PACKAGES), qadb)
         calibrations = readFiberProfiles(qadb, COLLECTION)
-        rebuilt = readProfileFibers(qadb, calibrations[calibrations["calibVisit0"] == REBUILT_VISIT0])
+        rebuilt = readProfileFibers(
+            qadb, COLLECTION, calibrations[calibrations["calibVisit0"] == REBUILT_VISIT0]
+        )
         assert len(rebuilt) == 10 and set(rebuilt["calibVisit0"]) == {REBUILT_VISIT0}
         assert rebuilt["wingExcess"].max() == 0.05
 
