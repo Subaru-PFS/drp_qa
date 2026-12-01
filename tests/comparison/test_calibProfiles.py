@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from pfs.drp.qa.comparison import calibProfilesCli
-from pfs.drp.qa.comparison.butlerQueries import readProfileQa
+from pfs.drp.qa.comparison.butlerQueries import findFiberProfiles, readProfileQa
 from pfs.drp.qa.comparison.calibProfiles import (
     DETECTOR_COLUMNS,
     buildProfileReport,
@@ -432,3 +432,53 @@ def testReadProfileQaConcatenatesTheDetectorsOfAVisit():
     # Nothing stored: empty frames, for the command to say so.
     empty = SimpleNamespace(registry=SimpleNamespace(queryDatasets=lambda *a, **k: []), get=get)
     assert all(table.empty for table in readProfileQa(empty, "u/me/none"))
+
+
+class ProfilesButler:
+    """A Butler holding ``fiberProfilesQaMetrics`` of some detectors, and a calibration valid from a visit on."""
+
+    def __init__(self, measured, validFrom=0):
+        self.measured = measured  # (visit, arm, spectrograph)
+        self.validFrom = validFrom
+        self.asked = []
+
+    def query_datasets(self, datasetType, collections=None, bind=None, **kwargs):
+        assert datasetType == "fiberProfilesQaMetrics"
+        return [
+            SimpleNamespace(dataId={"visit": visit, "arm": arm, "spectrograph": spectrograph})
+            for visit, arm, spectrograph in self.measured
+            if visit in bind["visits"]
+        ]
+
+    def query_dimension_records(self, element, where=None, bind=None, explain=True):
+        return [SimpleNamespace(timespan=bind["visitId"])]
+
+    def find_dataset(self, datasetType, dataId, collections=None, timespan=None):
+        self.asked.append((datasetType, dataId["arm"], dataId["spectrograph"], tuple(collections), timespan))
+        if timespan is None or timespan < self.validFrom:
+            return None
+        return SimpleNamespace(run="u/me/profilesGen/1", dataId=dataId, timespan=timespan)
+
+
+def testFiberProfilesAreResolvedOncePerDetectorAtItsFirstNamedVisit():
+    measured = [(156021, "r", 4), (156021, "b", 1), (155123, "m", 4), (155123, "b", 1)]
+    butler = ProfilesButler(measured)
+    found = findFiberProfiles(butler, "u/me/profiles/new", [156021, 155123])
+    # By arm (b, r, n, m) and spectrograph; b1 was measured on both visits and is resolved for the first named.
+    assert [(row["arm"], row["spectrograph"], row["visit"]) for row in found] == [
+        ("b", 1, 156021),
+        ("r", 4, 156021),
+        ("m", 4, 155123),
+    ]
+    # Each is looked up through the collection at the time of its visit, as the task's input was.
+    assert butler.asked[0] == ("fiberProfiles", "b", 1, ("u/me/profiles/new",), 156021)
+    assert found[2]["ref"].timespan == 155123
+    # The visits' order is the preference: named the other way round, b1 is resolved for the other visit.
+    swapped = findFiberProfiles(ProfilesButler(measured), "u/me/profiles/new", [155123, 156021])
+    assert (swapped[0]["arm"], swapped[0]["visit"]) == ("b", 155123)
+    # Negative control: a detector with no calibration valid at its visit is left out, not resolved elsewhere.
+    late = findFiberProfiles(
+        ProfilesButler(measured, validFrom=156000), "u/me/profiles/new", [156021, 155123]
+    )
+    assert [(row["arm"], row["spectrograph"]) for row in late] == [("b", 1), ("r", 4)]
+    assert findFiberProfiles(ProfilesButler([]), "u/me/profiles/new", [156021]) == []

@@ -19,6 +19,7 @@ __all__ = [
     "detectorHoldings",
     "earlierReductions",
     "earlierRuns",
+    "findFiberProfiles",
     "findHalfMaster",
     "findMaster",
     "freshPipelines",
@@ -480,6 +481,64 @@ def readProfileQa(
         frames = [butler.get(ref) for ref in refs]
         tables.append(pd.concat(frames, ignore_index=True) if frames else pd.DataFrame())
     return tables[0], tables[1]
+
+
+def findFiberProfiles(
+    butler,
+    collection: str,
+    visits: Sequence[int],
+    instrument: str = "PFS",
+) -> list[dict]:
+    """Return the ``fiberProfiles`` calibration ``fiberProfilesQa`` measured for each detector of a collection.
+
+    The detectors are those the collection holds ``fiberProfilesQaMetrics`` for on the visits. Each one's
+    calibration is resolved as the task's was: through the collection, at the time of the visit.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    collection : `str`
+        The collection the task wrote into, with its inputs after it (a ``pipetask`` output chain).
+    visits : sequence of `int`
+        The visits the task ran on, in order of preference: a detector measured on several is resolved for
+        the first of them.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `list` [`dict`]
+        ``visit``, ``arm``, ``spectrograph`` and ``ref`` (the calibration's
+        `lsst.daf.butler.DatasetRef`, to ``butler.get``), one per detector, by arm (b, r, n, m) and
+        spectrograph. A detector whose calibration cannot be resolved is left out.
+    """
+    visits = [int(visit) for visit in visits]
+    measured = datasetDetectors(butler, "fiberProfilesQaMetrics", visits, [collection], instrument)
+    if measured.empty:
+        return []
+    measured = measured.sort_values("visit", key=lambda column: column.map(visits.index), kind="stable")
+    measured = measured.drop_duplicates(["arm", "spectrograph"])
+    measured = measured.sort_values(
+        ["arm", "spectrograph"],
+        key=lambda column: column.map("brnm".find) if column.name == "arm" else column,
+    )
+    timespans = {}
+    found = []
+    for visit, arm, spectrograph in measured[list(DETECTOR_KEYS)].itertuples(index=False):
+        if visit not in timespans:
+            timespans[visit] = visitTimespan(butler, visit, instrument)
+        if timespans[visit] is None:
+            continue
+        dataId = {"instrument": instrument, "arm": str(arm), "spectrograph": int(spectrograph)}
+        ref = butler.find_dataset(
+            "fiberProfiles", dataId, collections=[collection], timespan=timespans[visit]
+        )
+        if ref is not None:
+            found.append(
+                {"visit": int(visit), "arm": str(arm), "spectrograph": int(spectrograph), "ref": ref}
+            )
+    return found
 
 
 def visitTimespan(butler, visit: int, instrument: str = "PFS"):
