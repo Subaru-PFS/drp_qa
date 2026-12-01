@@ -42,6 +42,13 @@ made, and earlier sections to the weekly tag alone.
 - **`plotWingExcess` names the fibers under the limit in its legend** (PIPE2D-2039) — the small gray points had no
   entry. Its title and axis label, and `drpQa.py calib profiles`' figure title, read "neighboring".
 
+### Removed
+
+- **`examples/check_fiberProfiles.ipynb`** (PIPE2D-2039) — the notebook that plotted a calibration's fiber
+  profiles by hand, from one Run24 collection. `fiberProfilesQa` measures every calibration,
+  `drpQa.py calib profiles` reports on a candidate, and `pfs_qa_dashboard`'s run report draws the wing light
+  of the one in use.
+
 ## [0.20.0] - 2026-12-01
 
 ### Added
