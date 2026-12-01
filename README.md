@@ -128,6 +128,9 @@ but not judged, each with its reason:
 - The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). Measured before a calibration is
   certified and listed for the person certifying it (`drpQa.py calib profiles`, by
   `metrics.fiberProfiles.WING_EXCESS_LIMIT`): run-level, not stored per image or loaded into qadb.
+- The noise a master bias or dark adds to every exposure (`metrics.masterNoise`). Measured before a master is
+  certified and listed for the person certifying it (`drpQa.py calib masters`): per master, not stored per image
+  or loaded into qadb.
 - Every number measured on a frame type of `registry.NOT_JUDGED` (the table above), for the reason given there.
 - Frames with no frame type. Their sequence type is missing or not in `SEQUENCE_TYPES`.
 
@@ -909,6 +912,66 @@ as the slit-offset outliers of `calib validate` are, not a verdict on an image. 
 such as a floor of light under every profile, moves no fiber against its neighbours: it is named when its median
 wing fraction changed by more than the same limit.
 
+### Checking a master bias or dark before it is certified
+
+A master bias or dark is subtracted from every exposure it covers, so its noise is the same in each of them and
+does not average down in a coadd. `drpQa.py calib masters` checks a candidate bias, a candidate dark, or a dark
+with the bias it was built with, on the CCD detectors, before it is certified. `run` does the work that needs
+the Butler, in three stages, and stores tables in the output directory; `report` writes `report.md` and its
+figures from them, without the stack.
+
+- **`halves`**: each candidate's input frames, read from its header (`CPP_INPUT_*`), are reduced again as its
+  build reduced them and combined in four halves: alternate frames, which differ by noise only, and the first
+  half in time against the second, which also differ by any change with time. The master's noise is the scatter
+  of a difference of two halves over 2 (`metrics.masterNoise.halfMasterNoise`); its variance plane states the
+  read noise over the number of frames, and holds neither noise correlated between pixels nor the bias inside a
+  dark. One detector at a time, and the reduced frames (205 MB each) are removed before the next; a detector
+  whose halves are already under `--prefix` is not built again without `--rebuild`. A dark of 120 frames takes
+  about 2 h at `-j 12`.
+- **`heldout`**: `--heldout` names dark frames that are in no master, of the run the candidates are for and of
+  the length of a science exposure. They are reduced with the candidates and with the masters in force. Two
+  such frames share nothing but the masters subtracted from both, so the covariance between them
+  (`pairCovariance`, from adjacent-pixel differences) is the variance the masters added, and it is set against
+  what the masters' noise predicts (`sharedMasterVariance`); what is left of each frame is measured as well
+  (`residualFlatness`). The reduced frames are then removed. Name at least two frames of one length.
+- **`reference`**: `--reference` names reduced science exposures (`--reference-collection`, by default
+  `drpActor/reductions`). The median variance on their sky-fiber traces, less the variance planes of the
+  masters they were reduced with, is what the masters' noise is a share of.
+
+A stage with nothing to do is skipped, and `--stage` picks some. Everything is written under `--prefix`; the
+shared collections are only read.
+
+```bash
+python bin.src/drpQa.py calib masters run --bias bias=<the bias's collection> --dark run31=<the dark's collection> \
+    --prefix u/wtg/masters --heldout 153799 153952 154075 154221 --reference <science visits> -o masters-run31
+python bin.src/drpQa.py calib masters report -o masters-run31
+```
+
+A candidate is `LABEL=COLLECTION`. The label names its collections under `--prefix`
+(`<prefix>/<kind>.<label>.<half>.<arm>` for the half-masters), so a rebuilt candidate takes a new label. A second
+dark built with the same bias is another run with the same `--bias`: the bias's halves are found and not built
+again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
+
+- **What stands out**: the detectors where the half-masters do not reproduce the candidate (the candidate was
+  not built from the frames its header names, or not with the bias given); where the early and late halves
+  differ over 64-pixel blocks by more than 2 times what alternate frames do (`DRIFT_RATIO_LIMIT`); where the
+  candidates add more than the masters in force; where held-out frames share a variance no pair of which reaches
+  the prediction; and where they are left less flat than with the masters in force.
+- **Noise added to an exposure** (`--exposure-time`, 900 s by default): each candidate's noise, the variance
+  they add, the same for the masters in force (between held-out frames of that length, and by their variance
+  planes), and each as a share of the exposure's own variance on sky-fiber traces.
+- **Half-masters** and **Held-out dark frames**: the numbers behind it, per detector, with figures of the
+  shared variance against the prediction and of what is left of the frames.
+- **Dark fitted per exposure**: on r3, whose glow changes from night to night, ISR does not subtract the dark
+  by dark time. It fits the master's amplitude in a box at the glow's peak and subtracts the master times that
+  factor, so the master's noise is multiplied by it and a bias no longer cancels at the dark frames' length.
+  The command reads the factor ISR logged for each held-out frame, predicts each pair by its own two factors,
+  and gives the detector a section: the factors, the shared variance by region of the detector, and what the
+  candidates add over the factors seen.
+
+It is a listing for the person about to certify, not a verdict on an image: nothing is stored in the Butler or
+loaded into qadb. The NIR masters are not covered.
+
 ## Loading QA results into qadb
 
 `drpQa.py load` copies what `imageQualityQa`, `dmLineResiduals` and `twilightFluxQa` wrote to the Butler into
@@ -1007,6 +1070,7 @@ python bin.src/drpQa.py <subcommand> --help    # a subcommand's options
 | `calib inputs` | Says which exposures of a calibration set to build from, per detector | yes (the Butler) | [Calibration inputs](#calibration-inputs) |
 | `calib validate` | Compares candidate calibrations on the same visits | yes | [Validating a built calibration](#validating-a-built-calibration) |
 | `calib profiles` | Measures candidate `fiberProfiles` calibrations before one is certified | yes | [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified) |
+| `calib masters` | Checks a candidate master bias or dark before it is certified: the noise it adds to every exposure | yes (`report`: no) | [Checking a master bias or dark before it is certified](#checking-a-master-bias-or-dark-before-it-is-certified) |
 | `fiberNorms` | Plots fiber normalizations from a Butler collection (`pfs.drp.qa.fiberNormsQa.main`) | yes | |
 | `agReport` | The end-of-run guider report | no | [End-of-run report](#end-of-run-report) |
 

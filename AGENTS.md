@@ -138,6 +138,17 @@ the pipeline/config glue to run them.
     (`comparison/calibProfiles.py`, `calibProfilesCli.py`), which measures candidate calibrations before one
     is certified and reports what to do, the fibers over the limit (a row per fiber, an arm per column) and
     the detectors, against the calibration in force, with `plotting/fiberProfiles.py`'s figure.
+  - `masterNoise` is the noise a master bias or dark adds to every exposure: a master's noise from its
+    half-masters (`halfMasterNoise`), the variance two reduced frames share (`highPass`, `pairCovariance`) and
+    what the masters' noise predicts of it (`sharedMasterVariance`, `addedVariance`), what is left of a reduced
+    dark (`residualFlatness`) and the variance on fiber traces (`traceVariance`). `drpQa.py calib masters`
+    (`comparison/calibMasters.py`, `calibMastersCli.py`) runs it on a candidate before it is certified, in its
+    own process: it builds the half-masters and reduces held-out darks with `pipetask`, measures through
+    `butlerQueries`, stores parquet tables in its output directory and writes the report from them, with
+    `plotting/masterNoise.py`'s figures. No task and no dataset type. Where ISR fits the dark's amplitude per
+    exposure (r3), the time in every formula is the one ISR logged (`darkScaleFromLog`), not the exposure's.
+    Tested in `tests/metrics/test_masterNoise.py` and, on synthetic masters behind a stub Butler, in
+    `tests/comparison/test_calibMasters.py`.
   - `slitOffsets` is the slit-offset measurement (PIPE2D-1677): per-fiber outliers within an MTP
     ferrule (`slitOffsetResiduals`/`flagOutliers`/`offsetSummary`), the cross-arm confirmed set
     (`crossArmConfirmed`) and the run-to-run change (`compareRuns`/`changeSummary`) are run-level, read
@@ -163,8 +174,8 @@ the pipeline/config glue to run them.
     `provenance.py` reads which calibrations a dataset was made with from its Butler provenance)
 - **Command-line tools (`bin.src/`)** — run as `python bin.src/<name>.py`:
   - `drpQa.py` — one command with a subcommand for each job (`pfs.drp.qa.cli.COMMANDS`): `redo`, `load`,
-    `values`, `judge`, `summary`, `calib inputs`, `calib validate`, `calib profiles`, `fiberNorms`,
-    `agReport`. A
+    `values`, `judge`, `summary`, `calib inputs`, `calib validate`, `calib profiles`, `calib masters`,
+    `fiberNorms`, `agReport`. A
     subcommand's module is imported only when it is asked for, so `values`, `judge` and `summary`,
     which read only qadb, run without the stack: keep them that way. Add a job as an entry of
     `COMMANDS`, not as a script. `summary`'s exit status is the worst visit verdict (0/1/2, 3 nothing

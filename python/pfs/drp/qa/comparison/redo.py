@@ -220,6 +220,8 @@ RESULT_NEUTRAL_PATHS = (
             "butlerQueries.py",
             "calibInputs.py",
             "calibInputsCli.py",
+            "calibMasters.py",
+            "calibMastersCli.py",
             "calibProfiles.py",
             "calibProfilesCli.py",
             "calibValidate.py",
@@ -234,6 +236,7 @@ RESULT_NEUTRAL_PATHS = (
     ),
     "python/pfs/drp/qa/plotting/calibInputs.py",
     "python/pfs/drp/qa/plotting/fiberProfiles.py",
+    "python/pfs/drp/qa/plotting/masterNoise.py",
     # fiberProfilesQa is not in drpQA.yaml: a redo runs none of it. They count again once it is.
     "python/pfs/drp/qa/fiberProfilesQa.py",
     "python/pfs/drp/qa/metrics/fiberProfiles.py",
@@ -243,7 +246,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/metrics/gate.py",
     "python/pfs/drp/qa/metrics/normalValues.py",
     "python/pfs/drp/qa/metrics/visitRollup.py",
-    # No task in drpQA.yaml uses it: take it off this list when one does.
+    # drpQa.py calib masters measures with it in its own process: no task in drpQA.yaml uses it.
     "python/pfs/drp/qa/metrics/masterNoise.py",
     "python/pfs/drp/qa/qadb",
     "python/pfs/drp/qa/cli.py",

@@ -19,6 +19,7 @@ STACK_FREE_MODULES = (
     ("calib", "inputs"),
     ("calib", "validate"),
     ("calib", "profiles"),
+    ("calib", "masters"),
     ("agReport",),
 )
 
@@ -34,6 +35,7 @@ def testSubcommands():
         ("calib", "inputs"),
         ("calib", "validate"),
         ("calib", "profiles"),
+        ("calib", "masters"),
         ("fiberNorms",),
         ("agReport",),
     ]

@@ -15,6 +15,7 @@ when it is asked for, so those that read only qadb (``values``, ``judge``,
 ``calib inputs``    Choose a calibration set's exposures.
 ``calib validate``  Validate candidate calibrations.
 ``calib profiles``  Measure candidate fiberProfiles calibrations before one is certified.
+``calib masters``   Check a candidate master bias or dark before it is certified.
 ``fiberNorms``      The fiber-norm QA.
 ``agReport``        The end-of-run guider report.
 =================== ====================================================================================
@@ -63,6 +64,11 @@ COMMANDS: dict[tuple[str, ...], tuple[str, str, str]] = {
         "pfs.drp.qa.comparison.calibProfilesCli",
         "main",
         "measure candidate fiberProfiles calibrations before one is certified",
+    ),
+    ("calib", "masters"): (
+        "pfs.drp.qa.comparison.calibMastersCli",
+        "main",
+        "check a candidate master bias or dark before it is certified",
     ),
     ("fiberNorms",): ("pfs.drp.qa.fiberNormsQa", "main", "the fiber-norm QA"),
     ("agReport",): ("pfs.drp.qa.guiders.runReport", "main", "the end-of-run guider report"),

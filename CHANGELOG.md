@@ -12,12 +12,26 @@ made, and earlier sections to the weekly tag alone.
 
 ### Added
 
-- **Master bias and dark noise** (PIPE2D-1937) — `metrics.masterNoise`, stack-free: `halfDifferenceNoise` (a
-  master's noise from two half-masters, per pixel and for block means), `sharedVariance` (the variance two
-  reduced frames have in common, which for frames outside a master is what the masters added) and
-  `addedVariance` (what a bias and a dark built with it add to an exposure: the bias enters with one minus the
-  ratio of the exposure time to the dark frames', so it cancels at equal lengths and is doubled at three times).
-  No task uses it yet, so it does not change `drpQaVersion`.
+- **`drpQa.py calib masters`: a master bias or dark is checked before it is certified** (PIPE2D-1937) — for a
+  candidate bias, a candidate dark, or a dark with the bias it was built with, on the CCD detectors. `run`
+  rebuilds each candidate's input frames into four half-masters (alternate frames, and early against late), one
+  detector at a time, removing the reduced frames as it goes; reduces dark frames that are in no master
+  (`--heldout`) with the candidates and with the masters in force, measures the variance each pair shares and
+  what is left of each frame, and removes them; and reads the variance on the sky-fiber traces of reduced
+  science exposures (`--reference`). It writes only under `--prefix`, and stores parquet tables in its output
+  directory. `report` writes `report.md` and its figures from them, without the stack: what stands out, the
+  variance the candidates add to an exposure beside the masters in force and as a share of the exposure's own,
+  the half-masters, the held-out frames against the prediction, and a section for a detector whose dark ISR
+  fits per exposure (r3), where the fitted factor ISR logged enters the prediction. A listing for the person
+  certifying: nothing is stored in the Butler or loaded into qadb. See *Checking a master bias or dark before
+  it is certified* in the README.
+- **`metrics.masterNoise`: the measurements behind it** (PIPE2D-1937) — stack-free: `halfDifferenceNoise` and
+  `halfMasterNoise` (a master's noise from its half-masters, per pixel and for block means), `sharedVariance`,
+  `highPass` and `pairCovariance` (the variance two reduced frames have in common, with its interval and its
+  map over the detector), `sharedMasterVariance` and `addedVariance` (what a bias and a dark put into two
+  exposures, or one: with the dark built with the same bias, the bias enters with one minus the ratio of the
+  time the dark is scaled to and the dark frames', so it cancels at equal lengths and is doubled at three
+  times), `residualFlatness` and `traceVariance`. No task uses it, so it does not change `drpQaVersion`.
 
 ## [0.19.0] - 2026-11-30
 
