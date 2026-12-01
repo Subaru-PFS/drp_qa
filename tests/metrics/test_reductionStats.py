@@ -223,6 +223,42 @@ def testPerAmplifierHeaderCcdOnly():
     assert "gain" not in set(narm["metric"])
 
 
+def _isrMetadata(**scalars):
+    """Return ISR metadata of the serialized shape: the task's scalars under ``isr``, beside its subtasks'."""
+    sections = ("assembleCcd", "crosstalk", "strayLight", "fringe", "masking")
+    return {"isr": scalars, **{f"isr:{name}": {} for name in sections}}
+
+
+def testIsrScalarsAreReadFromTheIsrSection():
+    """``isr_metadata`` as the Butler stores it keeps ISR's own scalars in its ``isr`` section.
+
+    The shape and the r3 values are those of dark 155527 reduced with obs_pfs's recorded dark scale;
+    the n-arm counts are the names its ``isr`` section holds there.
+    """
+    r3 = reductionStatsFrame(
+        {"visit": 155527, "arm": "r", "spectrograph": 3},
+        isrMetadata=_isrMetadata(darkScale=355.4088439941406, darkScalePerSecond=1.185),
+    )
+    assert _value(r3, "darkScale") == 355.4088439941406
+    assert _value(r3, "darkScalePerSecond") == 1.185
+
+    counts = {"nCR": 1204, "nSat": 0, "nLow": 977, "nDefects": 201178, "nGlitchPairs": 3, "crIterations": 2}
+    n3 = reductionStatsFrame(
+        {"visit": 155527, "arm": "n", "spectrograph": 3}, isrMetadata=_isrMetadata(**counts)
+    )
+    for name, value in counts.items():
+        assert _value(n3, name) == float(value)
+    assert set(n3["metric"]) == set(counts) | set(COVERAGE_METRICS)
+
+    # Negative control: a subtask's section is not ISR's own; a count of the same name there is not read.
+    elsewhere = _isrMetadata()
+    elsewhere["isr:masking"] = {"nSat": 5}
+    frame = reductionStatsFrame({"visit": 155527, "arm": "n", "spectrograph": 3}, isrMetadata=elsewhere)
+    assert set(frame["metric"]) == set(COVERAGE_METRICS)
+    # Negative control: read at the top level alone, the real shape gives nothing but the coverage rows.
+    assert not set(_isrMetadata(**counts)) & set(ISR_COUNT_METRICS)
+
+
 def testDarkScale():
     """Dark statistics are recorded on a CCD that has a dark."""
     frame = reductionStatsFrame(
