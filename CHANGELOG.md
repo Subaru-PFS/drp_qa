@@ -12,13 +12,16 @@ made, and earlier sections to the weekly tag alone.
 
 ### Changed
 
-- **`drpQa.py calib validate` and `calib profiles` measure the calibration in force by default** (PIPE2D-2028) —
-  it was a candidate given as `--candidate asis=`, a label with an empty collection. It is now a candidate
-  without being named: the inputs as they are, under the label `inForce` (`<prefix>/inForce`), and
-  `--no-in-force` leaves it out. `--candidate` takes `LABEL=COLLECTION` with both parts, so `asis=` is an error,
-  as is a candidate with no `=`, which `calib validate` used to take for the calibration in force under that
-  name. `calib profiles report` sets the candidates against the calibration in force without `--previous`,
-  which still names another candidate to set them against. `--candidate` is no longer required. The parsing is
+- **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
+  calibration in force by default** (PIPE2D-2028) — candidates were `--candidate LABEL=COLLECTION`, any number
+  of them, the label naming the output collection (`<prefix>/<label>`), and the calibration in force was one
+  with an empty collection (`asis=`). A mistyped label made a new collection, and `calib validate` took a
+  candidate with no `=` for the calibration in force under that name. Now `--candidate COLLECTION` is given at
+  most once and goes to `<prefix>/candidate`; the calibration in force is measured without being named, into
+  `<prefix>/inForce`, and `--no-in-force` leaves it out. A value with a `=`, or an option given twice, is an
+  error: a second candidate goes under a new `--prefix`. `calib profiles report` sets the candidate against the
+  calibration in force by default; `--previous` now takes a collection, measured by `run` into
+  `<prefix>/previous`, to set the others against instead. `calib masters` keeps its labels. The parsing is
   `pfs.drp.qa.comparison.candidates`.
 
 ### Fixed

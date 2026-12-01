@@ -1,58 +1,74 @@
-"""The candidate calibrations of ``drpQa.py calib validate`` and ``calib profiles``, as given on the command line.
+"""The calibrations ``drpQa.py calib validate`` and ``calib profiles`` measure, as given on the command line.
 
-A candidate is ``LABEL=COLLECTION``: the label names it in the report and in its output collection,
-``<prefix>/<label>``, and the collection goes first in the inputs so its calibration is the one resolved.
-The calibration in force is a candidate of every command without being named: the inputs as they are,
-under the label `IN_FORCE`.
+A command measures up to three, each into a collection of a fixed name under its ``--prefix``:
+the calibration in force (`IN_FORCE`: the inputs as they are, measured without being named), the
+candidate (`CANDIDATE`: ``--candidate COLLECTION``, put first in the inputs so its calibration is the
+one resolved) and, for ``calib profiles``, another calibration to set them against (`PREVIOUS`). The
+names are not the user's to choose, so one prefix holds one candidate: another goes under a new prefix.
 """
 
-from collections.abc import Iterable
+from collections.abc import Sequence
 
-__all__ = ["IN_FORCE", "candidates"]
+__all__ = ["CANDIDATE", "IN_FORCE", "PREVIOUS", "candidates"]
 
-#: The label of the calibration in force: the inputs as they are, with no collection before them.
+#: The calibration in force: the inputs as they are, with no collection before them.
 IN_FORCE = "inForce"
+#: The candidate calibration.
+CANDIDATE = "candidate"
+#: A calibration named to set the others against, instead of the one in force.
+PREVIOUS = "previous"
 
 
-def candidates(items: Iterable[str] | None, inForce: bool = True) -> dict[str, str]:
-    """Return each candidate's collection by label, the calibration in force first.
+def _collection(option: str, values: str | Sequence[str] | None) -> str | None:
+    """Return the one collection given for an option, or None; anything else stops the command."""
+    if values is None:
+        return None
+    values = [values] if isinstance(values, str) else list(values)
+    if not values:
+        return None
+    if len(values) > 1:
+        raise SystemExit(
+            f"{option} is given {len(values)} times: one per --prefix; measure another under a new one"
+        )
+    (value,) = values
+    if not value or "=" in value:
+        raise SystemExit(f"{option} {value}: give the collection alone; it takes no label")
+    return value
+
+
+def candidates(
+    candidate: str | Sequence[str] | None,
+    inForce: bool = True,
+    previous: str | Sequence[str] | None = None,
+) -> dict[str, str]:
+    """Return the collection to put first in the inputs for each calibration to measure, by its name.
 
     Parameters
     ----------
-    items : iterable of `str`, optional
-        The ``--candidate`` values, each ``LABEL=COLLECTION``.
+    candidate : `str` or sequence of `str`, optional
+        The ``--candidate`` collection: as parsed, a list with one item.
     inForce : `bool`, optional
-        Include the calibration in force, with an empty collection under
-        the label `IN_FORCE`. Default is `True`.
+        Include the calibration in force. Default is `True`.
+    previous : `str` or sequence of `str`, optional
+        The ``--previous`` collection.
 
     Returns
     -------
     `dict` [`str`, `str`]
-        The collection to put first in the inputs, by label, in the order
-        given; empty for the calibration in force.
+        By `IN_FORCE`, `PREVIOUS` and `CANDIDATE`, in that order, those
+        that apply; the collection is empty for the calibration in force.
 
     Raises
     ------
     SystemExit
-        An item is not ``LABEL=COLLECTION`` with both parts, a label is
-        `IN_FORCE` or given twice, or there is nothing to measure.
+        An option is given twice or with a label (``LABEL=COLLECTION``), or
+        there is nothing to measure.
     """
     out = {IN_FORCE: ""} if inForce else {}
-    for item in items or []:
-        label, equals, collection = item.partition("=")
-        if not equals or not label or not collection:
-            # Without its collection a candidate would be the inputs as they are, under the build's name.
-            raise SystemExit(
-                f"--candidate {item}: give LABEL=COLLECTION; the calibration in force is measured without"
-                f" being named, as {IN_FORCE}"
-            )
-        if label == IN_FORCE:
-            raise SystemExit(
-                f"--candidate {item}: the label {IN_FORCE} names the calibration in force; choose another"
-            )
-        if label in out:
-            raise SystemExit(f"--candidate {item}: the label {label} is given twice")
-        out[label] = collection
+    for name, option, values in ((PREVIOUS, "--previous", previous), (CANDIDATE, "--candidate", candidate)):
+        collection = _collection(option, values)
+        if collection is not None:
+            out[name] = collection
     if not out:
         raise SystemExit("nothing to measure: give a --candidate, or leave out --no-in-force")
     return out

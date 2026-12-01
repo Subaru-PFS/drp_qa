@@ -1,23 +1,22 @@
 r"""``drpQa.py calib profiles``: measure candidate fiberProfiles calibrations before one is certified.
 
-``run`` measures each candidate with ``fiberProfilesQa``, the candidate's collection first in the inputs
-so its ``fiberProfiles`` is the one resolved, into ``<prefix>/<label>``, and the calibration in force
-with the inputs as they are, into ``<prefix>/inForce`` (``--no-in-force`` leaves it out). ``report`` reads each candidate's
-``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Butler and writes the Markdown report
-of `pfs.drp.qa.comparison.calibProfiles`, with a figure per candidate: what to do before certifying, the
+``run`` measures the candidate (``--candidate``) with ``fiberProfilesQa``, its collection first in the
+inputs so its ``fiberProfiles`` is the one resolved, into ``<prefix>/candidate``, and the calibration in
+force with the inputs as they are, into ``<prefix>/inForce`` (``--no-in-force`` leaves it out). ``report``
+reads their ``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Butler and writes the
+Markdown report of `pfs.drp.qa.comparison.calibProfiles`, with a figure: what to do before certifying, the
 fibers whose wing light stands above their neighbours' (measured ones and copies apart), and each
-detector's numbers. A candidate is set against the calibration in force, which then gets no section of
-its own; ``--previous`` names another candidate to set them against instead.
+detector's numbers. The candidate is set against the calibration in force, which then gets no section of
+its own; ``--previous`` names a collection to set them against instead, measured into
+``<prefix>/previous``.
 
     drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
-        --candidate new=u/wtg/run31/fiberProfilesGen
+        --candidate u/wtg/run31/fiberProfilesGen
     drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
-        --candidate new=u/wtg/run31/fiberProfilesGen -o profiles-run31.md
+        --candidate u/wtg/run31/fiberProfilesGen -o profiles-run31.md
 
-A candidate is ``LABEL=COLLECTION``. The label is a name of your choosing: it names the candidate in the
-report and its output collection, ``<prefix>/<label>``. That collection is defined with the candidate's
-collection first, so a label is tied to the collection it was first run with: measure a rebuilt candidate
-under a new label, or a new ``--prefix``.
+The output collections' names are fixed, and each is defined with its calibration's collection first, so
+a prefix holds one candidate: measure a rebuilt candidate under a new ``--prefix``.
 
 ``--visit`` names visits of the run the candidates are for, of any frame type: each gives the task its
 fiber configuration, the date a calibration in force is resolved at, and the detectors it exposed. The
@@ -34,7 +33,7 @@ import time
 from pathlib import Path
 
 from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources
-from pfs.drp.qa.comparison.candidates import IN_FORCE, candidates
+from pfs.drp.qa.comparison.candidates import IN_FORCE, PREVIOUS, candidates
 
 __all__ = ["candidateCommand", "main"]
 
@@ -80,12 +79,10 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--candidate",
         action="append",
-        metavar="LABEL=COLLECTION",
+        metavar="COLLECTION",
         help=(
-            "a candidate besides the calibration in force: its collection goes first in the inputs."
-            " The label is yours to choose and names the output collection, <prefix>/<label>: give a"
-            " rebuilt candidate a new label. Give the collection the build's RUNs sit under, as pipetask names"
-            " them"
+            "the candidate calibration's collection: it goes first in the inputs. One per --prefix. Give the"
+            " collection the build's RUNs sit under, as pipetask names them"
         ),
     )
     parser.add_argument(
@@ -94,7 +91,11 @@ def main(argv=None) -> int:
         action="store_false",
         help="leave out the calibration in force (the inputs as they are): nothing is then compared",
     )
-    parser.add_argument("--prefix", required=True, help="output collections go to <prefix>/<label>")
+    parser.add_argument(
+        "--prefix",
+        required=True,
+        help="output collections go to <prefix>/candidate, <prefix>/inForce and <prefix>/previous",
+    )
     parser.add_argument("--detectors", nargs="+", default=None, help="e.g. b1 r2; default every detector")
     parser.add_argument("--butler", default="/work/datastore")
     parser.add_argument(
@@ -108,19 +109,19 @@ def main(argv=None) -> int:
     parser.add_argument("-o", "--output", default=None, help="report: the Markdown file")
     parser.add_argument(
         "--previous",
-        default=None,
-        help="report: the label of the candidate to set the others against (default: the calibration in force)",
+        action="append",
+        metavar="COLLECTION",
+        help=(
+            "a collection to measure and set the others against, instead of the calibration in force; it is a"
+            " reference only for the detectors it holds"
+        ),
     )
     args = parser.parse_args(argv)
 
-    cands = candidates(args.candidate, args.in_force)
-    if args.previous is not None and args.previous not in cands:
-        raise SystemExit(f"--previous {args.previous} is not one of the candidates: {', '.join(cands)}")
-    # The candidates are set against the calibration in force unless another is named; alone, it is
-    # reported for itself.
-    previous = args.previous
-    if previous is None and IN_FORCE in cands and len(cands) > 1:
-        previous = IN_FORCE
+    cands = candidates(args.candidate, args.in_force, args.previous)
+    # The others are set against the collection named for it, or else the calibration in force; a
+    # calibration measured alone is reported for itself.
+    previous = next((name for name in (PREVIOUS, IN_FORCE) if name in cands and len(cands) > 1), None)
     shown = {
         label: f"`{coll}`" if coll else "the inputs as they are: " + ", ".join(f"`{i}`" for i in args.inputs)
         for label, coll in cands.items()
@@ -209,7 +210,7 @@ def main(argv=None) -> int:
             fibers,
             before,
             title=f"{label}: wing light above the neighboring fibers",
-            previousLabel="in force" if previous in (None, IN_FORCE) else previous,
+            previousLabel="previous" if previous == PREVIOUS else "in force",
         )
         figure.savefig(path, dpi=130, bbox_inches="tight")
         figures[label] = path.name

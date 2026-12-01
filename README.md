@@ -881,13 +881,14 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 
 ### Validating a built calibration
 
-`drpQa.py calib validate` is the verdict after the build: it compares candidate calibrations on the same
-visits. `run` reduces the period's set-cadence and daily arcs and traces (or `--visits`) once per candidate —
-`reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — the candidate's collection first in
-the inputs so its `detectorMap_calib` is the one used, into `<prefix>/<label>`. The calibration in force is a
-candidate without being named: the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
-`<prefix>/inForce`; `--no-in-force` leaves it out, e.g. when it is reduced already and another candidate is
-added. A candidate is `--candidate LABEL=COLLECTION`, with both parts. `report` lays the candidates'
+`drpQa.py calib validate` is the verdict after the build: it compares a candidate calibration with the one in
+force on the same visits. `run` reduces the period's set-cadence and daily arcs and traces (or `--visits`) —
+`reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — twice: with the candidate's
+collection (`--candidate COLLECTION`) first in the inputs, so its `detectorMap_calib` is the one used, into
+`<prefix>/candidate`; and with the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
+`<prefix>/inForce`. The calibration in force is measured without being named; `--no-in-force` leaves it out,
+and without `--candidate` it is measured alone. The collections' names are fixed, so a prefix holds one
+candidate: validate another under a new `--prefix`. `report` lays the two'
 `dmLineResidualMetrics` side by side per detector: the offsets and RMS of every line against the calibration (the
 drift it leaves) and the reserved-line RMS against the visit's own map, medians over the set's images and over
 the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibValidate`,
@@ -895,7 +896,7 @@ the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibVal
 
 ```bash
 python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --detectors b1 r2 \
-    --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
+    --candidate u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
 python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 ```
 
@@ -908,10 +909,10 @@ stack and inputs (read from its collection) and only the visit list changed.
 
 ### Checking fiber profiles before they are certified
 
-`drpQa.py calib profiles` measures candidate `fiberProfiles` calibrations before one is certified. `run`
-measures each candidate with `fiberProfilesQa`, the candidate's collection first in the inputs so its
-`fiberProfiles` is the one resolved (an empty collection means the inputs as they are: the calibration in
-force), into `<prefix>/<label>`. `--visit` names visits of the run the candidates are for, of any frame type:
+`drpQa.py calib profiles` measures a candidate `fiberProfiles` calibration before it is certified. `run`
+measures the candidate (`--candidate COLLECTION`) with `fiberProfilesQa`, its collection first in the inputs so
+its `fiberProfiles` is the one resolved, into `<prefix>/candidate`, and the calibration in force with the
+inputs as they are, into `<prefix>/inForce`. `--visit` names visits of the run the candidates are for, of any frame type:
 each gives the fiber configuration, the date the calibration in force is resolved at and the detectors it
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
@@ -929,22 +930,20 @@ light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candid
   where the build had nothing usable, such as a masked region of the detector, and is not a shape there.
 - **Detectors**: each detector's numbers, with the change from the calibration in force.
 
-A candidate is `LABEL=COLLECTION`. The label is a name of your choosing: it names the candidate in the report
-and its output collection, `<prefix>/<label>`. That collection is defined with the candidate's collection first, so
-a label stays with the collection it was first run with: measure a rebuilt candidate under a new label or a new
-`--prefix`. Give the collection the build's RUNs sit under, as `pipetask` names them; a RUN outside it counts as
-not the candidate's.
+The output collections' names are fixed, and each is defined with its calibration's collection first, so a
+prefix holds one candidate: measure a rebuilt candidate under a new `--prefix`. Give the collection the build's
+RUNs sit under, as `pipetask` names them; a RUN outside it counts as not the candidate's.
 
-The calibration in force is measured without being named, with the inputs as they are, into `<prefix>/inForce`:
-it is whatever is certified for each detector, whichever run built it. The candidates are set against it, and it
-gets no section of its own. `--no-in-force` leaves it out; `--previous LABEL` sets the others against another
-candidate instead, and a named collection is a reference only for the detectors it holds.
+The calibration in force is measured without being named: it is whatever is certified for each detector,
+whichever run built it. The candidate is set against it, and it gets no section of its own. `--no-in-force`
+leaves it out. `--previous COLLECTION` measures that collection too, into `<prefix>/previous`, and sets the
+others against it instead; a named collection is a reference only for the detectors it holds.
 
 ```bash
 python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate new=<the build's output collection>
+    --candidate <the build's output collection>
 python bin.src/drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate new=<the build's output collection> -o profiles-run31.md
+    --candidate <the build's output collection> -o profiles-run31.md
 ```
 
 A fiber is over the limit when its wing fraction is more than 0.01 (`metrics.fiberProfiles.WING_EXCESS_LIMIT`)

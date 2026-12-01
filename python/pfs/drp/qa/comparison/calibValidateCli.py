@@ -1,16 +1,16 @@
 r"""``drpQa.py calib validate``: validate candidate detectorMap calibrations against each other on the same visits.
 
-``run`` reduces the chosen visits once per candidate, with the candidate's collection first in the
-inputs so its ``detectorMap_calib`` is the one used, and once with the inputs as they are, for the
-calibration in force (``inForce``; ``--no-in-force`` leaves it out), in two ``pipetask`` commands — ``reduceExposure``
+``run`` reduces the chosen visits with the candidate's collection (``--candidate``) first in the
+inputs, so its ``detectorMap_calib`` is the one used, and once with the inputs as they are, for the
+calibration in force (``--no-in-force`` leaves it out), in two ``pipetask`` commands — ``reduceExposure``
 with drpActor's arc/trace configuration, then ``dmLineResiduals`` on the reductions — into
-``<prefix>/<label>``. ``report`` reads each candidate's ``dmLineResidualMetrics`` from the Butler and
+``<prefix>/candidate`` and ``<prefix>/inForce``. ``report`` reads each one's ``dmLineResidualMetrics`` from the Butler and
 writes the Markdown comparison of `pfs.drp.qa.comparison.calibValidate` with a figure per detector,
 and a slit-offset section per candidate -- the fibers whose slit offset is an outlier in two or more
 arms -- with the change from the previous run's calibration when ``--previous`` names it.
 
     drpQa.py calib validate run --period run31 --opdb-host pfsa-db \\
-        --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick \\
+        --candidate u/wtg/pipe2d-1941/detectorMaps-pick \\
         --detectors b1 r2 --prefix u/wtg/pipe2d-1941/validate
     drpQa.py calib validate report ... -o validate-run31.md
 
@@ -126,8 +126,8 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--candidate",
         action="append",
-        metavar="LABEL=COLLECTION",
-        help="a candidate besides the calibration in force: its collection goes first in the inputs",
+        metavar="COLLECTION",
+        help="the candidate calibration's collection: it goes first in the inputs. One per --prefix",
     )
     parser.add_argument(
         "--no-in-force",
@@ -143,7 +143,9 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--inputs", nargs="+", default=["PFS/defaults"], help="the inputs after the candidate"
     )
-    parser.add_argument("--prefix", required=True, help="output collections go to <prefix>/<label>")
+    parser.add_argument(
+        "--prefix", required=True, help="output collections go to <prefix>/candidate and <prefix>/inForce"
+    )
     parser.add_argument(
         "--work-dir", default="~/.cache/drp_qa/validate", help="run: where the pipetask logs go"
     )

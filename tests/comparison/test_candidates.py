@@ -1,31 +1,36 @@
-"""Tests for `pfs.drp.qa.comparison.candidates`: the candidates named on a command line."""
+"""Tests for `pfs.drp.qa.comparison.candidates`: the calibrations named on a command line."""
 
 import pytest
 
-from pfs.drp.qa.comparison.candidates import IN_FORCE, candidates
+from pfs.drp.qa.comparison.candidates import CANDIDATE, IN_FORCE, PREVIOUS, candidates
 
 
-def testTheCalibrationInForceIsACandidateWithoutBeingNamed():
+def testTheCalibrationInForceIsMeasuredWithoutBeingNamed():
     assert candidates(None) == {IN_FORCE: ""}  # alone: the inputs as they are
-    given = candidates(["new=u/me/gen", "pick=u/me/pick"])
-    assert given == {IN_FORCE: "", "new": "u/me/gen", "pick": "u/me/pick"}
-    assert list(given) == [IN_FORCE, "new", "pick"]  # in force first, then as given
-    # Negative control: left out, it is no candidate.
-    assert candidates(["new=u/me/gen"], inForce=False) == {"new": "u/me/gen"}
+    assert candidates(["u/me/gen"]) == {IN_FORCE: "", CANDIDATE: "u/me/gen"}
+    assert candidates("u/me/gen") == candidates(["u/me/gen"])
+    # Negative control: left out, it is not measured.
+    assert candidates(["u/me/gen"], inForce=False) == {CANDIDATE: "u/me/gen"}
 
 
-def testACandidateNeedsItsLabelAndItsCollection():
-    """Without its collection it would be the inputs as they are: the calibration in force, under the build's name."""
-    for item in ("u/me/gen", "=u/me/gen", "new=", "asis="):
-        with pytest.raises(SystemExit, match="LABEL=COLLECTION"):
+def testTheNamesAreFixed():
+    """The output collections are named by these: nothing typed on the command line reaches a name."""
+    given = candidates(["u/me/gen"], previous=["PFS/calib/old"])
+    assert given == {IN_FORCE: "", PREVIOUS: "PFS/calib/old", CANDIDATE: "u/me/gen"}
+    assert list(given) == ["inForce", "previous", "candidate"]
+
+
+def testOneCandidateAndNoLabel():
+    with pytest.raises(SystemExit, match="--candidate is given 2 times"):
+        candidates(["u/me/gen", "u/me/gen2"])
+    with pytest.raises(SystemExit, match="--previous is given 2 times"):
+        candidates(None, previous=["a", "b"])
+    # The earlier syntax, LABEL=COLLECTION, would otherwise be taken for a collection of that name.
+    for item in ("new=u/me/gen", "asis=", "=u/me/gen", ""):
+        with pytest.raises(SystemExit, match="takes no label"):
             candidates([item])
-    with pytest.raises(SystemExit, match="given twice"):
-        candidates(["new=a", "new=b"])
-    with pytest.raises(SystemExit, match="names the calibration in force"):
-        candidates([f"{IN_FORCE}=u/me/gen"])
-    # The label is free once the calibration in force is left out of the command.
-    with pytest.raises(SystemExit, match="names the calibration in force"):
-        candidates([f"{IN_FORCE}=u/me/gen"], inForce=False)
+    with pytest.raises(SystemExit, match="takes no label"):
+        candidates(None, previous=["old=PFS/calib/old"])
 
 
 def testNothingToMeasureStopsTheCommand():
