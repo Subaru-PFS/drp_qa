@@ -97,7 +97,9 @@ def _blockMean(image: np.ndarray, side: int) -> np.ndarray:
         return image
     height, width = (image.shape[0] // side) * side, (image.shape[1] // side) * side
     blocks = image[:height, :width].reshape(height // side, side, width // side, side)
-    return np.nanmean(blocks, axis=(1, 3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)  # a block with no usable pixel
+        return np.nanmean(blocks, axis=(1, 3))
 
 
 def halfDifferenceNoise(
