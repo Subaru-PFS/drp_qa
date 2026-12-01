@@ -146,7 +146,8 @@ the pipeline/config glue to run them.
     own process: it builds the half-masters and reduces held-out darks with `pipetask`, measures through
     `butlerQueries`, stores parquet tables in its output directory and writes the report from them, with
     `plotting/masterNoise.py`'s figures. No task and no dataset type. Where ISR fits the dark's amplitude per
-    exposure (r3), the time in every formula is the one ISR logged (`darkScaleFromLog`), not the exposure's.
+    exposure (r3), the time in every formula is the one ISR recorded (`darkScaleFromMetadata`, or `darkScaleFromLog` for a
+    reduction made before the metadata held it), not the exposure's.
     Tested in `tests/metrics/test_masterNoise.py` and, on synthetic masters behind a stub Butler, in
     `tests/comparison/test_calibMasters.py`.
   - `slitOffsets` is the slit-offset measurement (PIPE2D-1677): per-fiber outliers within an MTP

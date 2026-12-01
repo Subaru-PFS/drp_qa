@@ -18,7 +18,7 @@ Units: a bias is in electrons, a dark in electrons per second, and the tables ho
 report quotes a dark for one exposure time.
 
 Where ISR fits the dark's amplitude to each exposure (it does on r3, whose glow changes from
-night to night), the time a dark is scaled to is the fitted one, which ISR logs: the master's
+night to night), the time a dark is scaled to is the fitted one, which ISR records: the master's
 noise is multiplied by it, and a bias no longer cancels at the dark frames' length. The frames
 table holds that time (``scaleTime``), the prediction uses it, and the report gives such a
 detector a section of its own.
@@ -50,6 +50,7 @@ __all__ = [
     "buildMasterReport",
     "combineCommand",
     "darkScaleFromLog",
+    "darkScaleFromMetadata",
     "detectorWhere",
     "groupFrames",
     "halfCollection",
@@ -303,12 +304,34 @@ def removeCommands(butler: str, collection: str) -> list[list[str]]:
     ]
 
 
+def darkScaleFromMetadata(metadata: Mapping | None) -> float | None:
+    """Return the time ISR scaled the dark to, from its task metadata; `None` where it holds none.
+
+    Where a detector has a box to fit the dark's amplitude in, ISR subtracts no dark by dark
+    time: it fits the master's amplitude in the box and records the time the master, which is
+    per second, was scaled to as ``darkScale``, among the task's own scalars: the ``isr``
+    section of ``isr_metadata``. A reduction made before ISR recorded it holds none; its log
+    has the same number (`darkScaleFromLog`).
+
+    Parameters
+    ----------
+    metadata : mapping
+        ``isr_metadata`` as a plain mapping (`pfs.drp.qa.metrics.reductionStats.asMapping`).
+    """
+    if not isinstance(metadata, Mapping):
+        return None
+    for source in (metadata.get("isr"), metadata):
+        if isinstance(source, Mapping) and source.get("darkScale") is not None:
+            return float(source["darkScale"])
+    return None
+
+
 def darkScaleFromLog(messages: Iterable[str]) -> float | None:
     """Return the time ISR scaled the dark to, from its log; `None` where it did not fit one.
 
-    Where a detector has a box to fit the dark's amplitude in, ISR subtracts no dark by dark
-    time: it fits the master's amplitude in the box and logs ``Scaled dark exposure by <time>
-    (<time over dark time>/second)``. The time is in seconds of the master, which is per second.
+    ISR logs ``Scaled dark exposure by <time> (<time over dark time>/second)`` where it fits
+    the dark's amplitude. For a reduction whose metadata does not hold the number
+    (`darkScaleFromMetadata`).
     """
     found = None
     for message in messages:

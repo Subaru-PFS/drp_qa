@@ -24,7 +24,7 @@ made, and earlier sections to the weekly tag alone.
   directory. `report` writes `report.md` and its figures from them, without the stack: what stands out, the
   variance the candidates add to an exposure beside the masters in force and as a share of the exposure's own,
   the half-masters, the held-out frames against the prediction, and a section for a detector whose dark ISR
-  fits per exposure (r3), where the fitted factor ISR logged enters the prediction. A listing for the person
+  fits per exposure (r3), where the fitted factor ISR recorded enters the prediction. A listing for the person
   certifying, recorded in `registry.EXCLUSIONS`: nothing is loaded into qadb, and the Butler keeps only the
   half-masters. See *Checking a master bias or dark before it is certified* in the README.
 - **`metrics.masterNoise`: the measurements behind it** (PIPE2D-1937) — stack-free: `halfDifferenceNoise` and

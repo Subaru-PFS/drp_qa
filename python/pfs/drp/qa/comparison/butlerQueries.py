@@ -734,24 +734,34 @@ def readDarkScale(
 ) -> float | None:
     """Return the time ISR scaled the dark to in one detector image, or `None`.
 
-    Read from the ``isr_log`` stored beside the reduced image
-    (`pfs.drp.qa.comparison.calibMasters.darkScaleFromLog`). `None` where ISR did not fit the
-    dark's amplitude, and where no log is stored.
+    Read from the ``isr_metadata`` stored beside the reduced image, and from its ``isr_log``
+    for a reduction made before ISR recorded it there
+    (`pfs.drp.qa.comparison.calibMasters.darkScaleFromMetadata`, `darkScaleFromLog`). `None`
+    where ISR did not fit the dark's amplitude, and where neither is stored.
     """
-    from pfs.drp.qa.comparison.calibMasters import darkScaleFromLog
+    from pfs.drp.qa.comparison.calibMasters import darkScaleFromLog, darkScaleFromMetadata
+    from pfs.drp.qa.metrics.reductionStats import asMapping
 
-    try:
-        log = butler.get(
-            "isr_log",
-            instrument=instrument,
-            visit=int(visit),
-            arm=arm,
-            spectrograph=int(spectrograph),
-            collections=collections,
-        )
-    except LookupError:
-        return None
-    return darkScaleFromLog(record.message for record in log)
+    readers = {
+        "isr_metadata": lambda stored: darkScaleFromMetadata(asMapping(stored)),
+        "isr_log": lambda stored: darkScaleFromLog(record.message for record in stored),
+    }
+    for name, read in readers.items():
+        try:
+            stored = butler.get(
+                name,
+                instrument=instrument,
+                visit=int(visit),
+                arm=arm,
+                spectrograph=int(spectrograph),
+                collections=collections,
+            )
+        except LookupError:
+            continue
+        scale = read(stored)
+        if scale is not None:
+            return scale
+    return None
 
 
 def readSkyTraces(

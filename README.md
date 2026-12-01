@@ -973,7 +973,8 @@ again. The report (`pfs.drp.qa.comparison.calibMasters`) gives:
 - **Dark fitted per exposure**: on r3, whose glow changes from night to night, ISR does not subtract the dark
   by dark time. It fits the master's amplitude in a box at the glow's peak and subtracts the master times that
   factor, so the master's noise is multiplied by it and a bias no longer cancels at the dark frames' length.
-  The command reads the factor ISR logged for each held-out frame, predicts each pair by its own two factors,
+  The command reads the factor ISR recorded for each held-out frame (in its task metadata, or its log for a
+  reduction made before the metadata held it), predicts each pair by its own two factors,
   and gives the detector a section: the factors, the shared variance by region of the detector, and what the
   candidates add over the factors seen.
 

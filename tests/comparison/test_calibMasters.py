@@ -3,7 +3,8 @@
 The masters are built here from frames of white noise, as cp_pipe builds them (a bias is the mean of its
 frames; a dark is the mean of its frames less the bias, per second), and subtracted from dark frames that
 are in none, as ISR does. Detector b1 has its dark subtracted by dark time. On r3 the dark is scaled to a
-time fitted to each frame, which the stub ``isr_log`` states as ISR's does.
+time fitted to each frame, which the stub ``isr_log`` states as ISR's does; the stub holds no
+``isr_metadata`` unless a test stores one, as a reduction made before ISR recorded the scale there.
 """
 
 import itertools
@@ -74,6 +75,7 @@ class StubButler:
         self.masters = {}  # (kind, collection, arm, spectrograph) -> exposure
         self.frames = {}  # (collection, visit, arm, spectrograph) -> exposure
         self.logs = {}  # (collection, visit, arm, spectrograph) -> messages
+        self.metadata = {}  # (collection, visit, arm, spectrograph) -> ISR's task metadata
         self.provenance = {}  # (visit, arm, spectrograph) -> the postISRCCD's header
         self.byId = {}
         self.collections = SimpleNamespace(query_info=self.runs)
@@ -140,6 +142,12 @@ class StubButler:
             if key not in self.provenance:
                 raise LookupError(f"no {what} for {dataId}")
             return self.provenance[key]
+        if what == "isr_metadata":
+            for collection in collections:
+                key = (collection, dataId["visit"], dataId["arm"], dataId["spectrograph"])
+                if key in self.metadata:
+                    return SimpleNamespace(to_dict=lambda key=key: self.metadata[key])
+            raise LookupError(f"no {what} for {dataId} in {collections}")
         store = self.logs if what == "isr_log" else self.frames
         for collection in collections:
             key = (collection, dataId["visit"], dataId["arm"], dataId["spectrograph"])
@@ -392,6 +400,34 @@ def testDarkScaleIsReadFromIsrsLog():
     assert calibMasters.darkScaleFromLog(["Scaled dark exposure by -12.0 (-0.013/second)"]) == -12.0
     # Where ISR subtracts the dark by dark time it logs no scale.
     assert calibMasters.darkScaleFromLog(["Applying dark"]) is None
+
+
+def testDarkScaleIsReadFromIsrsMetadataFirst(world):
+    """ISR's own scalars are the ``isr`` section of its metadata; its log is for reductions without it."""
+    nested = {
+        "isr": {"darkScale": 355.4088, "darkScalePerSecond": 1.185},
+        "isr:assembleCcd": {"darkScale": 9.9},
+    }
+    assert calibMasters.darkScaleFromMetadata(nested) == 355.4088
+    assert calibMasters.darkScaleFromMetadata({"darkScale": 12.5}) == 12.5
+    assert calibMasters.darkScaleFromMetadata({"isr": {"nCR": 3}}) is None
+    assert calibMasters.darkScaleFromMetadata(None) is None
+
+    collection = calibMasters.isrCollection(PREFIX, "new")
+    key = (collection, HELD_OUT[0], "r", 3)
+    logged = butlerQueries.readDarkScale(world, HELD_OUT[0], "r", 3, collection)
+    assert logged == pytest.approx(FACTORS[HELD_OUT[0]] * EXPOSURE_TIME)
+    try:
+        world.metadata[key] = {"isr": {"darkScale": 361.2345}}
+        assert butlerQueries.readDarkScale(world, HELD_OUT[0], "r", 3, collection) == 361.2345
+        # Metadata from before ISR recorded the scale: the log still gives it.
+        world.metadata[key] = {"isr": {"nCR": 3}}
+        assert butlerQueries.readDarkScale(world, HELD_OUT[0], "r", 3, collection) == logged
+        # Negative control: a detector ISR fits no dark on has neither.
+        world.metadata[(collection, HELD_OUT[0], "b", 1)] = {"isr": {"nCR": 3}}
+        assert butlerQueries.readDarkScale(world, HELD_OUT[0], "b", 1, collection) is None
+    finally:
+        world.metadata.clear()
 
 
 def testACandidateIsLabelEqualsCollection():
