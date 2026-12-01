@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-01
+
 ### Changed
 
 - **A bootstrap's arcs and traces are a cadence of their own** (PIPE2D-2044) — `comparison.classify` gives the
