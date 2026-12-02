@@ -676,7 +676,8 @@ def recipeRun(periods, visit, listing):
 
     In time order: an attempt at the full-slit set given up after its traces and Argon (100 to 103,
     group 1); a trace on one arm alone (110); the full-slit set (111 to 135, group 2) and its
-    engineering-fiber arcs (136 to 138, no group); the b+m set, its arcs taken as two exposures and
+    engineering-fiber arcs (136 to 138, no group); one HgCd exposure taken again (139, group 7); the
+    b+m set, its arcs taken as two exposures and
     then one and its traces three in all (140 to 154, group 3); HgCd and Neon taken again the night
     after (160 to 165, group 4); Neon and traces behind the black dots and Neon on one fiber group
     (170 to 178, group 5); a second full-slit set (180 to 197, group 6); and a Neon every night
@@ -703,6 +704,7 @@ def recipeRun(periods, visit, listing):
                 for k, lamp in enumerate(arcs)
             ),
             *sequence(136, 3, "2026-01-03 03:50", "iisNeon", 10, name="DetectorMap test (Ne)"),
+            *sequence(139, 1, "2026-01-03 03:55", "hgcd", 50, group=7),
             *(
                 sequence(140 + 2 * k, 2, f"2026-01-03 04:{2 * k:02d}", lamp, 11 + k, cameras=MED, group=3)
                 for k, lamp in enumerate(("argon", "xenon", "neon", "krypton"))
@@ -795,14 +797,24 @@ def testRecipeNotesNameWhatTheSetLacksAndWhatFollowsIt(recipeRun):
     assert len(short) == 1 and "3 of 10" in short[0]
     after = notes[-1]
     assert "160–162" in after and "163–165" in after and "180–182" in after  # taken again, and the later set
+    # One exposure taken again between the full-slit set and the b+m set: after its own configuration's.
+    assert "139" in after
     assert "201" not in after and "204" not in after  # not the nightly arc
     assert "170" not in after and "136" not in after  # nor what is no recipe exposure
+    assert "140" not in after and "152" not in after  # nor the set's own exposures
+    # Named as visit ranges, the full-slit set alone: no b+m exposure in it, and the b+m set is not
+    # "taken after" it, being of the other configuration.
+    alone = recipeSequences(visits)
+    alone = alone[alone["pfs_visit_id"].isin(FULL_SET)]
+    ofFullSlit = recipeNotes(visits, alone)
+    assert any(MEDIUM in note and "**" in note for note in ofFullSlit)
+    assert "139" in ofFullSlit[-1] and "140" not in ofFullSlit[-1] and "152" not in ofFullSlit[-1]
     # A run with no b+m set says so; Negative control: the full run does not.
     lacking = recipeNotes(recipeRun(drop=range(11, 21)), calibrationSet(recipeRun(drop=range(11, 21))))
     assert any(MEDIUM in note and "**" in note for note in lacking)
     assert not any(MEDIUM in note and "**" in note for note in notes)
     # Nothing short and nothing after: no note.
-    only = recipeRun(drop=[1, 2, *range(11, 16), *range(15, 45)])
+    only = recipeRun(drop=[1, 2, *range(11, 16), *range(15, 51)])
     assert calibrationSet(only)["pfs_visit_id"].tolist() == FULL_SET
     assert [note for note in recipeNotes(only, calibrationSet(only)) if FULL_SLIT in note] == []
 

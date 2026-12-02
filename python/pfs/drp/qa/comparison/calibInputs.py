@@ -328,8 +328,9 @@ def recipeCounts(chosen: pd.DataFrame) -> pd.DataFrame:
 def recipeNotes(visits: pd.DataFrame, chosen: pd.DataFrame) -> list[str]:
     """Return the report's lines on a set against the recipe.
 
-    A configuration the set lacks, the lamps it holds fewer exposures of than the recipe takes,
-    and the recipe sequences taken after it, which are no part of it unless their visits are named.
+    A configuration the set holds no exposure of, the lamps it holds fewer exposures of than the
+    recipe takes, and the recipe exposures taken after it in each configuration (not the nightly arc
+    and trace), which are no part of it unless their visits are named.
 
     Parameters
     ----------
@@ -344,21 +345,23 @@ def recipeNotes(visits: pd.DataFrame, chosen: pd.DataFrame) -> list[str]:
         Markdown list items; none when the set is the recipe's and nothing follows it.
     """
     notes = []
-    counts = recipeCounts(chosen)
-    for configuration, table in counts.groupby("configuration", sort=False):
+    recipe = recipeSequences(visits)
+    after = [recipe.iloc[:0]]
+    for configuration, table in recipeCounts(chosen).groupby("configuration", sort=False):
         if not table["exposures"].any():
-            notes.append(f"- **No {configuration} set**: no sequence group holds every lamp of its recipe.")
+            notes.append(f"- **No {configuration} exposures in the set.**")
             continue
         short = table[table["exposures"] < table["nominal"]]
         if not short.empty:
             listed = ", ".join(f"{r.lamp} {r.exposures} of {r.nominal}" for r in short.itertuples())
             notes.append(f"- Fewer exposures than the recipe takes ({configuration}): {listed}.")
-    if chosen.empty:
-        return notes
-    recipe = recipeSequences(visits)
-    later = recipe[(recipe["pfs_visit_id"] > chosen["pfs_visit_id"].max())]
+        # After this configuration's own exposures: the other configuration's may be taken later.
+        last = chosen.loc[chosen["configuration"] == configuration, "pfs_visit_id"].max()
+        after.append(recipe[(recipe["configuration"] == configuration) & (recipe["pfs_visit_id"] > last)])
+    later = pd.concat(after)
+    later = later[~later["pfs_visit_id"].isin(chosen["pfs_visit_id"])]
     if "cadence" in later:
-        later = later[later["cadence"] == "set"]  # not the nightly arc and trace
+        later = later[later["cadence"] != "daily"]  # not the nightly arc and trace
     if not later.empty:
         nights = []
         for night, ofNight in later.groupby(later["time_exp_start"].dt.strftime("%Y-%m-%d"), sort=True):

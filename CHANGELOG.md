@@ -36,7 +36,7 @@ made, and earlier sections to the weekly tag alone.
   `<prefix>/inForce`, and `--no-in-force` leaves it out. A value with a `=`, or an option given twice, is an
   error: a second candidate goes under a new `--prefix`. `calib profiles report` sets the candidate against the
   calibration in force by default; `--previous` now takes a collection, measured by `run` into
-  `<prefix>/previous`, to set the others against instead. `calib masters` keeps its labels. The parsing is
+  `<prefix>/previous`, to set the candidate against in place of the calibration in force. `calib masters` keeps its labels. The parsing is
   `pfs.drp.qa.comparison.candidates`.
 
 ### Fixed

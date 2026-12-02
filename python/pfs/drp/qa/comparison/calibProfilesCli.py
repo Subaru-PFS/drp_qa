@@ -7,8 +7,8 @@ reads their ``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Bu
 Markdown report of `pfs.drp.qa.comparison.calibProfiles`, with a figure: what to do before certifying, the
 fibers whose wing light stands above their neighbours' (measured ones and copies apart), and each
 detector's numbers. The candidate is set against the calibration in force, which then gets no section of
-its own; ``--previous`` names a collection to set them against instead, measured into
-``<prefix>/previous``.
+its own; ``--previous`` names a collection to measure and set it against in place of the calibration in
+force, into ``<prefix>/previous``.
 
     drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate u/wtg/run31/fiberProfilesGen
@@ -112,14 +112,15 @@ def main(argv=None) -> int:
         action="append",
         metavar="COLLECTION",
         help=(
-            "a collection to measure and set the others against, instead of the calibration in force; it is a"
-            " reference only for the detectors it holds"
+            "a collection to measure and set the candidate against, in place of the calibration in force; it is"
+            " a reference only for the detectors it holds"
         ),
     )
     args = parser.parse_args(argv)
 
-    cands = candidates(args.candidate, args.in_force, args.previous)
-    # The others are set against the collection named for it, or else the calibration in force; a
+    # A named reference takes the place of the calibration in force: the report has one reference.
+    cands = candidates(args.candidate, args.in_force and not args.previous, args.previous)
+    # The candidate is set against the collection named for it, or else the calibration in force; a
     # calibration measured alone is reported for itself.
     previous = next((name for name in (PREVIOUS, IN_FORCE) if name in cands and len(cands) > 1), None)
     shown = {

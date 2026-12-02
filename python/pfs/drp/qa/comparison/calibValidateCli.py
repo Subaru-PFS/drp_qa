@@ -56,16 +56,16 @@ def chooseVisits(args) -> pd.DataFrame:
 
     opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
     classified = readClassified(opdb, period, periods)
-    inSet = classified["pfs_visit_id"].isin(calibrationSet(classified)["pfs_visit_id"])
-    classified = classified.assign(inSet=inSet)
     if args.visits:
         visit = classified["pfs_visit_id"]
         inRanges = pd.Series(False, index=classified.index)
         for first, last in args.visits:
             inRanges |= (visit >= first) & (visit <= last)
-        chosen = classified[inRanges]
+        # The named visits may be another set than the run's first: those taken as a set are the set.
+        chosen = classified[inRanges].assign(inSet=lambda rows: rows["cadence"] == "set")
     else:
-        chosen = classified[inSet | (classified["cadence"] == "daily")]
+        inSet = classified["pfs_visit_id"].isin(calibrationSet(classified)["pfs_visit_id"])
+        chosen = classified.assign(inSet=inSet)[inSet | (classified["cadence"] == "daily")]
     chosen = chosen[chosen["sequence_type"].isin(["scienceArc", "scienceTrace"])]
     # Not the engineering-fiber lamps: they test nothing the science fibers' calibration is built from.
     chosen = chosen[~chosen["cmd_str"].map(lambda c: "(IIS)" in " ".join(lampsOf(c)))]
@@ -144,7 +144,7 @@ def main(argv=None) -> int:
         "--no-in-force",
         dest="in_force",
         action="store_false",
-        help="leave out the calibration in force (the inputs as they are), e.g. when it is reduced already",
+        help="leave out the calibration in force (the inputs as they are): the candidate is measured alone",
     )
     parser.add_argument("--detectors", nargs="+", required=True, help="e.g. b1 r2")
     parser.add_argument("--butler", default="/work/datastore")
@@ -172,9 +172,9 @@ def main(argv=None) -> int:
 
     from lsst.daf.butler import Butler
 
+    cands = candidates(args.candidate, args.in_force)  # before anything is read: a mistake stops here
     butler = Butler(args.butler, writeable=False)
     visits = dropWithoutPfsConfig(butler, args, chooseVisits(args))
-    cands = candidates(args.candidate, args.in_force)
     shown = {
         label: f"`{coll}`" if coll else "the inputs as they are: " + ", ".join(f"`{i}`" for i in args.inputs)
         for label, coll in cands.items()

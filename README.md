@@ -950,8 +950,9 @@ RUNs sit under, as `pipetask` names them; a RUN outside it counts as not the can
 
 The calibration in force is measured without being named: it is whatever is certified for each detector,
 whichever run built it. The candidate is set against it, and it gets no section of its own. `--no-in-force`
-leaves it out. `--previous COLLECTION` measures that collection too, into `<prefix>/previous`, and sets the
-others against it instead; a named collection is a reference only for the detectors it holds.
+leaves it out. `--previous COLLECTION` measures that collection in place of the calibration in force, into
+`<prefix>/previous`, and sets the candidate against it; a named collection is a reference only for the
+detectors it holds.
 
 ```bash
 python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \

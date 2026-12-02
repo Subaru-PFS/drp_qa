@@ -411,18 +411,19 @@ def testReportSetsTheCandidateAgainstTheCalibrationInForce(measured):
 
 def testPreviousNamesACollectionToSetTheOthersAgainst(measured, capsys, monkeypatch):
     assert calibProfilesCli.main([*measured.argv, "--previous", "PFS/calib/old"]) == 0
-    assert measured.read == ["u/me/p/inForce", "u/me/p/previous", "u/me/p/candidate"]
+    # It takes the place of the calibration in force: the report has one reference, and one candidate.
+    assert measured.read == ["u/me/p/previous", "u/me/p/candidate"]
     labels = {line.split(":")[0] for line in sections(measured.directory)}
-    assert labels == {"## inForce", "## candidate"}  # the reference has no section and no figure of its own
-    assert sorted(path.name for path in measured.directory.glob("*.png")) == [
-        "profiles-candidate.png",
-        "profiles-inForce.png",
-    ]
-    # The run measures it too, its collection first in the inputs, under its fixed name.
+    assert labels == {"## candidate"}  # the reference has no section and no figure of its own
+    assert sorted(path.name for path in measured.directory.glob("*.png")) == ["profiles-candidate.png"]
+    # The run measures it, its collection first in the inputs, under its fixed name, and not the
+    # calibration in force.
     monkeypatch.setattr(calibProfilesCli.subprocess, "run", None)
+    capsys.readouterr()
     run = ["run", *measured.argv[1 : measured.argv.index("-o")], "--previous", "PFS/calib/old", "--dry-run"]
     assert calibProfilesCli.main(run) == 0
-    assert "-i PFS/calib/old,PFS/defaults -o u/me/p/previous" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "-i PFS/calib/old,PFS/defaults -o u/me/p/previous" in out and "inForce" not in out
 
 
 def testTheCalibrationInForceAloneIsReportedForItself(measured):

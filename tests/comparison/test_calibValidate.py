@@ -298,6 +298,12 @@ def testVisitRangesTakeEveryArcAndTraceInThem(world, services):
     # 2 is a one-off trace and 40 a bootstrap's arc: a range takes them, whatever their cadence.
     assert sorted(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"]) == [2, *SET, 40]
     assert sorted(chosen(world, ("visits", [(10, 12), (20, 21)]))["pfs_visit_id"]) == [10, 11, 12, 20, 21]
+    # The named visits may be another set than the run's first: those taken as a set are "the set" in
+    # the report, the others the nights after it. 70 to 72 are in no calibration set of the run.
+    named = chosen(world, ("visits", [(70, 72), (200, 201)])).set_index("pfs_visit_id")["inSet"]
+    assert named.loc[70:72].all() and not named.loc[200:201].any()
+    # Negative control: unnamed, the set is the run's calibration set, which they are no part of.
+    assert 70 not in set(chosen(world)["pfs_visit_id"])
     # Negative control: the engineering-fiber arcs are in the range, and only their lamp keeps them out.
     services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
     assert {30, 31, 32} <= set(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"])
@@ -423,7 +429,29 @@ def testACandidateWhoseReductionFailedIsNotMeasured(world, capsys):
         ("u/me/validate/candidate", True),
     ]
     assert "inForce (reduce)" in capsys.readouterr().err
-    # Negative control: with every command succeeding the status is 0 (the test above).
+    # Negative control: with every command succeeding both are measured, and the status is 0.
+    world.status.clear()
+    world.commands.clear()
+    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
+    assert len(world.commands) == 4
+
+
+def testTheOldCandidateSyntaxStopsTheCommandBeforeAnythingIsRead(world, services):
+    for item in ("pick=u/me/pick", "asis="):
+        argv = [
+            "run",
+            "--period",
+            "run1",
+            "--prefix",
+            "u/me/validate",
+            "--detectors",
+            "b1",
+            "--candidate",
+            item,
+        ]
+        with pytest.raises(SystemExit, match="takes no label"):
+            calibValidateCli.main(argv)
+    assert services.opdbs == [] and services.butlers == [] and world.commands == []
 
 
 def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatch):

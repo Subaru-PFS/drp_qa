@@ -105,7 +105,7 @@ def fetch(opdb, period: Period, now: datetime.datetime | None = None) -> tuple[d
 
 
 def _designNames(frames: dict[str, pd.DataFrame]) -> pd.Series:
-    """Return the shaka designs' names as a Series indexed by ``pfs_design_id``, for `classifyVisits`."""
+    """Return the home and shaka designs' names as a Series indexed by ``pfs_design_id``, for `classifyVisits`."""
     return frames["designNames"].set_index("pfs_design_id")["design_name"]
 
 
@@ -451,6 +451,8 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
         say("\nno calibration set in the run; no normal values made")
         return
     say(f"\nnormal values from the calibration set, each beside its value in {args.previous_collection}")
+    for configuration in _withoutSet(args, visits):
+        say(f"no {configuration} calibration set in the run: no normal values are made from one")
     compared, stored, refused = makeValues(
         qadb,
         output,
@@ -497,6 +499,16 @@ def _calibRanges(args, visits: pd.DataFrame) -> list[tuple[int, int]]:
     from pfs.drp.qa.comparison.calibInputs import calibrationSet
 
     return _ranges(int(v) for v in calibrationSet(visits)["pfs_visit_id"])
+
+
+def _withoutSet(args, visits: pd.DataFrame) -> list[str]:
+    """Return the recipe's configurations the run has no calibration set of; none with ``--calib-visits``."""
+    if args.calib_visits:
+        return []
+    from pfs.drp.qa.comparison.calibInputs import calibrationSet, recipeCounts
+
+    exposures = recipeCounts(calibrationSet(visits)).groupby("configuration", sort=False)["exposures"].sum()
+    return [configuration for configuration, count in exposures.items() if not count]
 
 
 def _ranges(values) -> list[tuple[int, int]]:

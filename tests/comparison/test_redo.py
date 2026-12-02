@@ -199,6 +199,19 @@ def testCalibRangesAreTheCalibrationSets(periods, visit, listing):
     # --calib-visits overrides, and takes several ranges.
     assert _calibRanges(SimpleNamespace(calib_visits=[[5, 9]]), visits) == [(5, 9)]
     assert _calibRanges(SimpleNamespace(calib_visits=[[10, 21], [50, 61]]), visits) == [(10, 21), (50, 61)]
+    # The run has no b+m set: redo says so, since no normal values come from one. Named ranges are the user's.
+    from pfs.drp.qa.comparison.redo import _withoutSet
+
+    assert _withoutSet(SimpleNamespace(calib_visits=None), visits) == ["b+m"]
+    assert _withoutSet(SimpleNamespace(calib_visits=[[10, 21]]), visits) == []
+    # Negative control: with the b+m recipe taken too, nothing is lacking.
+    medium = [
+        row | {"cameras": "b1,m1"}
+        for row in take(70, group=4, when="2026-01-03 05")
+        if "hgcd" not in row["cmd_str"]
+    ]
+    both = classifyVisits(listing(*rows, *medium), periods.values(), designNames=names)
+    assert _withoutSet(SimpleNamespace(calib_visits=None), both) == []
 
 
 def testQgraphFromRun():

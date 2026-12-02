@@ -67,8 +67,10 @@ def testVisitsWithoutPfsConfig():
     # A raw image of a detector that is not reduced does not count.
     assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["b1", "r2"]) == [2]
     assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["m3"]) == []
-    # Negative control: 3 has no pfsConfig either, but no raw image: it makes no quanta and stays.
-    assert 3 not in {d["visit"] for d in held["pfsConfig"]}
+    # Negative control: 3 has no pfsConfig either; what keeps it in is that it has no raw image.
+    held["raw"].append({"visit": 3, "arm": "b", "spectrograph": 1})
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [2, 3, 4]
+    held["raw"].pop()
     # Negative control: with its pfsConfig ingested, 2 is no longer left out.
     held["pfsConfig"].append({"visit": 2})
     assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [4]
