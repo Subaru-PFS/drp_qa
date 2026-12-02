@@ -778,6 +778,23 @@ def testRecipeSequencesLeaveOutWhatNoCalibrationIsBuiltFrom(recipeRun):
     assert set(range(170, 176)) <= set(recipeSequences(recipeRun(designNames=asHome))["pfs_visit_id"])
 
 
+def testATraceWhoseCommandNamesNoLampIsNoRecipeExposure():
+    """A positioner scan is taken as a trace, at home and on a recipe's cameras, with no lamp in its command."""
+    rows = pd.DataFrame(
+        {
+            "pfs_visit_id": [1, 2, 3],
+            "sequence_type": "scienceTrace",
+            "validated": True,
+            "homeDesign": True,
+            "cameras": MED,
+            "cmd_str": ["iic scienceTrace halogen=30", "iic thetaPhiScan takeNextTheta thetaAngle=200", ""],
+        }
+    )
+    assert recipeSequences(rows)["pfs_visit_id"].tolist() == [1]
+    # Negative control: read for its lamp alone, as the judging does, the scan is a halogen trace too.
+    assert lampOf(rows.loc[1, "cmd_str"], "scienceTrace") == "halogen"
+
+
 def testRecipeCountsAreExposuresAgainstTheRecipes(recipeRun):
     counts = recipeCounts(calibrationSet(recipeRun())).set_index(["configuration", "lamp"])
     assert counts.loc[(FULL_SLIT, "halogen")].tolist() == [10, 10]

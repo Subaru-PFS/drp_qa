@@ -243,6 +243,9 @@ def recipeSequences(visits: pd.DataFrame) -> pd.DataFrame:
     A recipe exposure is a gated arc or trace (not an engineering sequence such as an IIS
     ``DetectorMap test``), on the home design (every fiber lit: not black dots, not one fiber
     group), lit by one lamp of the recipe for the configuration its cameras make (`RECIPE`).
+    The lamp is the one its command names: a trace whose command names none is no recipe
+    exposure, though `lampOf` reads it as a halogen. Those are the positioner scans
+    (``thetaPhiScan``), some of them at home, and the recipe's traces all name ``halogen``.
 
     Parameters
     ----------
