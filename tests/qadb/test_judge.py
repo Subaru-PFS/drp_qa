@@ -195,6 +195,40 @@ class TestMakeValues:
         # Nothing was written to COLLECTION: the comparison is read-only.
         assert loaded.count("qa_normal_value", "collection_name = 'u/test/judge'") == 0
 
+    def testABaselineIsReadAfterTheCalibrationFramesWhateverValidFrom(self, loaded):
+        """A redo's values start at its run's first visit, which can be before the baseline's values do."""
+        from pfs.drp.qa.qadb.tables import NORMAL_VALUE_KEYS, normalValueRows
+        from pfs.drp.qa.qadb.writer import upsert
+
+        def storeB1(collection: str) -> None:
+            row = dict(zip(("metric", "camera", "frameType", "selector"), B1, strict=True)) | {
+                "value": 3.50,
+                "count": 5,
+                "collection": collection,
+                "validFrom": 100,
+                "sourceVisits": "95-99",
+                "acceptedBy": "old",
+                "acceptedAt": NOW,
+                "reason": "",
+            }
+            rows = pd.DataFrame([row]).reindex(columns=list(NORMAL_COLUMNS))
+            upsert(loaded, "qa_normal_value", normalValueRows(rows), list(NORMAL_VALUE_KEYS))
+
+        previous = "previous/pipeline"
+        storeB1(previous)
+        # The values would start at visit 90, before the baseline's own start at 100: it is still read
+        # where the calibration frames end, so the candidate has a value to stand beside.
+        compared, stored, _ = makeValues(
+            loaded, COLLECTION, [(101, 105)], validFrom=90, baseline=previous, acceptedBy="tester", log=quiet
+        )
+        made = compared.set_index(["metric", "camera", "frameType", "selector"])
+        assert made.loc[B1, "previous"] == pytest.approx(3.50) and made.loc[B1, "status"] != "NEW"
+        assert set(stored["validFrom"]) == {90}  # and they would be stored from the visit asked for
+        # Negative control: the collection's own values are read before validFrom, where it has none yet.
+        storeB1(COLLECTION)
+        own, _, _ = makeValues(loaded, COLLECTION, [(101, 105)], validFrom=90, log=quiet)
+        assert own.set_index(["metric", "camera", "frameType", "selector"]).loc[B1, "status"] == "NEW"
+
     def testStoringNeedsWhoAccepts(self, loaded):
         with pytest.raises(ValueError, match="who accepts"):
             makeValues(loaded, COLLECTION, [(101, 105)], store=True, log=quiet)

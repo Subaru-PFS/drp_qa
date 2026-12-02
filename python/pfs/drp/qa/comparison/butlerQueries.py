@@ -17,12 +17,14 @@ __all__ = [
     "datasetDetectors",
     "datasetVisits",
     "detectorHoldings",
+    "detectorMapUsed",
     "earlierReductions",
     "earlierRuns",
     "findFiberProfiles",
     "findHalfMaster",
     "findMaster",
     "freshPipelines",
+    "heldDetectorMaps",
     "mastersUsed",
     "readDarkScale",
     "readFrame",
@@ -31,6 +33,7 @@ __all__ = [
     "readSkyTraces",
     "readSlitOffsets",
     "visitTimespan",
+    "visitsWithoutPfsConfig",
 ]
 
 #: The data ID keys of a detector image.
@@ -299,6 +302,45 @@ def datasetVisits(
     return {int(ref.dataId["visit"]) for ref in refs}
 
 
+def visitsWithoutPfsConfig(
+    butler,
+    visits: Iterable[int],
+    collections: str | Sequence[str],
+    detectors: Iterable[str] | None = None,
+    instrument: str = "PFS",
+) -> list[int]:
+    """Return the visits with a raw image but no ``pfsConfig``.
+
+    ``pfsConfig`` is a prerequisite of ``reduceExposure``: ``pipetask`` refuses a whole graph
+    over one such visit instead of skipping its quanta, so they are left out of a pass
+    beforehand. A visit with no raw image is not one of them: it makes no quanta.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visits : iterable of `int`
+        The visits.
+    collections : `str` or sequence of `str`
+        The pipeline's input collections, searched for both.
+    detectors : iterable of `str`, optional
+        The detectors to be reduced, e.g. ``b1``: a raw image of another
+        detector does not count. Default is every detector.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    `list` [`int`]
+        Sorted.
+    """
+    raw = datasetDetectors(butler, "raw", visits, collections, instrument)
+    if detectors is not None:
+        raw = raw[(raw["arm"].astype(str) + raw["spectrograph"].astype(str)).isin(set(detectors))]
+    exposed = {int(visit) for visit in raw["visit"]}
+    return sorted(exposed - datasetVisits(butler, "pfsConfig", exposed, collections, instrument))
+
+
 def detectorHoldings(
     butler,
     visits: Iterable[int],
@@ -382,13 +424,17 @@ def _mtpGroups(fiberId) -> list[str]:
     return groups
 
 
-def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str = "PFS") -> pd.DataFrame:
+def readSlitOffsets(
+    butler, collection: "str | Sequence[str]", instrument: str = "PFS", visit: int | None = None
+) -> pd.DataFrame:
     """Return each detector's per-fiber slit offsets from ``detectorMap_calib``.
 
-    One ``detectorMap_calib`` per ``(spectrograph, arm)`` is read (the first, when a CALIBRATION
-    collection holds several validity ranges), and its spatial and spectral slit offsets taken with
-    the fibers' MTP ferrule. The numbers feed `pfs.drp.qa.metrics.slitOffsets`; this is the only
-    Butler-touching step.
+    One ``detectorMap_calib`` per ``(spectrograph, arm)`` is read, and its spatial and spectral slit
+    offsets taken with the fibers' MTP ferrule. With a ``visit`` it is the calibration in force when
+    the visit was taken, as a reduction of that visit finds it. Without, it is the first found,
+    whatever its validity range: right for a collection that holds one calibration (a candidate, a
+    rebuild), and wrong for the inputs of a reduction, which hold every run's. The numbers feed
+    `pfs.drp.qa.metrics.slitOffsets`; this is the only Butler-touching step.
 
     Parameters
     ----------
@@ -399,6 +445,8 @@ def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str =
         calibration or a rebuild, or the input chain of a reduction).
     instrument : `str`, optional
         Instrument name. Default is ``PFS``.
+    visit : `int`, optional
+        Read the calibration in force for this visit. A visit the Butler does not know finds none.
 
     Returns
     -------
@@ -410,10 +458,21 @@ def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str =
     """
     columns = ["arm", "spectrograph", "fiberId", "spatial", "spectral", "group", "collection"]
     collections = [collection] if isinstance(collection, str) else list(collection)
-    refs = list(butler.registry.queryDatasets("detectorMap_calib", collections=collections))
     chosen: dict[tuple, object] = {}
-    for ref in refs:
-        chosen.setdefault((int(ref.dataId["spectrograph"]), str(ref.dataId["arm"])), ref)
+    if visit is not None:
+        # A calibration is found through the time it is asked for, not through a visit in the data ID.
+        timespan = visitTimespan(butler, visit, instrument)
+        for spectrograph in (1, 2, 3, 4) if timespan is not None else ():
+            for arm in "brmn":
+                dataId = {"instrument": instrument, "arm": arm, "spectrograph": spectrograph}
+                ref = butler.find_dataset(
+                    "detectorMap_calib", dataId, collections=collections, timespan=timespan
+                )
+                if ref is not None:
+                    chosen[(spectrograph, arm)] = ref
+    else:
+        for ref in butler.registry.queryDatasets("detectorMap_calib", collections=collections):
+            chosen.setdefault((int(ref.dataId["spectrograph"]), str(ref.dataId["arm"])), ref)
     frames = []
     for (spectrograph, arm), ref in sorted(chosen.items()):
         detectorMap = butler.get(ref)
@@ -695,6 +754,91 @@ def mastersUsed(
             if ref is not None:
                 found[kind] = (str(ref.id), "lookup")
     return found
+
+
+def detectorMapUsed(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> tuple[str, str] | None:
+    """Return the ``detectorMap_calib`` a reduced detector image was reduced with.
+
+    Read from the ``calexp``'s provenance, which names the inputs of ``reduceExposure``: what the
+    reduction read, whatever a lookup by the visit's date would find now.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where its reduction is, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    (`str`, `str`) or `None`
+        The calibration's dataset identifier and its RUN; `None` when there is no ``calexp``
+        there, or its provenance names no ``detectorMap_calib``.
+    """
+    from pfs.drp.qa.utils.provenance import provenanceInputs
+
+    try:
+        metadata = butler.get(
+            "calexp.metadata",
+            instrument=instrument,
+            visit=int(visit),
+            arm=arm,
+            spectrograph=int(spectrograph),
+            collections=collections,
+        )
+    except LookupError:
+        return None
+    inputs = provenanceInputs(metadata.toDict() if hasattr(metadata, "toDict") else metadata)
+    used = inputs[inputs["datasetType"] == "detectorMap_calib"]
+    if used.empty:
+        return None
+    return str(used.iloc[0]["id"]), str(used.iloc[0]["run"])
+
+
+def heldDetectorMaps(butler, collection: str) -> set[str]:
+    """Return the identifiers of the ``detectorMap_calib`` datasets a candidate's collection holds.
+
+    A candidate built with ``pipetask -o`` is a chain of its own RUNs (``<collection>/<timestamp>``)
+    and its inputs, among them every certified calibration: only its own RUNs are searched, or a
+    detector the build made no map for would count as held, through the inputs. A RUN, a certified
+    calibration, or a chain with no RUNs of its own is searched as it is.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    collection : `str`
+        The candidate's collection, of any kind.
+
+    Returns
+    -------
+    `set` [`str`]
+        Dataset identifiers, every validity range included.
+    """
+    collections = [collection]
+    kinds = {info.name: info.type.name for info in butler.collections.query_info(collection)}
+    if kinds.get(collection) == "CHAINED":
+        prefix = f"{collection.rstrip('/')}/"
+        own = [
+            info.name
+            for info in butler.collections.query_info(f"{prefix}*")
+            if info.name.startswith(prefix) and info.type.name == "RUN"
+        ]
+        collections = sorted(own) or collections
+    return {
+        str(ref.id) for ref in butler.registry.queryDatasets("detectorMap_calib", collections=collections)
+    }
 
 
 def readMaster(butler, ref, image: bool = True) -> dict:

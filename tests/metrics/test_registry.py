@@ -124,6 +124,7 @@ SEEN = {
     "arcs_binned": ENGINEERING,
     "flats": ENGINEERING,
     "flats_binned": ENGINEERING,
+    "scienceObject_binned": ENGINEERING,
     "domeFlat": DOME_FLAT,
 }
 
@@ -161,6 +162,8 @@ def testFrameTypesAreJudgedOrSayWhyNot():
         ("darks", "Morning Dark", "iis", DARK),
         ("fiberProfiles", "allHidden", "full", FIBER_PROFILE),
         ("arcs_binned", "cplTest_ne_bin1", "iis", ENGINEERING),
+        # Binned rows on the sky are an engineering exposure, not a science frame for the sky checks.
+        ("scienceObject_binned", "field 3", "full", ENGINEERING),
         # Science with the engineering fibers lit is nothing the checks were made for.
         ("scienceObject", "field 3", "iis", None),
         # Not in the table: a new or unclassified type shows up as untyped.

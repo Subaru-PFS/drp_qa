@@ -10,7 +10,7 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
-## [0.23.0] - 2026-12-01
+## [0.25.0] - 2026-12-02
 
 ### Changed
 
@@ -24,10 +24,11 @@ made, and earlier sections to the weekly tag alone.
   force, or its median width by 2 %, is named, and beyond 0.015 or 4 % the report says not to certify it as
   built. A fall is no longer named. `qa_gate` rows already stored with a profile verdict stay until their
   images are judged again.
-- **`drpQa.py calib profiles run` loads each measured candidate into qadb** (PIPE2D-2050) — under the
-  candidate's output collection, `<prefix>/<label>` (`--qadb-host`, `--qadb-port`, `--qadb-user`,
-  `--qadb-dbname`; `--no-load` measures only). `fiber_profiles_qa` and `fiber_profiles_qa_fiber` now hold
-  calibrations as measured at the build.
+- **`drpQa.py calib profiles run` loads what it measured into qadb** (PIPE2D-2050) — the candidate, the
+  calibration in force and a `--previous` collection, each under its output collection (`<prefix>/candidate`,
+  `<prefix>/inForce`, `<prefix>/previous`; `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname`;
+  `--no-load` measures only). `fiber_profiles_qa` and `fiber_profiles_qa_fiber` now hold calibrations as
+  measured at the build.
 
 ### Added
 
@@ -51,6 +52,91 @@ made, and earlier sections to the weekly tag alone.
   (`/profiles`, pfs_qa_dashboard 0.21.0) draws its figures from qadb and the Butler: per detector the profile
   shapes and each of drp_stella's eight statistics as a histogram and a map, and a mosaic per arm. PNG only; the
   notebook's PDF copies and its header images have no counterpart.
+## [0.24.0] - 2026-12-02
+
+### Changed
+
+- **`drpQa.py calib inputs` and `calib validate` take the run's first complete calibration set** (PIPE2D-2028) —
+  they took every arc and trace of the `set` cadence in the period: in Run31, 149 visits on four nights, with
+  arcs behind the black dots, one-fiber-group arcs, engineering-fiber tests and the later sets. The set is now
+  `calibInputs.calibrationSet`: for each configuration of the recipe (full slit; b+m), the recipe exposures of
+  the first sequence group that holds every lamp (`RECIPE`), a recipe exposure being a gated arc or trace on
+  the home design. On Runs 25 to 31 that is the set each run's calibrations were built from (Run31: 152652 to
+  152677 and 152684 to 152705). The report says where the set is short of the recipe's ten traces and three
+  exposures per lamp (`recipeCounts`), which configuration has no set, and which recipe exposures were taken
+  after it. `--visits FIRST LAST` can be repeated, to add exposures taken again; in `calib inputs` the ranges
+  take recipe exposures only. `calib validate` reduces the set and the daily arcs and traces, and
+  `drpQa.py redo` makes its normal values from the set (it took the same set-cadence arcs and traces);
+  `--calib-visits` can be repeated.
+  `queries.readDesignNames` also returns the home design's name, and `classifyVisits` has a `homeDesign` column.
+- **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
+  calibration in force by default** (PIPE2D-2028) — candidates were `--candidate LABEL=COLLECTION`, any number
+  of them, the label naming the output collection (`<prefix>/<label>`), and the calibration in force was one
+  with an empty collection (`asis=`). A mistyped label made a new collection, and `calib validate` took a
+  candidate with no `=` for the calibration in force under that name. Now `--candidate COLLECTION` is given at
+  most once and goes to `<prefix>/candidate`; the calibration in force is measured without being named, into
+  `<prefix>/inForce`, and `--no-in-force` leaves it out. A value with a `=`, or an option given twice, is an
+  error: a second candidate goes under a new `--prefix`. `calib profiles report` sets the candidate against the
+  calibration in force by default; `--previous` now takes a collection, measured by `run` into
+  `<prefix>/previous`, to set the candidate against in place of the calibration in force. `calib masters` keeps its labels. The parsing is
+  `pfs.drp.qa.comparison.candidates`.
+
+### Added
+
+- **`drpQa.py calib validate report` checks the candidate is what was reduced** (PIPE2D-2028) — it reads, from
+  one `calexp` per detector of `<prefix>/candidate`, the `detectorMap_calib` its reduction used
+  (`butlerQueries.detectorMapUsed`) and warns, in its output and in the report, when the candidate's collection
+  does not hold it (`butlerQueries.heldDetectorMaps`, `calibValidate.notTheCandidates`): the comparison is then
+  of another calibration under the candidate's name.
+
+### Fixed
+
+- **`drpQa.py calib validate report`: the slit offsets are those of the calibration that was reduced with**
+  (PIPE2D-2028) — the section read the first `detectorMap_calib` found through `<prefix>/<label>`, which holds
+  the reductions' inputs and so every run's calibrations (as `redo` did before 0.23.0). It reads the one in
+  force for the last visit measured (`readSlitOffsets(..., visit=)`): the candidate's where it holds one.
+- **`drpQa.py calib inputs` judges a set its collection holds no `reductionStats` for** (PIPE2D-2028) — it
+  stopped with a `LookupError`, as on Run31's set in `qaActor/reductions`, which was measured before the task
+  existed. It now says so and leaves the reserved-line RMS unjudged, as the report already allowed for.
+- **`drpQa.py calib validate` leaves out a visit with no `pfsConfig` again** (PIPE2D-2028) — a chosen visit the
+  Butler holds a raw image of the detectors for, but no `pfsConfig`, stopped `pipetask` from building a
+  candidate's whole pass. `run` and `report` now leave it out and name it, from the Butler
+  (`butlerQueries.visitsWithoutPfsConfig`); the earlier filter read a parquet table that is no longer written.
+  A visit with no raw image stays in the list: it makes no quanta.
+
+## [0.23.0] - 2026-12-02
+
+### Added
+
+- **`drpQa.py redo --biases-darks`: biases and darks are reduced and measured too** (PIPE2D-2019) — off by
+  default, they are listed only, as before. With it the `biases`, `darks`, `masterBiases` and `masterDarks`
+  sequences are reduced with drpActor's settings and measured like the other unvalidated frames, so each image
+  gets its `detector_health_qa` rows (the n arm's pixel counts, r3's dark scale, read noise and gain per
+  amplifier) and a `qa_gate` row saying it is not judged; no check applies to them. Darks and master darks have
+  passes of their own (`unvalidated-darks`, `unvalidated-masterDarks`), biases go with the other calibrations.
+  Test exposures stay unmeasured.
+
+- **`scienceObject_binned` is an engineering frame** (PIPE2D-2019) — the sequence type was missing from
+  `registry.SEQUENCE_TYPES`, so its images (Run31's 155914 to 155934) had no frame type and read `UNKNOWN: no frame
+  type for sequence type scienceObject_binned`. It is named `engineering`, like `arcs_binned` and `flats_binned`,
+  and not judged. Stored images take the name when they are judged again.
+
+### Fixed
+
+- **`drpQa.py redo`: a run's normal values judge the whole run** (PIPE2D-2019) — they were stored valid from the
+  visit after the run's last calibration-set exposure, as `drpQa.py values` does where values are carried from
+  run to run. A redo's collection holds one run and no earlier values, so every arc and quartz before that visit
+  had no normal value, and its width, scatter and lines-per-fiber checks gave no verdict: all of them in a run
+  whose last set is at its end. They are now valid from the run's first visit. The value each is printed beside
+  is still the previous pipeline's just after the calibration frames (`makeValues` reads a `baseline` there,
+  whatever `validFrom` is). Science frames are judged by fixed limits and were not affected.
+- **`drpQa.py redo`: the slit offsets recorded for a run are that run's** (PIPE2D-2019) — they were read from
+  the first `detectorMap_calib` found through the redo collection, whose inputs hold every run's calibrations:
+  a redo of Run30 recorded a Run18 calibration's outliers under `run30`. They are now read from the calibration
+  in force for the run's last measured visit (`butlerQueries.readSlitOffsets(..., visit=)`), and the log names
+  it. `drpQa.py calib validate` reads candidates' own collections and is unchanged.
+- **`drpQa.py redo`: the plan's table counts each row's own images** (PIPE2D-2019) — gated and unvalidated
+  visits of one sequence type and cadence each showed the images of both. The total under the table was right.
 
 ## [0.22.0] - 2026-12-01
 

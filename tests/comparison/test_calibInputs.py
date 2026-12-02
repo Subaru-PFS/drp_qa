@@ -640,3 +640,405 @@ def testNoScatterLimitsWithoutNormalValues(normalValues):
     }
     # Negative control: the same call for an arc has limits.
     assert scatterLimits("b", 2, ["XeI"], 1500, normalValues)["XeI"][X] != (None, None)
+
+
+# --- the calibration set: which exposures a run's calibrations are built from ----
+
+from pfs.drp.qa.comparison.calibInputs import (  # noqa: E402
+    FULL_SLIT,
+    MEDIUM,
+    calibrationSet,
+    configurationOf,
+    recipeCounts,
+    recipeNotes,
+    recipeSequences,
+)
+from pfs.drp.qa.comparison.classify import classifyVisits  # noqa: E402
+
+FULL = "b1,r1,n1,b2,r2,n2"
+MED = "b1,m1,b2,m2"
+COMMANDS = {
+    "halogen": "iic scienceTrace halogen=30",
+    "argon": "iic scienceArc argon=15",
+    "xenon": "iic scienceArc xenon=45",
+    "krypton": "iic scienceArc krypton=70",
+    "hgcd": "iic scienceArc hgcd=45",
+    "neon": "iic scienceArc neon=5",
+    "iisNeon": "iic scienceArc iisNeon=40 forcePfsConfig",
+}
+HOME, BLACK_DOTS, SHAKA = 1, 2, 3
+DESIGN_NAMES = pd.Series({HOME: "cobraHome", SHAKA: "cobraHome-MOD4_group1"})  # a black-dot design has no row
+
+
+@pytest.fixture
+def recipeRun(periods, visit, listing):
+    """Return a function making a run's classified visits, less the sequences it is told to drop.
+
+    In time order: an attempt at the full-slit set given up after its traces and Argon (100 to 103,
+    group 1); a trace on one arm alone (110); the full-slit set (111 to 135, group 2) and its
+    engineering-fiber arcs (136 and 137, no group); HgCd taken again, twice (138 and 139, group 7); the
+    b+m set, its arcs taken as two exposures and
+    then one and its traces three in all (140 to 154, group 3); HgCd and Neon taken again the night
+    after (160 to 165, group 4); Neon and traces behind the black dots and Neon on one fiber group
+    (170 to 178, group 5); a second full-slit set (180 to 197, group 6); and a Neon every night
+    (201 to 204).
+    """
+
+    def sequence(first, count, when, lamp, number, cameras=FULL, design=HOME, **more):
+        kind = "scienceTrace" if lamp == "halogen" else "scienceArc"
+        rows = [
+            visit(first + i, f"{when}:{i:02d}", kind, sequence=number, cameras=cameras, design=design, **more)
+            for i in range(count)
+        ]
+        return [row | {"cmd_str": COMMANDS[lamp]} for row in rows]
+
+    def make(drop=(), designNames=DESIGN_NAMES):
+        arcs = ("argon", "xenon", "krypton", "hgcd", "neon")
+        rows = [
+            *sequence(100, 2, "2026-01-02 18:00", "halogen", 1, group=1),
+            *sequence(102, 2, "2026-01-02 18:05", "argon", 2, group=1),
+            *sequence(110, 1, "2026-01-03 03:00", "halogen", 3, cameras="n1,n2", group=2),
+            *sequence(111, 10, "2026-01-03 03:05", "halogen", 4, group=2),
+            *(
+                sequence(121 + 3 * k, 3, f"2026-01-03 03:{20 + 5 * k}", lamp, 5 + k, group=2)
+                for k, lamp in enumerate(arcs)
+            ),
+            *sequence(136, 2, "2026-01-03 03:50", "iisNeon", 10, name="DetectorMap test (Ne)"),
+            *sequence(138, 2, "2026-01-03 03:55", "hgcd", 50, group=7),
+            *(
+                sequence(140 + 2 * k, 2, f"2026-01-03 04:{2 * k:02d}", lamp, 11 + k, cameras=MED, group=3)
+                for k, lamp in enumerate(("argon", "xenon", "neon", "krypton"))
+            ),
+            *(
+                sequence(148 + k, 1, f"2026-01-03 04:{10 + k}", lamp, 15 + k, cameras=MED, group=3)
+                for k, lamp in enumerate(("argon", "xenon", "neon", "krypton"))
+            ),
+            *sequence(152, 2, "2026-01-03 04:20", "halogen", 19, cameras=MED, group=3),
+            *sequence(154, 1, "2026-01-03 04:25", "halogen", 20, cameras=MED, group=3),
+            *sequence(160, 3, "2026-01-04 05:00", "hgcd", 21, group=4),
+            *sequence(163, 3, "2026-01-04 05:05", "neon", 22, group=4),
+            *sequence(170, 3, "2026-01-04 19:00", "neon", 23, design=BLACK_DOTS, group=5),
+            *sequence(173, 3, "2026-01-04 19:05", "halogen", 24, design=BLACK_DOTS, group=5),
+            *sequence(176, 3, "2026-01-04 19:10", "neon", 25, design=SHAKA, group=5),
+            *sequence(180, 3, "2026-01-05 03:00", "halogen", 26, group=6),
+            *(
+                sequence(183 + 3 * k, 3, f"2026-01-05 03:{10 + 5 * k}", lamp, 27 + k, group=6)
+                for k, lamp in enumerate(arcs)
+            ),
+            *(
+                sequence(
+                    201 + night, 1, f"2026-01-{2 + night:02d} 17:00", "neon", 40 + night, name="Arc: Neon"
+                )
+                for night in range(4)
+            ),
+        ]
+        flat = [row for item in rows for row in (item if isinstance(item, list) else [item])]
+        flat = [row for row in flat if row["iic_sequence_id"] not in set(drop)]
+        return classifyVisits(listing(*flat), periods.values(), designNames=designNames)
+
+    return make
+
+
+FULL_SET, MEDIUM_SET = list(range(111, 136)), list(range(140, 155))
+
+
+def testConfigurationOf():
+    assert configurationOf("b1,r1,n1,b2,r2,n2,r3,b3,n3,b4,r4,n4") == FULL_SLIT
+    assert configurationOf("b1,r1,n1,b2,r2,n2,r3,b3,n3,b4,r4") == FULL_SLIT  # a camera down: still every arm
+    assert configurationOf("b1,m1,b2,m2") == MEDIUM
+    # Negative controls: one arm alone, or the red arm in both resolutions, is no configuration of the recipe.
+    assert (
+        configurationOf("n1,n2,n3") == ""
+        and configurationOf("b1,r1,m1,n1") == ""
+        and configurationOf(None) == ""
+    )
+
+
+def testTheCalibrationSetIsTheFirstGroupWithEveryLamp(recipeRun):
+    chosen = calibrationSet(recipeRun())
+    assert list(chosen["pfs_visit_id"]) == FULL_SET + MEDIUM_SET
+    assert set(chosen.loc[chosen["pfs_visit_id"].isin(FULL_SET), "configuration"]) == {FULL_SLIT}
+    assert set(chosen.loc[chosen["pfs_visit_id"].isin(MEDIUM_SET), "configuration"]) == {MEDIUM}
+    # The attempt given up before it is of the recipe, and earlier, but holds two lamps of six.
+    assert {100, 102} <= set(recipeSequences(recipeRun())["pfs_visit_id"])
+    # Negative control: without its HgCd the first full group is no set, and the next complete one is.
+    later = calibrationSet(recipeRun(drop=[8]))
+    assert list(later.loc[later["configuration"] == FULL_SLIT, "pfs_visit_id"]) == list(range(180, 198))
+    assert list(later.loc[later["configuration"] == MEDIUM, "pfs_visit_id"]) == MEDIUM_SET
+
+
+def testRecipeSequencesLeaveOutWhatNoCalibrationIsBuiltFrom(recipeRun):
+    recipe = set(recipeSequences(recipeRun())["pfs_visit_id"])
+    assert not recipe & {110}  # one arm alone
+    assert not recipe & {136, 137}  # engineering fibers
+    assert not recipe & set(range(170, 179))  # behind the black dots, or one fiber group lit
+    assert {160, 163, 201, 204} <= recipe  # taken again, and the nightly arc: of the recipe, in no set
+    # Negative control: the design is what keeps the black-dot exposures out.
+    asHome = pd.concat([DESIGN_NAMES, pd.Series({BLACK_DOTS: "cobraHome"})])
+    assert set(range(170, 176)) <= set(recipeSequences(recipeRun(designNames=asHome))["pfs_visit_id"])
+
+
+def testATraceWhoseCommandNamesNoLampIsNoRecipeExposure():
+    """A positioner scan is taken as a trace, at home and on a recipe's cameras, with no lamp in its command."""
+    rows = pd.DataFrame(
+        {
+            "pfs_visit_id": [1, 2, 3],
+            "sequence_type": "scienceTrace",
+            "validated": True,
+            "homeDesign": True,
+            "cameras": MED,
+            "cmd_str": ["iic scienceTrace halogen=30", "iic thetaPhiScan takeNextTheta thetaAngle=200", ""],
+        }
+    )
+    assert recipeSequences(rows)["pfs_visit_id"].tolist() == [1]
+    # Negative control: read for its lamp alone, as the judging does, the scan is a halogen trace too.
+    assert lampOf(rows.loc[1, "cmd_str"], "scienceTrace") == "halogen"
+
+
+def testRecipeCountsAreExposuresAgainstTheRecipes(recipeRun):
+    counts = recipeCounts(calibrationSet(recipeRun())).set_index(["configuration", "lamp"])
+    assert counts.loc[(FULL_SLIT, "halogen")].tolist() == [10, 10]
+    assert counts.loc[(FULL_SLIT, "hgcd")].tolist() == [3, 3]
+    assert counts.loc[(MEDIUM, "argon")].tolist() == [3, 3]  # two exposures and then one, in two sequences
+    assert counts.loc[(MEDIUM, "halogen")].tolist() == [3, 10]  # a set short of the recipe is still the set
+    assert (MEDIUM, "hgcd") not in counts.index  # no HgCd in the b+m recipe
+    # A run with no b+m set has a full-slit set, and no b+m exposures.
+    alone = recipeCounts(calibrationSet(recipeRun(drop=range(11, 21)))).set_index(["configuration", "lamp"])
+    assert alone.loc[MEDIUM, "exposures"].sum() == 0 and alone.loc[(FULL_SLIT, "neon"), "exposures"] == 3
+
+
+def testRecipeNotesNameWhatTheSetLacksAndWhatFollowsIt(recipeRun):
+    visits = recipeRun()
+    notes = recipeNotes(visits, calibrationSet(visits))
+    short = [note for note in notes if MEDIUM in note]
+    assert len(short) == 1 and "3 of 10" in short[0]
+    after = notes[-1]
+    assert "160–162" in after and "163–165" in after and "180–182" in after  # taken again, and the later set
+    # HgCd taken again between the full-slit set and the b+m set: after its own configuration's.
+    assert "138–139" in after
+    assert "201" not in after and "204" not in after  # not the nightly arc
+    assert "170" not in after and "136" not in after  # nor what is no recipe exposure
+    assert "140" not in after and "152" not in after  # nor the set's own exposures
+    # Named as visit ranges, the full-slit set alone: no b+m exposure in it, and the b+m set is not
+    # "taken after" it, being of the other configuration.
+    alone = recipeSequences(visits)
+    alone = alone[alone["pfs_visit_id"].isin(FULL_SET)]
+    ofFullSlit = recipeNotes(visits, alone)
+    assert any(MEDIUM in note and "**" in note for note in ofFullSlit)
+    assert "138–139" in ofFullSlit[-1] and "140" not in ofFullSlit[-1] and "152" not in ofFullSlit[-1]
+    # Named with a later range, what was taken between the two ranges is still listed.
+    apart = recipeSequences(visits)
+    apart = apart[apart["pfs_visit_id"].isin([*FULL_SET, *range(160, 166)])]
+    assert "138–139" in recipeNotes(visits, apart)[-1] and "160" not in recipeNotes(visits, apart)[-1]
+    # A run three nights old: the nightly arc has not recurred enough to be told as nightly, and is
+    # still not listed as taken after the set.
+    young = recipeRun(drop=[43])
+    assert set(young.loc[young["pfs_visit_id"].isin([201, 202, 203]), "cadence"]) == {"single"}
+    youngNotes = recipeNotes(young, calibrationSet(young))
+    assert "201" not in youngNotes[-1] and "203" not in youngNotes[-1] and "160–162" in youngNotes[-1]
+    # A run with no b+m set says so; Negative control: the full run does not.
+    lacking = recipeNotes(recipeRun(drop=range(11, 21)), calibrationSet(recipeRun(drop=range(11, 21))))
+    assert any(MEDIUM in note and "**" in note for note in lacking)
+    assert not any(MEDIUM in note and "**" in note for note in notes)
+    # Nothing short and nothing after: no note.
+    only = recipeRun(drop=[1, 2, *range(11, 16), *range(15, 51)])
+    assert calibrationSet(only)["pfs_visit_id"].tolist() == FULL_SET
+    assert [note for note in recipeNotes(only, calibrationSet(only)) if FULL_SLIT in note] == []
+
+
+# --- the command line (drpQa.py calib inputs) -----------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from pfs.drp.qa.comparison import calibInputsCli  # noqa: E402
+from pfs.drp.qa.metrics import readers  # noqa: E402
+
+SET_VISITS = [100, 101, 102, 110, 111, 112, 120, 121, 150, 151, 152, 160, 161, 162, 170, 171, 172]
+
+
+@pytest.fixture
+def world(tmp_path, periods, visit, listing, services, monkeypatch):
+    """Put a run's calibration set in the opdb and its measurements in a Butler collection, n3 wrong on 111.
+
+    The set is one sequence group on the home design: Neon (100 to 102), HgCd (110 to 112), two
+    traces (120, 121), Argon, Xenon and Krypton (150 to 172). The opdb also lists what is no part of
+    it: a dark (130), a Neon behind the black dots (140), a bootstrap's arc (141), engineering-fiber
+    arcs (180 to 182) and HgCd taken again in a later group (190 to 192). Only the n arm is measured.
+    Returns ``main``'s arguments (report ``inputs.md`` in ``directory``, judged against the set's own
+    normal values), the Butler reads made, the line residuals to answer ``dmLineResidualData``
+    with (none unless a test fills ``residuals``) and ``lacking``: the tables the collection is to
+    hold nothing of (none unless a test names some).
+    """
+
+    def sequence(first, count, minute, lamp, number, kind="scienceArc", **more):
+        more = {"group": 7, "design": HOME} | more
+        rows = [
+            visit(first + i, f"2026-01-03 03:{minute + i}", kind, sequence=number, **more)
+            for i in range(count)
+        ]
+        return [row | {"cmd_str": COMMANDS.get(lamp, "")} for row in rows]
+
+    rows = [
+        *sequence(100, 3, 0, "neon", 70, name="Arc: Neon"),
+        *sequence(110, 3, 5, "hgcd", 71, name="Arc: HgCd"),
+        *sequence(120, 2, 10, "halogen", 72, kind="scienceTrace", name="Trace"),
+        *sequence(130, 1, 13, "", 73, kind="darks"),
+        *sequence(140, 1, 14, "neon", 74, design=BLACK_DOTS),
+        *sequence(141, 1, 15, "neon", 75, name="Bootstrap (Ne)"),
+        *sequence(150, 3, 20, "argon", 76, name="Arc: Argon"),
+        *sequence(160, 3, 25, "xenon", 77, name="Arc: Xenon"),
+        *sequence(170, 3, 30, "krypton", 78, name="Arc: Krypton"),
+        *sequence(180, 3, 35, "iisNeon", 79, name="DetectorMap test (Ne)", group=None),
+        *sequence(190, 3, 50, "hgcd", 80, name="Arc: HgCd", group=8),
+    ]
+    services.listing = listing(*rows)
+    chosen = setVisits(services.listing[services.listing["pfs_visit_id"].isin(SET_VISITS)])
+    normals = tmp_path / "normals.parquet"
+    made = candidates(*_metrics(chosen)[:2])
+    made.assign(count=9, validFrom=1).reindex(columns=list(NORMAL_COLUMNS)).to_parquet(normals)
+    tables = dict(
+        zip(calibInputsCli.TABLES, _metrics(chosen, bad={(111, 3)}), strict=True)
+    )  # TABLES is in _metrics' order
+    state = SimpleNamespace(read=[], residuals=None, directory=tmp_path, lacking=set())
+
+    def readMetrics(butler, visits, datasetType, collections, progress=False):
+        state.read.append((datasetType, tuple(collections), tuple(visits)))
+        if datasetType in state.lacking:  # as pfs.drp.qa.metrics.readers.readMetrics does
+            raise LookupError(
+                f"No {datasetType} datasets for {len(visits)} visits in collections {collections!r}"
+            )
+        return state.residuals if datasetType == "dmLineResidualData" else tables[datasetType]
+
+    monkeypatch.setattr(readers, "readMetrics", readMetrics)
+    state.arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--collection", "u/me/redo"]
+    state.arguments += ["--normal-values", str(normals), "-o", str(tmp_path / "inputs.md")]
+    return state
+
+
+def measured(directory):
+    """Return the judged images of the measured arm, n: the others were exposed and hold no data."""
+    judged = pd.read_csv(directory / "inputs-detectors.csv")
+    return judged[judged["arm"] == "n"]
+
+
+def testMainWritesTheGoNoGoForTheBuild(world, services):
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    # The calibration set is read from the collection, one read per table: not the dark, and not the
+    # exposures that are no part of it.
+    assert world.read == [(name, ("u/me/redo",), tuple(SET_VISITS)) for name in calibInputsCli.TABLES]
+    listed = set(services.listing["pfs_visit_id"])
+    assert {130, 140, 141, 180, 190} <= listed  # Negative control: they were listed.
+    assert [(b.repo, b.writeable) for b in services.butlers] == [("/work/datastore", False)]
+    assert services.opdbs == [{"host": "pfsa-db", "port": 5432, "dbname": "opdb", "user": "public_user"}]
+
+    grid = pd.read_csv(world.directory / "inputs-gonogo.csv", index_col=0)
+    assert {"n1", "n2", "n3", "n4"} <= set(grid.index) and [int(c) for c in grid.columns] == SET_VISITS
+    assert grid.loc["n3", "111"] == "no-go" and (grid.loc["n3"].drop("111") == "go").all()
+    assert (grid.loc[["n1", "n2", "n4"]] == "go").all().all()
+    out = measured(world.directory)
+    out = out[out["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]
+    assert not pd.read_csv(world.directory / "inputs-gate.csv").empty
+    assert set(pd.read_csv(world.directory / "inputs-species.csv")["visit"]) == set(SET_VISITS)
+    report = (world.directory / "inputs.md").read_text()
+    assert "2 of 10" in report and "190–192" in report  # the set against the recipe, and what was taken again
+    assert not list(world.directory.glob("*.png"))
+
+
+def testWithoutNormalValuesMainJudgesOnTheSequenceRules(world, capsys):
+    arguments = [a for a in world.arguments if a != "--normal-values" and not a.endswith("normals.parquet")]
+    assert calibInputsCli.main([*arguments, "--no-plots"]) == 0
+    assert "no --normal-values" in capsys.readouterr().out
+    judged = measured(world.directory)
+    assert set(judged["gateStatus"]) == {"UNKNOWN"}
+    # The wrong detector image is still out, on the sequence rules.
+    out = judged[judged["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]
+    # Negative control: with the normal values the gate judges every image.
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    assert set(measured(world.directory)["gateStatus"]) == {"PASS", "FAIL"}
+
+
+def testACollectionWithoutReductionStatsIsStillJudged(world, capsys):
+    """A set measured before reductionStats existed, as Run31's is in the live collection."""
+    world.lacking.add("reductionStats")
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    assert "reductionStats" in capsys.readouterr().out
+    judged = measured(world.directory)
+    assert judged["reservedRms"].isna().all()
+    out = judged[judged["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]  # on its width and lines
+    # Negative control: with the table the reserved RMS is read, and a table the judging needs is still an error.
+    world.lacking.clear()
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    assert measured(world.directory)["reservedRms"].notna().any()
+    world.lacking.add("iqQaMetrics")
+    with pytest.raises(LookupError, match="iqQaMetrics"):
+        calibInputsCli.main([*world.arguments, "--no-plots"])
+
+
+def testMainDrawsTheGridAndTheNoGoDetector(world):
+    rng = np.random.default_rng(1)
+    n = 60
+    world.residuals = pd.DataFrame(
+        {
+            "visit": np.repeat([111, 110], n // 2),
+            "arm": "n",
+            "spectrograph": 3,
+            "fiberId": rng.integers(1, 600, n),
+            "wavelength": rng.uniform(950, 1250, n),
+            "description": rng.choice(["HgI", "CdI"], n),
+            "statusType": rng.choice(["USED", "RESERVED"], n),
+            "dxVisit": rng.normal(0, 0.05, n),
+            "dyVisit": rng.normal(0, 0.05, n),
+        }
+    )
+    assert calibInputsCli.main([*world.arguments, "--detail"]) == 0
+    figures = sorted(path.name for path in world.directory.glob("*.png"))
+    assert (
+        figures
+        == [
+            "inputs-detectors.png",
+            "inputs-gonogo.png",
+            "inputs-lamps.png",
+            "inputs-n3-111-lines.png",  # the no-go image's line residuals; 110 was read for nothing and is not drawn
+            "inputs-n3.png",  # the no-go detector only
+            "inputs-verdicts.png",
+        ]
+    )
+    # The residuals are read for the no-go image alone.
+    assert world.read[-1] == ("dmLineResidualData", ("u/me/redo",), (111,))
+    report = (world.directory / "inputs.md").read_text()
+    assert all(name in report for name in figures)
+
+
+def testVisitRangesTakeTheirRecipeExposures(world, capsys):
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "100", "112"]) == 0
+    assert world.read[0][2] == (100, 101, 102, 110, 111, 112)
+    # Several ranges: the set's and what was taken again, which is in no set by itself.
+    world.read.clear()
+    argv = [*world.arguments, "--no-plots", "--visits", "100", "102", "--visits", "190", "192"]
+    assert calibInputsCli.main(argv) == 0
+    assert world.read[0][2] == (100, 101, 102, 190, 191, 192)
+    # An arc or trace in a range that is no recipe exposure is left out, and named.
+    world.read.clear()
+    capsys.readouterr()
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "121", "182"]) == 0
+    assert world.read[0][2] == (121, 150, 151, 152, 160, 161, 162, 170, 171, 172)
+    assert "140–141, 180–182" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="no recipe arcs or traces"):
+        calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "130", "141"])  # none of the recipe
+    with pytest.raises(SystemExit, match="unknown period"):
+        calibInputsCli.main(["--period", "run9", *world.arguments[2:]])
+
+
+def testNormalValuesAreReadFromParquetOrCsv(tmp_path, setNormals):
+    assert calibInputsCli.readNormalValues(None) is None
+    setNormals.to_parquet(tmp_path / "values.parquet")
+    setNormals.to_csv(tmp_path / "values.csv", index=False)
+    for name in ("values.parquet", "values.csv"):
+        table = calibInputsCli.readNormalValues(str(tmp_path / name))
+        assert list(table.columns) == list(NORMAL_COLUMNS) and len(table) == len(setNormals)
+    setNormals.drop(columns="value").to_csv(tmp_path / "other.csv", index=False)
+    with pytest.raises(SystemExit, match="not a table of normal values: no value"):
+        calibInputsCli.readNormalValues(str(tmp_path / "other.csv"))

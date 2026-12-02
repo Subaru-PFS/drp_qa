@@ -121,20 +121,22 @@ def testDesignCategoriesDropProposalIds(FakeOpDB):
     ]
 
 
-def testDesignNamesKeepsOnlyShaka(FakeOpDB):
+def testDesignNamesKeepsOnlyHomeAndShaka(FakeOpDB):
     names = pd.DataFrame(
-        {"pfs_design_id": [20, 21], "design_name": ["cobraHome-MOD4_group2", "cobraHome-MOD32_group1"]}
+        {
+            "pfs_design_id": [20, 21, 22],
+            "design_name": ["cobraHome-MOD4_group2", "cobraHome-MOD32_group1", "cobraHome"],
+        }
     )
     opdb = FakeOpDB({"design_name": names})
-    # 30 is fully lit or a science field; the opdb filters it out, so its name never reaches the package.
-    result = queries.readDesignNames(opdb, [30, 20, 21])
-    assert (
-        "~*" in opdb.calls[0].sql and "group" in opdb.calls[0].sql
-    )  # the proprietary guard runs in the opdb
-    assert opdb.calls[0].params == {"designs": [20, 21, 30]}
+    # 30 is a science field; the opdb filters it out, so its name never reaches the package.
+    result = queries.readDesignNames(opdb, [30, 20, 21, 22])
+    sql = opdb.calls[0].sql
+    assert "~*" in sql and "group" in sql and "= 'cobraHome'" in sql  # the proprietary guard runs in the opdb
+    assert opdb.calls[0].params == {"designs": [20, 21, 22, 30]}
     assert list(result.columns) == ["pfs_design_id", "design_name"]
-    assert result["pfs_design_id"].tolist() == [20, 21]
-    assert result["design_name"].tolist() == ["cobraHome-MOD4_group2", "cobraHome-MOD32_group1"]
+    assert result["pfs_design_id"].tolist() == [20, 21, 22]
+    assert result["design_name"].tolist() == ["cobraHome-MOD4_group2", "cobraHome-MOD32_group1", "cobraHome"]
 
 
 def testSequenceOfVisitBindsTheVisit(FakeOpDB):

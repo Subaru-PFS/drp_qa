@@ -163,20 +163,140 @@ def testArmAndSpectrographSelection():
         _parser().parse_args(["run31", "--arm", "x"])
 
 
-def testCalibRangesAreTheSetCadenceGatedVisits():
+def testCalibRangesAreTheCalibrationSets(periods, visit, listing, monkeypatch, capsys):
+    from pfs.drp.qa.comparison.classify import classifyVisits
     from pfs.drp.qa.comparison.redo import _calibRanges
+
+    lamps = ("halogen", "argon", "xenon", "krypton", "hgcd", "neon")
+
+    def take(first, group, design=1, cameras="b1,r1,n1", when="2026-01-03 03"):
+        """Two exposures of each lamp of the full-slit recipe, a sequence per lamp."""
+        rows = []
+        for k, lamp in enumerate(lamps):
+            kind = "scienceTrace" if lamp == "halogen" else "scienceArc"
+            for i in range(2):
+                number = first + 2 * k + i
+                row = visit(
+                    number, f"{when}:{2 * k + i:02d}", kind, sequence=first + k, group=group, design=design
+                )
+                rows.append(row | {"cmd_str": f"iic {kind} {lamp}=5", "cameras": cameras})
+        return rows
+
+    rows = [
+        *take(10, group=1),  # the set
+        visit(22, "2026-01-03 03:30", "darks", sequence=22),
+        *take(30, group=2, design=2, when="2026-01-03 04"),  # the recipe behind the black dots
+        *take(50, group=3, when="2026-01-04 03"),  # the recipe taken again
+    ]
+    names = pd.Series({1: "cobraHome"})
+    visits = classifyVisits(listing(*rows), periods.values(), designNames=names)
+    # The first complete take of the recipe, as contiguous ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 21)]
+    # Negative control: every one of these is a gated arc or trace taken as a set, which is what the
+    # normal values were made from before.
+    wasTaken = visits.loc[visits["validated"] & (visits["cadence"] == "set"), "pfs_visit_id"]
+    assert set(wasTaken) == {*range(10, 22), *range(30, 42), *range(50, 62)}
+    # --calib-visits overrides, and takes several ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=[[5, 9]]), visits) == [(5, 9)]
+    assert _calibRanges(SimpleNamespace(calib_visits=[[10, 21], [50, 61]]), visits) == [(10, 21), (50, 61)]
+    # The run has no b+m set: redo says so, since no normal values come from one. Named ranges are the user's.
+    from pfs.drp.qa.comparison.redo import _withoutSet
+
+    assert _withoutSet(SimpleNamespace(calib_visits=None), visits) == ["b+m"]
+    assert _withoutSet(SimpleNamespace(calib_visits=[[10, 21]]), visits) == []
+    # Negative control: with the b+m recipe taken too, nothing is lacking.
+    medium = [
+        row | {"cameras": "b1,m1"}
+        for row in take(70, group=4, when="2026-01-03 05")
+        if "hgcd" not in row["cmd_str"]
+    ]
+    both = classifyVisits(listing(*rows, *medium), periods.values(), designNames=names)
+    assert _withoutSet(SimpleNamespace(calib_visits=None), both) == []
+
+    # Through the stage itself: the values are made from the run's own set, and what it lacks is said.
+    from pfs.drp.qa.comparison import redo
+    from pfs.drp.qa.qadb import judge
+
+    calls, empty = [], pd.DataFrame(columns=["status"])
+    monkeypatch.setattr(
+        judge, "makeValues", lambda qadb, output, ranges, **more: calls.append(ranges) or (empty,) * 3
+    )
+    args = SimpleNamespace(
+        calib_visits=None, previous_collection="previous", arm=None, accept=None, reason="", all_values=False
+    )
+    capsys.readouterr()
+    redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
+    assert calls == [[(10, 21)]] and "no b+m calibration set" in capsys.readouterr().out
+    redo._values(args, "u/me/redo/run1/v1", both, "QADB")
+    assert "no b+m calibration set" not in capsys.readouterr().out
+
+
+def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
+    """A redo's collection holds one run, so its normal values judge that run from its first visit."""
+    from pfs.drp.qa.comparison import redo
+    from pfs.drp.qa.qadb import judge
 
     visits = pd.DataFrame(
         {
-            "pfs_visit_id": [10, 11, 12, 20, 30],
-            "validated": [True, True, True, True, False],
-            "cadence": ["set", "set", "set", "daily", "set"],
+            "pfs_visit_id": [5, 10, 11, 12, 20],
+            "validated": [False, True, True, True, False],
+            "judged": [False, True, True, True, True],
+            "cadence": ["", "set", "set", "set", ""],
         }
     )
-    # The set-cadence gated visits, as contiguous ranges; the daily and the unvalidated are left out.
-    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 12)]
-    # --calib-visits overrides.
-    assert _calibRanges(SimpleNamespace(calib_visits=[5, 9]), visits) == [(5, 9)]
+    calls = []
+    empty = pd.DataFrame(columns=["status"])
+
+    def makeValues(qadb, collection, ranges, **kwargs):
+        calls.append({"collection": collection, "ranges": ranges, **kwargs})
+        return empty, empty, empty
+
+    monkeypatch.setattr(judge, "makeValues", makeValues)
+    # The calibration frames are named: how the run's own set is found is another test's.
+    args = SimpleNamespace(
+        calib_visits=[[10, 12]],
+        previous_collection="previous",
+        arm=None,
+        accept="me",
+        reason="",
+        all_values=False,
+    )
+    redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
+    (call,) = calls
+    assert call["ranges"] == [(10, 12)] and call["baseline"] == "previous" and call["store"]
+    assert call["validFrom"] == 5  # the period's first visit, measured or not
+    # Negative control: not the visit after the calibration frames, which would leave them and every
+    # frame before them without a normal value.
+    assert call["validFrom"] != 13
+
+
+def testSlitOffsetsAreReadForTheRunsLastMeasuredVisit(monkeypatch, capsys):
+    from pfs.drp.qa.comparison import butlerQueries, redo
+
+    butlerModule = ModuleType("lsst.daf.butler")
+    butlerModule.Butler = lambda repo, writeable=False: "BUTLER"
+    for name, module in (("lsst", ModuleType("lsst")), ("lsst.daf", ModuleType("lsst.daf"))):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(sys.modules, "lsst.daf.butler", butlerModule)
+    asked = []
+
+    def readSlitOffsets(butler, collection, instrument="PFS", visit=None):
+        asked.append((butler, collection, visit))
+        return pd.DataFrame(columns=["arm", "spectrograph", "fiberId", "spatial", "spectral", "group"])
+
+    monkeypatch.setattr(butlerQueries, "readSlitOffsets", readSlitOffsets)
+    period = SimpleNamespace(run="run1")
+    redo._loadSlitOffsets(SimpleNamespace(butler="/repo"), "u/me/redo/run1/v1", period, "QADB", 12)
+    # The calibration in force for the visit given, not the first one the inputs hold.
+    assert asked == [("BUTLER", "u/me/redo/run1/v1", 12)]
+    assert "no detectorMap_calib in force for visit 12" in capsys.readouterr().out
+
+
+def testBiasesAndDarksAreOptIn():
+    from pfs.drp.qa.comparison.redo import _parser
+
+    assert _parser().parse_args(["run31"]).biases_darks is False
+    assert _parser().parse_args(["run31", "--biases-darks"]).biases_darks is True
 
 
 def testQgraphFromRun():
@@ -278,7 +398,7 @@ def testUnexpectedPipeline():
 
 @pytest.fixture
 def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
-    """Stand in for the opdb, the Butler and pipetask for a run of one arc sequence and one trace.
+    """Stand in for the opdb, the Butler and pipetask for a run of one arc sequence, one trace and a dark.
 
     Returns ``main``'s arguments (``--only process``, reusing drpActor's reductions so no fresh
     pipeline version is read), the holdings to fill (one row per detector image: visit, arm,
@@ -290,6 +410,7 @@ def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
         visit(1, "2026-01-03 18:00", "scienceArc", sequence=50, cameras="b1,r1"),
         visit(2, "2026-01-03 18:01", "scienceArc", sequence=50, cameras="b1,r1"),
         visit(3, "2026-01-03 18:05", "scienceTrace", sequence=51, cameras="b1,r1"),
+        visit(4, "2026-01-04 15:00", "darks", sequence=53, cameras="b1,r1"),
     )
     opdb = FakeOpDB(
         {
@@ -389,6 +510,27 @@ def testProcessRestrictsToSelectedArms(planned, capsys):
     # And every pipetask command's data query is restricted to arm b, so the r (and any n) images are skipped.
     for command in planned.commands:
         assert "AND arm IN ('b')" in command[-1]
+
+
+def testProcessReducesDarksWhenAsked(planned, capsys):
+    from pfs.drp.qa.comparison.redo import main
+
+    # Everything else is measured; the dark has only raw data.
+    planned.holdings += [(visit, arm, 1, True, True, True) for visit in (1, 2, 3) for arm in "br"]
+    planned.holdings += [(4, arm, 1, True, False, False) for arm in "br"]
+    assert main([*planned.arguments, "--biases-darks"]) == 0
+    reduce, measure = planned.commands
+    assert reduce[-1] == measure[-1] == "instrument = 'PFS' AND visit IN (4)"
+    assert "cosmicray:doNormalizeChiRms=False" in reduce  # drpActor's setting for darks
+    configFile = planned.directory / "run1" / "v1" / "cosmicray-run1-unvalidated-darks.py"
+    assert reduce[reduce.index("-C") + 1] == f"cosmicray:{configFile}" and configFile.exists()
+    assert "1 unvalidated" in capsys.readouterr().out
+    # Negative control: unasked, the dark is listed and nothing is run on it.
+    planned.commands.clear()
+    assert main(planned.arguments) == 0
+    assert planned.commands == []
+    printed = capsys.readouterr().out
+    assert "no method for darks" in printed and "Nothing to do" in printed
 
 
 def testProcessDryRunBuildsGraphs(planned, capsys):
