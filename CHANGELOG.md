@@ -39,6 +39,14 @@ made, and earlier sections to the weekly tag alone.
   `<prefix>/previous`, to set the candidate against in place of the calibration in force. `calib masters` keeps its labels. The parsing is
   `pfs.drp.qa.comparison.candidates`.
 
+### Added
+
+- **`drpQa.py calib validate report` checks the candidate is what was reduced** (PIPE2D-2028) — it reads, from
+  one `calexp` per detector of `<prefix>/candidate`, the `detectorMap_calib` its reduction used
+  (`butlerQueries.detectorMapUsed`) and warns, in its output and in the report, when the candidate's collection
+  does not hold it (`butlerQueries.heldDetectorMaps`, `calibValidate.notTheCandidates`): the comparison is then
+  of another calibration under the candidate's name.
+
 ### Fixed
 
 - **`drpQa.py calib inputs` judges a set its collection holds no `reductionStats` for** (PIPE2D-2028) — it

@@ -8,6 +8,8 @@ with drpActor's arc/trace configuration, then ``dmLineResiduals`` on the reducti
 writes the Markdown comparison of `pfs.drp.qa.comparison.calibValidate` with a figure per detector,
 and a slit-offset section per candidate -- the fibers whose slit offset is an outlier in two or more
 arms -- with the change from the previous run's calibration when ``--previous`` names it.
+``report`` also says when a detector of the candidate's reductions did not read a
+``detectorMap_calib`` the candidate's collection holds.
 
     drpQa.py calib validate run --period run31 --opdb-host pfsa-db \\
         --candidate u/wtg/pipe2d-1941/detectorMaps-pick \\
@@ -35,6 +37,7 @@ from pfs.drp.qa.comparison.calibValidate import (
     buildSlitOffsetSection,
     buildValidationReport,
     compareCalibrations,
+    notTheCandidates,
     slitOffsetHealth,
 )
 from pfs.drp.qa.comparison.candidates import candidates
@@ -86,6 +89,24 @@ def dropWithoutPfsConfig(butler, args, visits: pd.DataFrame) -> pd.DataFrame:
     if visits.empty:
         raise SystemExit("no visit with a pfsConfig among the chosen arcs and traces")
     return visits
+
+
+def notOfCandidate(butler, args, label: str, collection: str, metrics: pd.DataFrame) -> dict[str, str]:
+    """Return the detectors of a candidate's reductions that did not read its ``detectorMap_calib``.
+
+    One measured image per detector is asked which calibration its reduction read, from the
+    ``calexp``'s provenance: every image of a detector in ``<prefix>/<label>`` was reduced with the
+    same inputs. Returns the RUN read instead, by detector.
+    """
+    from pfs.drp.qa.comparison.butlerQueries import detectorMapUsed, heldDetectorMaps
+
+    used = {}
+    for (arm, spectrograph), rows in metrics.groupby(["arm", "spectrograph"], sort=True):
+        visit = int(rows["visit"].min())
+        used[f"{arm}{spectrograph}"] = detectorMapUsed(
+            butler, visit, str(arm), int(spectrograph), f"{args.prefix}/{label}"
+        )
+    return notTheCandidates(used, heldDetectorMaps(butler, collection))
 
 
 def candidateCommands(
@@ -248,6 +269,18 @@ def main(argv=None) -> int:
         f"Visits: {int(visits['pfs_visit_id'].min())}–{int(visits['pfs_visit_id'].max())}, "
         f"{len(theSet)} in the set and {len(visits) - len(theSet)} nightly arcs and traces after it."
     )
+    for label, collection in cands.items():
+        elsewhere = notOfCandidate(butler, args, label, collection, metrics[label]) if collection else {}
+        if elsewhere:
+            listed = ", ".join(f"{detector} (`{run}`)" for detector, run in elsewhere.items())
+            print(
+                f"WARNING: {label}: not reduced with the detectorMap_calib of {collection}: {listed}",
+                flush=True,
+            )
+            note += (
+                f"\n\n**Reduce again: {' '.join(elsewhere)} of {label} were not reduced with the"
+                f" `detectorMap_calib` of `{collection}`**; they read {listed}."
+            )
     report = buildValidationReport(
         table, f"{args.period} {', '.join(args.detectors)}: candidate calibrations", shown, figures, note
     )

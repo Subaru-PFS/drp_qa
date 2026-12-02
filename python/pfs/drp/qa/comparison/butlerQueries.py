@@ -17,11 +17,13 @@ __all__ = [
     "datasetDetectors",
     "datasetVisits",
     "detectorHoldings",
+    "detectorMapUsed",
     "earlierReductions",
     "earlierRuns",
     "findHalfMaster",
     "findMaster",
     "freshPipelines",
+    "heldDetectorMaps",
     "mastersUsed",
     "readDarkScale",
     "readFrame",
@@ -676,6 +678,77 @@ def mastersUsed(
             if ref is not None:
                 found[kind] = (str(ref.id), "lookup")
     return found
+
+
+def detectorMapUsed(
+    butler,
+    visit: int,
+    arm: str,
+    spectrograph: int,
+    collections: "str | Sequence[str]",
+    instrument: str = "PFS",
+) -> tuple[str, str] | None:
+    """Return the ``detectorMap_calib`` a reduced detector image was reduced with.
+
+    Read from the ``calexp``'s provenance, which names the inputs of ``reduceExposure``: what the
+    reduction read, whatever a lookup by the visit's date would find now.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    visit, arm, spectrograph
+        The detector image.
+    collections : `str` or sequence of `str`
+        Where its reduction is, in order.
+    instrument : `str`, optional
+        Instrument name. Default is ``PFS``.
+
+    Returns
+    -------
+    (`str`, `str`) or `None`
+        The calibration's dataset identifier and its RUN; `None` when there is no ``calexp``
+        there, or its provenance names no ``detectorMap_calib``.
+    """
+    from pfs.drp.qa.utils.provenance import provenanceInputs
+
+    try:
+        metadata = butler.get(
+            "calexp.metadata",
+            instrument=instrument,
+            visit=int(visit),
+            arm=arm,
+            spectrograph=int(spectrograph),
+            collections=collections,
+        )
+    except LookupError:
+        return None
+    inputs = provenanceInputs(metadata.toDict() if hasattr(metadata, "toDict") else metadata)
+    used = inputs[inputs["datasetType"] == "detectorMap_calib"]
+    if used.empty:
+        return None
+    return str(used.iloc[0]["id"]), str(used.iloc[0]["run"])
+
+
+def heldDetectorMaps(butler, collection: "str | Sequence[str]") -> set[str]:
+    """Return the identifiers of the ``detectorMap_calib`` datasets a collection holds.
+
+    Parameters
+    ----------
+    butler : `lsst.daf.butler.Butler`
+        The Butler.
+    collection : `str` or sequence of `str`
+        A collection of any kind (a RUN, a chain, a certified calibration), or several.
+
+    Returns
+    -------
+    `set` [`str`]
+        Dataset identifiers, every validity range included.
+    """
+    collections = [collection] if isinstance(collection, str) else list(collection)
+    return {
+        str(ref.id) for ref in butler.registry.queryDatasets("detectorMap_calib", collections=collections)
+    }
 
 
 def readMaster(butler, ref, image: bool = True) -> dict:

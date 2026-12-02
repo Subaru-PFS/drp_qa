@@ -917,6 +917,11 @@ python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 A visit the Butler holds a raw image of the detectors for, but no `pfsConfig`, is left out and named on the
 first line of output: `pipetask` refuses a candidate's whole pass over one such visit.
 
+`report` asks the candidate's reductions which `detectorMap_calib` they read (one `calexp` per detector, from
+its provenance) and says so, in its output and at the head of the report, when it is not one the candidate's
+collection holds: the collection named was not first in the inputs when `<prefix>/candidate` was reduced, or
+holds no calibration for that detector, and the comparison is then of another calibration.
+
 The set's own images read near zero against a calibration built from them, so the later nights are the fair
 comparison. A candidate built from the go/no-go pick is made with the certified build's own task configurations,
 stack and inputs (read from its collection) and only the visit list changed.

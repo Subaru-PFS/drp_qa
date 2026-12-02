@@ -72,6 +72,16 @@ def testUnfittedCalibrationResidualsAreCompared():
     assert table[(table["visit"] == 200) & (table["metric"] == "offset x vs calib")].empty
 
 
+def testNotTheCandidates():
+    from pfs.drp.qa.comparison.calibValidate import notTheCandidates
+
+    used = {"b1": ("a", "u/me/pick/1"), "r2": ("x", "PFS/calib/detectorMap/3"), "n4": None}
+    # r2's reduction read a calibration the candidate does not hold; n4's is not known.
+    assert notTheCandidates(used, {"a", "b"}) == {"r2": "PFS/calib/detectorMap/3"}
+    # Negative control: a candidate that holds it has nothing to report.
+    assert notTheCandidates(used, {"a", "x"}) == {}
+
+
 def testReport():
     table = compareCalibrations(
         {"asis": _metrics(0.5, 0.10), "pick": _metrics(0.1, 0.08)}, setVisits=[100, 101]
@@ -247,6 +257,15 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
         return sorted(set(withoutPfsConfig) & {int(v) for v in visits})
 
     monkeypatch.setattr(butlerQueries, "visitsWithoutPfsConfig", visitsWithoutPfsConfig)
+    # The candidate's reductions read its own detectorMap_calib, unless a test says what a detector read.
+    readBy, provenanceAsked = {}, []
+
+    def detectorMapUsed(butler, visit, arm, spectrograph, collections):
+        provenanceAsked.append((visit, f"{arm}{spectrograph}", collections))
+        return readBy.get(f"{arm}{spectrograph}", ("pick-map", "u/me/pick/20260103T000000Z"))
+
+    monkeypatch.setattr(butlerQueries, "detectorMapUsed", detectorMapUsed)
+    monkeypatch.setattr(butlerQueries, "heldDetectorMaps", lambda butler, collection: {"pick-map"})
     arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--prefix", "u/me/validate"]
     arguments += [
         "--candidate",
@@ -259,6 +278,8 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
         commands=commands,
         status=status,
         directory=tmp_path,
+        readBy=readBy,
+        provenanceAsked=provenanceAsked,
         withoutPfsConfig=withoutPfsConfig,
         holdingsAsked=holdingsAsked,
     )
@@ -497,6 +518,31 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
         assert set(flagged.loc[flagged["outlier"], "fiberId"]) == {27}
     report = out.read_text()
     assert "u/me/pick" in report and "validate-b1.png" in report and "PFS/previous" in report
+    # The candidate's reductions were asked which detectorMap_calib they read: one image per detector,
+    # and not the calibration in force's, which has no collection to check against.
+    assert world.provenanceAsked == [(10, "b1", "u/me/validate/candidate")]
+
+
+def testReportSaysWhenTheCandidateWasNotWhatWasReduced(world, monkeypatch, capsys):
+    """The collection named for the report is not the one first in the inputs when it was reduced."""
+    monkeypatch.setattr(readers, "readMetrics", lambda *a, **k: _metrics(0.1, 0.10, visits=(10, 11, 200)))
+    monkeypatch.setattr(butlerQueries, "readSlitOffsets", lambda butler, collection: _run(bad=None))
+    out = world.directory / "validate.md"
+    argv = ["report", *world.arguments, "--detectors", "b1", "b2", "-o", str(out)]
+    world.readBy["b2"] = ("other-map", "PFS/calib/detectorMap/3")
+    assert calibValidateCli.main(argv) == 0
+    printed = capsys.readouterr().out
+    assert "WARNING" in printed and "b2" in printed and "PFS/calib/detectorMap/3" in printed
+    report = out.read_text()
+    assert "PFS/calib/detectorMap/3" in report and "u/me/pick/20260103T000000Z" not in report
+    # A detector whose calexp names no detectorMap_calib is not known to be wrong.
+    world.readBy["b2"] = None
+    assert calibValidateCli.main(argv) == 0
+    assert "WARNING" not in capsys.readouterr().out
+    # Negative control: reduced with the candidate's, nothing is said.
+    world.readBy.clear()
+    assert calibValidateCli.main(argv) == 0
+    assert "WARNING" not in capsys.readouterr().out and "PFS/calib/detectorMap/3" not in out.read_text()
 
 
 def testReportNeedsAnOutput(world):

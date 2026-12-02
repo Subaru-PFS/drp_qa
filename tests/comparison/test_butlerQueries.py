@@ -76,6 +76,58 @@ def testVisitsWithoutPfsConfig():
     assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [4]
 
 
+def testDetectorMapUsedIsWhatTheReductionRead():
+    from pfs.drp.qa.comparison.butlerQueries import detectorMapUsed, heldDetectorMaps
+
+    header = {
+        "LSST BUTLER INPUT 0 ID": "p0",
+        "LSST BUTLER INPUT 0 RUN": "u/me/validate/candidate/1",
+        "LSST BUTLER INPUT 0 DATASETTYPE": "postISRCCD",
+        "LSST BUTLER INPUT 1 ID": "d1",
+        "LSST BUTLER INPUT 1 RUN": "u/me/pick/1",
+        "LSST BUTLER INPUT 1 DATASETTYPE": "detectorMap_calib",
+    }
+    asked = []
+
+    def get(name, **dataId):
+        asked.append((name, dataId))
+        if dataId["visit"] == 9:
+            raise LookupError("no calexp")
+        return (
+            header
+            if dataId["visit"] == 1
+            else {key: value for key, value in header.items() if " 1 " not in key}
+        )
+
+    butler = SimpleNamespace(get=get)
+    assert detectorMapUsed(butler, 1, "b", 1, "u/me/validate/candidate") == ("d1", "u/me/pick/1")
+    assert asked == [
+        (
+            "calexp.metadata",
+            {
+                "instrument": "PFS",
+                "visit": 1,
+                "arm": "b",
+                "spectrograph": 1,
+                "collections": "u/me/validate/candidate",
+            },
+        )
+    ]
+    # No calexp there, or one whose provenance names no detectorMap_calib: not known.
+    assert detectorMapUsed(butler, 9, "b", 1, "u/me/validate/candidate") is None
+    assert detectorMapUsed(butler, 2, "b", 1, "u/me/validate/candidate") is None
+
+    queried = []
+
+    def queryDatasets(datasetType, collections):
+        queried.append((datasetType, collections))
+        return [SimpleNamespace(id="d1"), SimpleNamespace(id="d2")]
+
+    registry = SimpleNamespace(registry=SimpleNamespace(queryDatasets=queryDatasets))
+    assert heldDetectorMaps(registry, "u/me/pick") == {"d1", "d2"}
+    assert queried == [("detectorMap_calib", ["u/me/pick"])]
+
+
 def testEarlierReductions():
     from pfs.drp.qa.comparison.butlerQueries import earlierReductions
 
