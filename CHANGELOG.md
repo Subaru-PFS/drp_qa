@@ -14,6 +14,17 @@ made, and earlier sections to the weekly tag alone.
 
 ### Changed
 
+- **`drpQa.py calib inputs` and `calib validate` take the run's first complete calibration set** (PIPE2D-2028) —
+  they took every arc and trace of the `set` cadence in the period: in Run31, 149 visits on four nights, with
+  arcs behind the black dots, one-fiber-group arcs, engineering-fiber tests and the later sets. The set is now
+  `calibInputs.calibrationSet`: for each configuration of the recipe (full slit; b+m), the recipe exposures of
+  the first sequence group that holds every lamp (`RECIPE`), a recipe exposure being a gated arc or trace on
+  the home design. On Runs 25 to 31 that is the set each run's calibrations were built from (Run31: 152652 to
+  152677 and 152684 to 152705). The report says where the set is short of the recipe's ten traces and three
+  exposures per lamp (`recipeCounts`), which configuration has no set, and which recipe exposures were taken
+  after it. `--visits FIRST LAST` can be repeated, to add exposures taken again; in `calib inputs` the ranges
+  take recipe exposures only. `calib validate` reduces the set and the daily arcs and traces.
+  `queries.readDesignNames` also returns the home design's name, and `classifyVisits` has a `homeDesign` column.
 - **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
   calibration in force by default** (PIPE2D-2028) — candidates were `--candidate LABEL=COLLECTION`, any number
   of them, the label naming the output collection (`<prefix>/<label>`), and the calibration in force was one

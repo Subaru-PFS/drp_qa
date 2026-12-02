@@ -1,7 +1,9 @@
 r"""``drpQa.py calib inputs``: report which exposures of a calibration set to build the calibrations from, per detector.
 
-Reads the period's visits from the opdb (``--opdb-host``), takes the set's arcs and traces (cadence
-``set``, or ``--visits``), reads what a redo (or any collection) measured on them (``iqQaMetrics``,
+Reads the period's visits from the opdb (``--opdb-host``), takes the run's calibration set (the first
+sequence group with every lamp of the recipe, in each configuration:
+`pfs.drp.qa.comparison.calibInputs.calibrationSet`) or the recipe exposures in the ``--visits`` ranges,
+reads what a redo (or any collection) measured on them (``iqQaMetrics``,
 ``dmLineResidualMetrics``, ``reductionStats``) from its Butler output collection, and writes the Markdown report of
 `pfs.drp.qa.comparison.calibInputs`: a go/no-go for every detector and visit, as a grid, a table and a
 CSV, with the reasons and the lamp trends behind ``--detail``. Blind: it uses no calibration built from the set.
@@ -16,24 +18,28 @@ says so, the go/no-go rests on the sequence rules alone, and the figures show no
 """
 
 import argparse
-import datetime
 from pathlib import Path
 
 import pandas as pd
 
 from pfs.drp.qa.comparison.calibInputs import (
+    SET_TYPES,
     Rule,
     Thresholds,
+    _ranges,
     buildReport,
+    calibrationSet,
     detectorTable,
     gateNumbers,
     goNoGo,
     judge,
+    readClassified,
+    recipeNotes,
+    recipeSequences,
     scatterLimits,
     setVisits,
     speciesTable,
 )
-from pfs.drp.qa.comparison.classify import classifyVisits
 from pfs.drp.qa.comparison.runs import loadPeriods
 from pfs.drp.qa.metrics.normalValues import NORMAL_COLUMNS
 from pfs.drp.qa.metrics.registry import ARC, IIS_ARC
@@ -50,6 +56,36 @@ def readNormalValues(path: str | None) -> pd.DataFrame | None:
     if missing:
         raise SystemExit(f"{path} is not a table of normal values: no {', '.join(missing)}")
     return table
+
+
+def chooseSet(classified: pd.DataFrame, ranges: list[list[int]] | None) -> pd.DataFrame:
+    """Return the recipe exposures to judge: the run's calibration set, or those in the visit ranges.
+
+    Parameters
+    ----------
+    classified : `pandas.DataFrame`
+        The period's classified visits.
+    ranges : `list` of ``[first, last]``, optional
+        Visit ranges; the arcs and traces in them that are no recipe exposures (an engineering
+        sequence, another design, one arm alone) are left out and named.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        Rows of `pfs.drp.qa.comparison.calibInputs.recipeSequences`.
+    """
+    if not ranges:
+        return calibrationSet(classified)
+    visit = classified["pfs_visit_id"]
+    inRanges = pd.Series(False, index=classified.index)
+    for first, last in ranges:
+        inRanges |= (visit >= first) & (visit <= last)
+    recipe = recipeSequences(classified[inRanges])
+    arcsAndTraces = classified[inRanges & classified["sequence_type"].isin(SET_TYPES)]
+    leftOut = set(arcsAndTraces["pfs_visit_id"]) - set(recipe["pfs_visit_id"])
+    if leftOut:
+        print(f"left out (arcs and traces that are no recipe exposures): {_ranges(leftOut)}", flush=True)
+    return recipe
 
 
 def readTables(args, visits: list[int]) -> dict[str, pd.DataFrame]:
@@ -91,8 +127,10 @@ def main(argv=None) -> int:
         "--visits",
         type=int,
         nargs=2,
+        action="append",
         metavar=("FIRST", "LAST"),
-        help="the set's visit range (default: every set-cadence arc and trace of the period)",
+        help="a visit range whose recipe exposures to judge, in place of the run's calibration set; repeat it"
+        " for several, e.g. the set and exposures taken again",
     )
     parser.add_argument("--collection", required=True, help="the Butler output collection to read")
     parser.add_argument("--butler", default="/work/datastore", help="Butler repository")
@@ -129,20 +167,15 @@ def main(argv=None) -> int:
     if args.period not in periods:
         raise SystemExit(f"unknown period {args.period}; known: {', '.join(periods)}")
     period = periods[args.period]
-    from pfs.drp.qa.comparison import queries
     from pfs.utils.database.opdb import OpDB
 
     opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
-    listing = queries.readVisitListing(opdb, period.start, min(period.end, datetime.datetime.now()))
-    classified = classifyVisits(listing, periods.values())
-    if args.visits:
-        first, last = args.visits
-        chosen = classified[(classified["pfs_visit_id"] >= first) & (classified["pfs_visit_id"] <= last)]
-    else:
-        chosen = classified[classified["cadence"] == "set"]
+    classified = readClassified(opdb, period, periods)
+    chosen = chooseSet(classified, args.visits)
     visits = setVisits(chosen)
     if visits.empty:
-        raise SystemExit("no set arcs or traces among the chosen visits")
+        raise SystemExit("no recipe arcs or traces among the chosen visits")
+    setNotes = recipeNotes(classified, chosen)
     print(
         f"{len(visits)} set visits in {len(visits['iic_sequence_id'].unique())} sequences: "
         f"{visits['visit'].min()}–{visits['visit'].max()}",
@@ -269,6 +302,7 @@ def main(argv=None) -> int:
         figures=figures,
         detail=args.detail,
         normalValues=Path(args.normal_values).name if args.normal_values else "",
+        notes=setNotes,
     )
     out.write_text(report)
     goNoGo(judged, visits).to_csv(out.with_name(out.stem + "-gonogo.csv"))

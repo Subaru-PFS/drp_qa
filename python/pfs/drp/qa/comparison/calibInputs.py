@@ -5,6 +5,10 @@ traces), taken within an hour. ``detectorMap_calib`` and the fiber profiles are 
 from them, so an exposure is judged per detector image, never per arm: a detector that fails on
 one exposure is left out of that exposure's inputs and nothing else is.
 
+Which exposures are the set is read from the visit listing (`calibrationSet`): the recipe (`RECIPE`,
+`NOMINAL_EXPOSURES`) is taken in two configurations, and the set is, for each, the recipe exposures of
+the first sequence group that holds every lamp. Exposures taken again later are named by their visits.
+
 Each detector image is judged on what comparison mode measured on it (`pfs.drp.qa.imageQualityQa`
 and `pfs.drp.qa.dmLineResiduals`, read from their collection). The tasks store numbers, not
 verdicts, so the image is judged here, three ways:
@@ -39,11 +43,17 @@ from pfs.drp.qa.metrics import gate
 from pfs.drp.qa.metrics.registry import ARC, CHECKS, FIXED, UNJUDGED_SPECIES, specFor
 
 __all__ = [
+    "FULL_SLIT",
     "LAMP_SPECIES",
+    "MEDIUM",
+    "NOMINAL_EXPOSURES",
+    "RECIPE",
     "Rule",
     "Thresholds",
     "Verdict",
     "buildReport",
+    "calibrationSet",
+    "configurationOf",
     "coverage",
     "detectorTable",
     "gateNumbers",
@@ -53,6 +63,10 @@ __all__ = [
     "lampOf",
     "lampsOf",
     "pick",
+    "readClassified",
+    "recipeCounts",
+    "recipeNotes",
+    "recipeSequences",
     "scatterLimits",
     "setVisits",
     "speciesTable",
@@ -175,6 +189,217 @@ def speciesOf(lamp: str | None) -> tuple[str, ...]:
     if not lamp:
         return ()
     return LAMP_SPECIES.get(lamp.replace(" (IIS)", "").strip().lower(), ())
+
+
+#: The two configurations the calibration recipe is taken in: every arm with the red arm in low
+#: resolution, and the blue arm with the red arm in medium resolution.
+FULL_SLIT = "full slit"
+MEDIUM = "b+m"
+
+#: The calibration recipe: the lamps taken in each configuration, by the name `lampsOf` returns.
+#: ``halogen`` is the trace.
+RECIPE: dict[str, tuple[str, ...]] = {
+    FULL_SLIT: ("halogen", "argon", "xenon", "krypton", "hgcd", "neon"),
+    MEDIUM: ("halogen", "argon", "xenon", "krypton", "neon"),
+}
+
+#: The exposures the recipe takes of each lamp: ten traces, three of each arc lamp.
+NOMINAL_EXPOSURES: dict[str, int] = {
+    "halogen": 10,
+    "argon": 3,
+    "xenon": 3,
+    "krypton": 3,
+    "hgcd": 3,
+    "neon": 3,
+}
+
+
+def configurationOf(cameras: object) -> str:
+    """Return the recipe configuration a visit's cameras make: `FULL_SLIT`, `MEDIUM`, or ``""``.
+
+    Parameters
+    ----------
+    cameras : `str`
+        The visit's cameras, comma-separated (``b1,r1,n1,...``); ``m`` is the
+        red arm in medium resolution.
+
+    Returns
+    -------
+    `str`
+        `FULL_SLIT` for b, r and n cameras and no m; `MEDIUM` for b and m
+        cameras alone; ``""`` for any other mix (one arm alone, ...).
+    """
+    arms = {camera.strip()[:1] for camera in str(cameras).split(",") if camera.strip()}
+    if arms == {"b", "r", "n"}:
+        return FULL_SLIT
+    if arms == {"b", "m"}:
+        return MEDIUM
+    return ""
+
+
+def recipeSequences(visits: pd.DataFrame) -> pd.DataFrame:
+    """Return the visits of calibration-recipe sequences: what a calibration could be built from.
+
+    A recipe exposure is a gated arc or trace (not an engineering sequence such as an IIS
+    ``DetectorMap test``), on the home design (every fiber lit: not black dots, not one fiber
+    group), lit by one lamp of the recipe for the configuration its cameras make (`RECIPE`).
+
+    Parameters
+    ----------
+    visits : `pandas.DataFrame`
+        Classified visits (`pfs.drp.qa.comparison.classify.classifyVisits`, given the designs'
+        names: `readClassified`).
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        The recipe's rows of ``visits``, by visit, with ``configuration`` and ``recipeLamp``.
+    """
+    rows = visits[visits["sequence_type"].isin(SET_TYPES)]
+    rows = rows[rows["validated"].astype(bool) & rows["homeDesign"].astype(bool)]
+    lamps = rows["cmd_str"].map(lampsOf)
+    rows = rows.assign(
+        configuration=rows["cameras"].map(configurationOf),
+        recipeLamp=lamps.map(lambda names: names[0] if len(names) == 1 else ""),
+    )
+    inRecipe = [
+        lamp in RECIPE.get(configuration, ())
+        for configuration, lamp in zip(rows["configuration"], rows["recipeLamp"], strict=True)
+    ]
+    # A Series, not the list: an empty list would select no columns.
+    return rows[pd.Series(inRecipe, index=rows.index, dtype=bool)].sort_values("pfs_visit_id")
+
+
+def calibrationSet(visits: pd.DataFrame) -> pd.DataFrame:
+    """Return a run's calibration set: what its calibrations are built from, unless told otherwise.
+
+    For each configuration (`RECIPE`), the recipe sequences of the first sequence group
+    (``group_id``) that holds every lamp of the configuration's recipe, whatever the number of
+    exposures: a set short of the recipe's is still the set, and `recipeCounts` says by how much.
+    A group with some of the lamps (an attempt that was given up) is passed over, and so is every
+    group after the first: a later set, or exposures taken again, are added by naming their visits.
+
+    Parameters
+    ----------
+    visits : `pandas.DataFrame`
+        Classified visits of the run (`pfs.drp.qa.comparison.classify.classifyVisits`).
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        The set's rows of `recipeSequences`, by visit; a configuration with no complete group
+        has none.
+    """
+    recipe = recipeSequences(visits)
+    recipe = recipe[recipe["group_id"].notna()]
+    chosen = [recipe.iloc[:0]]
+    for configuration, lamps in RECIPE.items():
+        ofConfiguration = recipe[recipe["configuration"] == configuration]
+        for _, group in ofConfiguration.groupby("group_id", sort=False):  # in order of first visit
+            if set(lamps) <= set(group["recipeLamp"]):
+                chosen.append(group)
+                break
+    return pd.concat(chosen).sort_values("pfs_visit_id")
+
+
+def recipeCounts(chosen: pd.DataFrame) -> pd.DataFrame:
+    """Return the exposures a set holds of each lamp of the recipe, beside the recipe's number.
+
+    Parameters
+    ----------
+    chosen : `pandas.DataFrame`
+        A set, from `calibrationSet` or chosen from `recipeSequences`.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        ``configuration``, ``lamp``, ``exposures`` and ``nominal`` (`NOMINAL_EXPOSURES`), one row
+        per lamp of each configuration's recipe; 0 exposures for a lamp the set lacks.
+    """
+    counts = chosen.groupby(["configuration", "recipeLamp"]).size()
+    rows = [
+        (configuration, lamp, int(counts.get((configuration, lamp), 0)), NOMINAL_EXPOSURES[lamp])
+        for configuration, lamps in RECIPE.items()
+        for lamp in lamps
+    ]
+    return pd.DataFrame(rows, columns=["configuration", "lamp", "exposures", "nominal"])
+
+
+def recipeNotes(visits: pd.DataFrame, chosen: pd.DataFrame) -> list[str]:
+    """Return the report's lines on a set against the recipe.
+
+    A configuration the set lacks, the lamps it holds fewer exposures of than the recipe takes,
+    and the recipe sequences taken after it, which are no part of it unless their visits are named.
+
+    Parameters
+    ----------
+    visits : `pandas.DataFrame`
+        Classified visits of the run.
+    chosen : `pandas.DataFrame`
+        The set.
+
+    Returns
+    -------
+    `list` [`str`]
+        Markdown list items; none when the set is the recipe's and nothing follows it.
+    """
+    notes = []
+    counts = recipeCounts(chosen)
+    for configuration, table in counts.groupby("configuration", sort=False):
+        if not table["exposures"].any():
+            notes.append(f"- **No {configuration} set**: no sequence group holds every lamp of its recipe.")
+            continue
+        short = table[table["exposures"] < table["nominal"]]
+        if not short.empty:
+            listed = ", ".join(f"{r.lamp} {r.exposures} of {r.nominal}" for r in short.itertuples())
+            notes.append(f"- Fewer exposures than the recipe takes ({configuration}): {listed}.")
+    if chosen.empty:
+        return notes
+    recipe = recipeSequences(visits)
+    later = recipe[(recipe["pfs_visit_id"] > chosen["pfs_visit_id"].max())]
+    if "cadence" in later:
+        later = later[later["cadence"] == "set"]  # not the nightly arc and trace
+    if not later.empty:
+        nights = []
+        for night, ofNight in later.groupby(later["time_exp_start"].dt.strftime("%Y-%m-%d"), sort=True):
+            lamps = [
+                f"{lamp} {_ranges(group['pfs_visit_id'])}"
+                for lamp, group in ofNight.groupby("recipeLamp", sort=False)
+            ]
+            nights.append(f"{night}: {', '.join(lamps)}")
+        notes.append(
+            "- Recipe exposures taken after the set, no part of it unless their visits are named: "
+            + "; ".join(nights)
+            + "."
+        )
+    return notes
+
+
+def readClassified(opdb, period, periods) -> pd.DataFrame:
+    """Read a period's visits from the opdb and classify them, with the home and shaka designs known.
+
+    Parameters
+    ----------
+    opdb : `pfs.utils.database.opdb.OpDB`
+        The opdb, read-only.
+    period : `pfs.drp.qa.comparison.runs.Period`
+        The period to list, up to now when it is still under way.
+    periods : `dict` [`str`, `pfs.drp.qa.comparison.runs.Period`]
+        Every period, for the classification.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        `pfs.drp.qa.comparison.classify.classifyVisits`' table.
+    """
+    from pfs.drp.qa.comparison import queries
+    from pfs.drp.qa.comparison.classify import classifyVisits
+
+    listing = queries.readVisitListing(opdb, period.start, min(period.end, datetime.datetime.now()))
+    names = queries.readDesignNames(opdb, listing["pfs_design_id"].dropna().unique())
+    return classifyVisits(
+        listing, periods.values(), designNames=names.set_index("pfs_design_id")["design_name"]
+    )
 
 
 def setVisits(listing: pd.DataFrame, visits: Iterable[int] | None = None) -> pd.DataFrame:
@@ -901,6 +1126,7 @@ def buildReport(
     detectorFigures: dict[str, str] | None = None,
     imageFigures: dict[tuple[str, int], str] | None = None,
     normalValues: str = "",
+    notes: Iterable[str] = (),
 ) -> str:
     """Return the Markdown report: the go/no-go per detector and visit, then the no-go detectors in detail.
 
@@ -939,6 +1165,8 @@ def buildReport(
         line scatter or the reserved RMS is part of the reason.
     normalValues : `str`, optional
         The table of normal values the gate judged by, named in the header.
+    notes : iterable of `str`, optional
+        More list items for the head of the report (`recipeNotes`).
     """
     t = thresholds or Thresholds()
     now = now or datetime.datetime.now()
@@ -974,6 +1202,7 @@ def buildReport(
     if len(missing):
         out.append(f"- Not measured (exposed, but no data in the Butler): {_ranges(missing)}.")
     out += _gateNotes(judged)
+    out += list(notes)
     out.append("")
     figures = dict(figures or {})
     for caption, path in list(figures.items())[:1]:

@@ -839,10 +839,22 @@ qadb](#loading-qa-results-into-qadb) and the dashboard's own README).
 
 `drpQa.py calib inputs` judges a run's calibration set exposure by exposure and detector by detector, for
 whoever builds `detectorMap_calib` and the fiber profiles from it: which visits to use per detector,
-which to leave out and why. It reads the set's arcs and traces (cadence `set`, or `--visits`) from the period's
-visit listing (the opdb, `--opdb-host`) and what was measured on them (`iqQaMetrics`, `dmLineResidualMetrics`)
-from a Butler collection (a redo's, `--collection`), and writes a Markdown report with its tables beside it as
-CSV. It is blind: no calibration built from the set is used.
+which to leave out and why. It finds the set in the period's visit listing (the opdb, `--opdb-host`), reads
+what was measured on it (`iqQaMetrics`, `dmLineResidualMetrics`) from a Butler collection (a redo's,
+`--collection`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
+built from the set is used.
+
+The set is the run's first complete take of the calibration recipe (`calibInputs.calibrationSet`). The recipe
+is ten traces and three exposures of each arc lamp, in two configurations: full slit (b, r and n cameras:
+Argon, Xenon, Krypton, HgCd, Neon) and b+m (the same without HgCd). A recipe exposure is a gated arc or trace
+on the home design, `cobraHome`, in one of those configurations: not an engineering-fiber `DetectorMap test`,
+not one behind the black dots or with one fiber group lit, not one arm alone. For each configuration the set
+is the recipe exposures of the first sequence group that holds every lamp of its recipe; an attempt given up
+part way is passed over. A set with fewer exposures than the recipe takes is still the set, and the report
+says how many it has; so does a run with no b+m set. Recipe exposures taken after the set (a lamp taken again,
+a second set) are no part of it and are listed in the report: name them, with the set, as visit ranges
+(`--visits FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
+other arc or trace there.
 
 ```bash
 python bin.src/drpQa.py redo run31 --cadence set                                # measure the set
@@ -882,7 +894,8 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 ### Validating a built calibration
 
 `drpQa.py calib validate` is the verdict after the build: it compares a candidate calibration with the one in
-force on the same visits. `run` reduces the period's set-cadence and daily arcs and traces (or `--visits`) —
+force on the same visits. `run` reduces the run's calibration set (as `calib inputs` finds it) and the period's
+daily arcs and traces, or the arcs and traces in the `--visits FIRST LAST` ranges —
 `reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — twice: with the candidate's
 collection (`--candidate COLLECTION`) first in the inputs, so its `detectorMap_calib` is the one used, into
 `<prefix>/candidate`; and with the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into

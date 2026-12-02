@@ -127,7 +127,8 @@ GROUP BY pfs_visit_id
 _DESIGN_NAMES_SQL = """
 SELECT pfs_design_id, design_name
 FROM pfs_design
-WHERE pfs_design_id = ANY(:designs) AND design_name ~* 'mod[0-9].*group[0-9]'
+WHERE pfs_design_id = ANY(:designs)
+    AND (design_name ~* 'mod[0-9].*group[0-9]' OR design_name = 'cobraHome')
 """
 
 # Science fibers only (targetType SCIENCE = 1): their proposals say whose design it is.
@@ -365,14 +366,16 @@ def readDesignCategories(opdb, designs: Iterable[int]) -> pd.DataFrame:
 
 
 def readDesignNames(opdb, designs: Iterable[int]) -> pd.DataFrame:
-    """Read the names of some designs, keeping only the one-fiber-group (shaka) designs.
+    """Read the names of some designs, keeping only the home and one-fiber-group (shaka) designs.
 
     A *shaka* design lights one group of every few cobras; its name has a
-    ``MOD<k>`` before ``group<n>`` (``cobraHome-MOD4_group2``). Only these
-    names are returned: a science design's name can be a field or target name,
-    which is proprietary, so the query filters it out in the opdb and it never
-    reaches this package. `pfs.drp.qa.comparison.classify.shakaOf` parses the
-    modulus and group from what comes back.
+    ``MOD<k>`` before ``group<n>`` (``cobraHome-MOD4_group2``). The home
+    design, ``cobraHome``, lights every fiber: the calibration recipe is taken
+    on it. Only these names are returned: a science design's name can be a
+    field or target name, which is proprietary, so the query filters it out in
+    the opdb and it never reaches this package.
+    `pfs.drp.qa.comparison.classify.shakaOf` parses the modulus and group from
+    what comes back.
 
     Parameters
     ----------
@@ -384,8 +387,8 @@ def readDesignNames(opdb, designs: Iterable[int]) -> pd.DataFrame:
     Returns
     -------
     `pandas.DataFrame`
-        ``pfs_design_id`` and ``design_name``, one row per shaka design; a
-        design that is not shaka (``cobraHome``, a science field, ...) has no
+        ``pfs_design_id`` and ``design_name``, one row per home or shaka
+        design; any other design (a science field, ``blackDots``, ...) has no
         row.
     """
     designs = sorted({int(design) for design in designs})

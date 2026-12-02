@@ -14,8 +14,9 @@ arms -- with the change from the previous run's calibration when ``--previous`` 
         --detectors b1 r2 --prefix u/wtg/pipe2d-1941/validate
     drpQa.py calib validate report ... -o validate-run31.md
 
-The visits (the period's set-cadence arcs and traces plus its daily arcs and traces, or
-``--visits FIRST LAST``) come from the opdb (``--opdb-host``). A visit the Butler holds a raw image
+The visits (the run's calibration set, `pfs.drp.qa.comparison.calibInputs.calibrationSet`, plus the
+period's daily arcs and traces; or the arcs and traces in the ``--visits FIRST LAST`` ranges) come from
+the opdb (``--opdb-host``). A visit the Butler holds a raw image
 of the detectors for, but no ``pfsConfig``, is left out and named: ``pipetask`` would refuse a
 candidate's whole pass over it.
 """
@@ -29,7 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from pfs.drp.qa.comparison.calibInputs import lampsOf, setVisits
+from pfs.drp.qa.comparison.calibInputs import calibrationSet, lampsOf, readClassified, setVisits
 from pfs.drp.qa.comparison.calibValidate import (
     buildSlitOffsetSection,
     buildValidationReport,
@@ -37,7 +38,6 @@ from pfs.drp.qa.comparison.calibValidate import (
     slitOffsetHealth,
 )
 from pfs.drp.qa.comparison.candidates import candidates
-from pfs.drp.qa.comparison.classify import classifyVisits
 from pfs.drp.qa.comparison.reduction import (
     MEASURE_PIPELINE,
     REDUCE_LABELS,
@@ -52,17 +52,20 @@ def chooseVisits(args) -> pd.DataFrame:
     if args.period not in periods:
         raise SystemExit(f"unknown period {args.period}; known: {', '.join(periods)}")
     period = periods[args.period]
-    from pfs.drp.qa.comparison import queries
     from pfs.utils.database.opdb import OpDB
 
     opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
-    listing = queries.readVisitListing(opdb, period.start, min(period.end, datetime.datetime.now()))
-    classified = classifyVisits(listing, periods.values())
+    classified = readClassified(opdb, period, periods)
+    inSet = classified["pfs_visit_id"].isin(calibrationSet(classified)["pfs_visit_id"])
+    classified = classified.assign(inSet=inSet)
     if args.visits:
-        first, last = args.visits
-        chosen = classified[(classified["pfs_visit_id"] >= first) & (classified["pfs_visit_id"] <= last)]
+        visit = classified["pfs_visit_id"]
+        inRanges = pd.Series(False, index=classified.index)
+        for first, last in args.visits:
+            inRanges |= (visit >= first) & (visit <= last)
+        chosen = classified[inRanges]
     else:
-        chosen = classified[classified["cadence"].isin(["set", "daily"])]
+        chosen = classified[inSet | (classified["cadence"] == "daily")]
     chosen = chosen[chosen["sequence_type"].isin(["scienceArc", "scienceTrace"])]
     # Not the engineering-fiber lamps: they test nothing the science fibers' calibration is built from.
     chosen = chosen[~chosen["cmd_str"].map(lambda c: "(IIS)" in " ".join(lampsOf(c)))]
@@ -122,7 +125,15 @@ def main(argv=None) -> int:
     parser.add_argument("command", choices=["run", "report"])
     parser.add_argument("--period", required=True)
     parser.add_argument("--runs", default=None)
-    parser.add_argument("--visits", type=int, nargs=2, metavar=("FIRST", "LAST"))
+    parser.add_argument(
+        "--visits",
+        type=int,
+        nargs=2,
+        action="append",
+        metavar=("FIRST", "LAST"),
+        help="a visit range whose arcs and traces to reduce, in place of the calibration set and the daily"
+        " arcs and traces; repeat it for several",
+    )
     parser.add_argument(
         "--candidate",
         action="append",
@@ -217,7 +228,7 @@ def main(argv=None) -> int:
         m = metrics[label]
         m = m[(m["arm"].astype(str) + m["spectrograph"].astype(str)).isin(detectors)]
         metrics[label] = m[m["visit"].astype(int).isin(chosenVisits)]
-    theSet = setVisits(visits[visits["cadence"] == "set"])
+    theSet = setVisits(visits[visits["inSet"]])
     table = compareCalibrations(metrics, theSet["visit"])
     out = Path(args.output)
     figures = {}

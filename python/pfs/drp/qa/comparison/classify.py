@@ -57,6 +57,7 @@ __all__ = [
     "ENGINEERING_SEQUENCES",
     "FOCUS_SWEEP_MIN_RANGE",
     "FOCUS_SWEEP_MIN_STEPS",
+    "HOME_DESIGN",
     "NOT_MEASURED_TYPES",
     "SKY_TYPES",
     "VALIDATED_TYPES",
@@ -113,6 +114,9 @@ ENGINEERING_CATEGORIES = frozenset({"EN", "none", "other"})  # not "uncoded": S2
 FOCUS_SWEEP_MIN_STEPS = 10
 #: ...spanning at least this much (mm). The focus correction during a night spans about 0.1 mm.
 FOCUS_SWEEP_MIN_RANGE = 0.5
+
+#: The design with every cobra at home, so every fiber lit: the calibration recipe is taken on it.
+HOME_DESIGN = "cobraHome"
 
 #: A shaka design name's modulus (``MOD4``) and group (``group2``), case-insensitive: ``MOD<k>`` names
 #: every ``k``-th cobra and ``group<n>`` the group of them that is lit.
@@ -352,10 +356,10 @@ def classifyVisits(
         From `pfs.drp.qa.comparison.queries.readTelStatus`. Without it no visit
         is a focus sweep or dithered.
     designNames : `pandas.Series`, optional
-        The shaka designs' names (``design_name`` indexed by
+        The home and shaka designs' names (``design_name`` indexed by
         ``pfs_design_id``), from
         `pfs.drp.qa.comparison.queries.readDesignNames`. Without it no visit is
-        a shaka.
+        a shaka or known to be on the home design.
 
     Returns
     -------
@@ -378,6 +382,8 @@ def classifyVisits(
             `shakaOf`).
         ``shakaMod``, ``shakaGroup``
             The modulus and group of a shaka exposure (`Int64`; NA otherwise).
+        ``homeDesign``
+            Whether the design is `HOME_DESIGN`, every fiber lit (`bool`).
         ``judged``
             Whether the QA tasks measure the visit (`bool`). The name is
             historical: the verdict is given later, from the stored numbers
@@ -425,6 +431,8 @@ def classifyVisits(
     visits["shakaMod"] = parsed.map(lambda modGroup: modGroup[0]).astype("Int64")
     visits["shakaGroup"] = parsed.map(lambda modGroup: modGroup[1]).astype("Int64")
     visits["shaka"] = visits["shakaGroup"].notna()
+    home = set() if designNames is None else {int(d) for d, n in designNames.items() if n == HOME_DESIGN}
+    visits["homeDesign"] = visits["pfs_design_id"].map(lambda design: design in home).astype(bool)
 
     reason = pd.Series("gated", index=visits.index, dtype=object)
     reason[~sequenceType.isin(VALIDATED_TYPES)] = "unvalidated"

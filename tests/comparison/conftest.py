@@ -132,15 +132,22 @@ def services(monkeypatch):
     """Stand in for the opdb and the Butler a command line makes for itself.
 
     ``pfs.utils.database.opdb.OpDB`` answers the visit listing from ``services.listing`` (set it
-    before calling ``main``) and ``lsst.daf.butler.Butler`` is a bare namespace: the Butler reads
-    themselves are for the test to replace. Returns the namespace, with the arguments each was
-    made with in ``opdbs`` and ``butlers``.
+    before calling ``main``) and the designs' names from ``services.designs`` (design 1 is the home
+    design unless a test says otherwise); ``lsst.daf.butler.Butler`` is a bare namespace: the
+    Butler reads themselves are for the test to replace. Returns the namespace, with the arguments
+    each was made with in ``opdbs`` and ``butlers``.
     """
-    made = SimpleNamespace(listing=None, opdbs=[], butlers=[])
+    designs = pd.DataFrame({"pfs_design_id": [1], "design_name": ["cobraHome"]})
+    made = SimpleNamespace(listing=None, designs=designs, opdbs=[], butlers=[])
 
     def makeOpDB(**kwargs):
         made.opdbs.append(kwargs)
-        return FakeOpDB({"FROM pfs_visit": lambda params: made.listing.copy()})
+        return FakeOpDB(
+            {
+                "FROM pfs_visit": lambda params: made.listing.copy(),
+                r"FROM pfs_design\s": lambda params: made.designs.copy(),
+            }
+        )
 
     def makeButler(repo, writeable=False):
         made.butlers.append(SimpleNamespace(repo=repo, writeable=writeable))

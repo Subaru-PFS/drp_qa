@@ -162,7 +162,7 @@ from pfs.drp.qa.comparison import butlerQueries, calibValidateCli  # noqa: E402
 from pfs.drp.qa.comparison.reduction import REDUCE_LABELS, REDUCE_PIPELINE, drpActorConfig  # noqa: E402
 from pfs.drp.qa.metrics import readers  # noqa: E402
 
-SET = [10, 11, 12, 20, 21]
+SET = [10, 11, 12, 13, 14, 15, 16, 20, 21]
 DAILY = [200, 201, 202, 203]
 
 
@@ -170,22 +170,27 @@ DAILY = [200, 201, 202, 203]
 def world(tmp_path, periods, visit, listing, services, monkeypatch):
     """Make a run with a calibration set, nightly arcs and what `calib validate` must leave out.
 
-    The set is a Neon sequence (10 to 12) and a trace sequence (20, 21); an arc each night
-    (200 to 203) is the daily cadence. Left out: the set's engineering-fiber arcs (30 to 32), a
-    bootstrap's arc (40), a one-off trace (2), a science exposure (50) and a dark (60).
+    The set is the recipe in one sequence group, on the home design: Neon (10 to 12), Argon, Xenon,
+    Krypton and HgCd (13 to 16) and a trace sequence (20, 21). An arc each night (200 to 203) is
+    the daily cadence. Left out: the set's engineering-fiber arcs (30 to 32), black-dot arcs taken
+    as a set (70 to 72), a bootstrap's arc (40), a one-off trace (2), a science exposure (50) and a
+    dark (60).
     Returns ``main``'s common arguments, the pipetask commands run, the exit status to give
     each (by a string of the command, default 0) and ``withoutPfsConfig``: the visits the Butler
     is to hold a raw image but no pfsConfig for (none unless a test names some).
     """
-    group = {"group": 8}
+    home = {"design": 1}
+    recipe = {"group": 8, **home}
+    lamps = {52: "neon=5", 60: "argon=15", 61: "xenon=45", 62: "krypton=70", 63: "hgcd=45", 64: "neon=5"}
     rows = [
         *(
-            visit(v, f"2026-01-03 18:0{v - 10}", "scienceArc", sequence=52, name="Arc: Neon", **group)
+            visit(v, f"2026-01-03 18:0{v - 10}", "scienceArc", sequence=52, name="Arc: Neon", **recipe)
             for v in SET[:3]
         ),
+        *(visit(v, f"2026-01-03 18:0{v - 10}", "scienceArc", sequence=47 + v, **recipe) for v in SET[3:7]),
         *(
-            visit(v, f"2026-01-03 18:1{v - 20}", "scienceTrace", sequence=53, name="Trace", **group)
-            for v in SET[3:]
+            visit(v, f"2026-01-03 18:1{v - 20}", "scienceTrace", sequence=53, name="Trace", **recipe)
+            for v in SET[7:]
         ),
         *(
             visit(
@@ -194,22 +199,33 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
                 "scienceArc",
                 sequence=54,
                 name="DetectorMap test (Ne)",
-                **group,
+                **recipe,
             )
             for i in range(3)
         ),
         *(
-            visit(v, f"2026-01-{2 + i:02d} 17:00", "scienceArc", sequence=v, name="Arc: Neon")
+            visit(
+                70 + i, f"2026-01-04 18:2{i}", "scienceArc", sequence=64, name="Arc: Neon", group=9, design=2
+            )
+            for i in range(3)
+        ),
+        *(
+            visit(v, f"2026-01-{2 + i:02d} 17:00", "scienceArc", sequence=v, name="Arc: Neon", **home)
             for i, v in enumerate(DAILY)
         ),
-        visit(40, "2026-01-02 16:00", "scienceArc", sequence=55, name="Bootstrap (Ne)"),
-        visit(2, "2026-01-03 17:05", "scienceTrace", sequence=51, name="Trace"),
+        visit(40, "2026-01-02 16:00", "scienceArc", sequence=55, name="Bootstrap (Ne)", **home),
+        visit(2, "2026-01-03 17:05", "scienceTrace", sequence=51, name="Trace", **home),
         visit(50, "2026-01-03 21:00", "scienceObject", sequence=56),
         visit(60, "2026-01-03 16:00", "darks", sequence=57),
     ]
     table = listing(*rows)
-    lamps = {"scienceArc": "iic scienceArc neon=5 duplicate=3", "scienceTrace": "iic scienceTrace halogen=30"}
-    table["cmd_str"] = table["sequence_type"].map(lamps).fillna("")
+    byType = {
+        "scienceArc": "iic scienceArc neon=5 duplicate=3",
+        "scienceTrace": "iic scienceTrace halogen=30",
+    }
+    table["cmd_str"] = table["sequence_type"].map(byType).fillna("")
+    for sequence, lamp in lamps.items():
+        table.loc[table["iic_sequence_id"] == sequence, "cmd_str"] = f"iic scienceArc {lamp} duplicate=3"
     table.loc[table["iic_sequence_id"] == 54, "cmd_str"] = (
         "iic scienceArc iisNeon=40 forcePfsConfig duplicate=3"
     )
@@ -262,25 +278,31 @@ def chosen(world, *extra):
     return calibValidateCli.chooseVisits(parser)
 
 
-def testTheVisitsAreTheSetAndTheDailyArcsAndTraces(world, services):
+def testTheVisitsAreTheCalibrationSetAndTheDailyArcsAndTraces(world, services):
     visits = chosen(world)
     assert sorted(visits["pfs_visit_id"]) == SET + DAILY
-    assert set(visits.loc[visits["pfs_visit_id"].isin(SET), "cadence"]) == {"set"}
+    assert visits.loc[visits["pfs_visit_id"].isin(SET), "inSet"].all()
+    assert not visits.loc[visits["pfs_visit_id"].isin(DAILY), "inSet"].any()
     assert set(visits.loc[visits["pfs_visit_id"].isin(DAILY), "cadence"]) == {"daily"}
     # The listing is read from the opdb named on the command line, over the period.
     assert services.opdbs == [{"host": "pfsa-db", "port": 5432, "dbname": "opdb", "user": "public_user"}]
-    # Negative control: the engineering-fiber arcs are of the set's cadence, and only their lamp keeps them out.
+    # Negative control: the black-dot arcs are a set by their cadence, like the recipe's; the design keeps
+    # them out. On the home design they would be recipe exposures, though of a group after the set's.
     listed = services.listing.set_index("pfs_visit_id")
-    assert listed.loc[30, "sequence_type"] == "scienceArc" and 30 not in set(visits["pfs_visit_id"])
-    services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
-    assert {30, 31, 32} <= set(chosen(world)["pfs_visit_id"])
+    assert listed.loc[70, "sequence_type"] == "scienceArc" and 70 not in set(visits["pfs_visit_id"])
+    services.designs = pd.DataFrame({"pfs_design_id": [1, 2], "design_name": ["cobraHome", "cobraHome"]})
+    assert sorted(chosen(world)["pfs_visit_id"]) == SET + DAILY
 
 
-def testAVisitRangeTakesEveryArcAndTraceInIt(world):
+def testVisitRangesTakeEveryArcAndTraceInThem(world, services):
     # 2 is a one-off trace and 40 a bootstrap's arc: a range takes them, whatever their cadence.
-    assert sorted(chosen(world, ("visits", (2, 40)))["pfs_visit_id"]) == [2, *SET, 40]
+    assert sorted(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"]) == [2, *SET, 40]
+    assert sorted(chosen(world, ("visits", [(10, 12), (20, 21)]))["pfs_visit_id"]) == [10, 11, 12, 20, 21]
+    # Negative control: the engineering-fiber arcs are in the range, and only their lamp keeps them out.
+    services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
+    assert {30, 31, 32} <= set(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"])
     with pytest.raises(SystemExit, match="no arcs or traces"):
-        chosen(world, ("visits", (50, 60)))
+        chosen(world, ("visits", [(50, 60)]))
     with pytest.raises(SystemExit, match="unknown period"):
         chosen(world, ("period", "run9"))
 
@@ -329,7 +351,10 @@ def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
         "# candidate (measure)",
     ):
         assert heading in out
-    assert "u/me/pick,PFS/defaults" in out and "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)" in out
+    assert (
+        "u/me/pick,PFS/defaults" in out
+        and "visit IN (10, 11, 12, 13, 14, 15, 16, 20, 21, 200, 201, 202, 203)" in out
+    )
 
 
 def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
@@ -341,13 +366,15 @@ def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
     assert world.holdingsAsked == [(sorted(SET + DAILY), ["PFS/defaults"], ["b1", "r2"])]
     assert len(world.commands) == 4
     for command in world.commands:
-        assert command[command.index("-d") + 1].endswith("visit IN (10, 12, 20, 21, 200, 202, 203)")
+        assert command[command.index("-d") + 1].endswith(
+            "visit IN (10, 12, 13, 14, 15, 16, 20, 21, 200, 202, 203)"
+        )
     # Negative control: with a pfsConfig for every visit, every chosen visit is in the pass.
     world.withoutPfsConfig.clear()
     world.commands.clear()
     assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2"]) == 0
     assert world.commands[0][world.commands[0].index("-d") + 1].endswith(
-        "visit IN (10, 11, 12, 20, 21, 200, 201, 202, 203)"
+        "visit IN (10, 11, 12, 13, 14, 15, 16, 20, 21, 200, 201, 202, 203)"
     )
     assert "left out" not in capsys.readouterr().out
 
