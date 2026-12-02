@@ -26,6 +26,10 @@ made, and earlier sections to the weekly tag alone.
 - **`drpQa.py fiberNorms` reads no `fiberNorms`** — panels [3] and [6] show the target's `pfsArm.flux/pfsArm.norm`,
   which is what `fiberNorms.values` is (drp_stella's `ExposureFiberNormsTask` computes it from the same pfsArm), and
   the observation date is the pfsArm's. A visit needs only `pfsConfig` and `pfsArm` to be measured.
+- **`drpQa.py fiberNorms`: the "flattened" ratio is renamed "fluxOverNorm"** — in the file names
+  (`quartzPercentiles_fluxOverNorm_*`) and the `kind` column of the CSV, saying what it is, `pfsArm.flux/pfsArm.norm`.
+  "Normalized" was not taken, as the `--config-normalize-*` options already name the division by the median that both
+  kinds undergo.
 - **`drpQa.py fiberNorms`: the columns of `quartzPercentiles_*.csv` are named `p<percentile>`** (`p0.5`, `p1`,
   `p99.5`, ...), no longer `p005`/`p01`/`p995`, and only the configured percentiles are written.
 

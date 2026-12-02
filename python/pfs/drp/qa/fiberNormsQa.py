@@ -111,21 +111,21 @@ def over_suffix(ref_visit: int | None) -> str:
 
 QUARTZ_RATIO_KINDS: dict[str, str] = {
     "flux": "ratio",
-    "flattened": "flattened_ratio",
+    "fluxOverNorm": "flux_over_norm_ratio",
 }
 """The quartz ratios whose trend across visits is tracked.
 
 Maps the name used in the output file names to the `PfsArmRatio` property.
 "flux" is the ratio of the fluxes alone, which still carries the
-fiber-to-fiber throughput; "flattened" divides each flux by its norm first,
+fiber-to-fiber throughput; "fluxOverNorm" divides each flux by its norm first,
 taking that throughput out. Each gets its own figure and CSV.
 Without a reference visit, there is no denominator: "flux" is pfsArm.flux and
-"flattened" pfsArm.flux/pfsArm.norm, each normalized as configured.
+"fluxOverNorm" pfsArm.flux/pfsArm.norm, each normalized as configured.
 """
 
 QUARTZ_RATIO_TITLES: dict[str, str] = {
     "flux": "pfsArm.flux",
-    "flattened": "pfsArm.flux/pfsArm.norm",
+    "fluxOverNorm": "pfsArm.flux/pfsArm.norm",
 }
 """What each of ``QUARTZ_RATIO_KINDS`` is a ratio of, for the plot titles."""
 
@@ -1691,7 +1691,7 @@ class FiberNormsQa:
             pfsArmRatio = self._get_pfsArmRatio(spec)
 
             pfsArm = pfsArmRatio.pfsArm
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
 
             df.loc[df["fiberId"].isin(pfsArm.fiberId), "SM"] = spec
 
@@ -2311,7 +2311,7 @@ class FiberNormsQa:
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
             pfsArm = pfsArmRatio.pfsArm
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             fibs = np.array(
                 [
                     np.full_like(pfsArm.wavelength[np.where(pfsArm.fiberId == f)[0][0]], f)
@@ -2442,7 +2442,7 @@ class FiberNormsQa:
         """
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             pfsconfig = pfsArmRatio.pfsConfig
 
             # Plot median
@@ -2476,7 +2476,7 @@ class FiberNormsQa:
         """
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             pfsconfig = pfsArmRatio.pfsConfig
             pfsArm = pfsArmRatio.pfsArm
 
@@ -2606,8 +2606,8 @@ class FiberNormsQa:
         pfsArmRatio = self._get_pfsArmRatio(spec)
         pfsArm = pfsArmRatio.pfsArm
 
-        ratio = pfsArmRatio.flattened_ratio
-        ratio_mf = pfsArmRatio.filtered_flattened_ratio
+        ratio = pfsArmRatio.flux_over_norm_ratio
+        ratio_mf = pfsArmRatio.filtered_flux_over_norm_ratio
 
         fib = df_row["fiberId"]
         inx = np.where(pfsArm.fiberId == fib)[0]
@@ -2726,7 +2726,7 @@ class PfsArmRatio:
     """Ratio of a pfsArm to another pfsArm.
 
     Without a reference, the "ratio" is the pfsArm alone: ``ratio`` is
-    ``pfsArm.flux`` and ``flattened_ratio`` is ``pfsArm.flux/pfsArm.norm``,
+    ``pfsArm.flux`` and ``flux_over_norm_ratio`` is ``pfsArm.flux/pfsArm.norm``,
     normalized all the same.
 
     Parameters
@@ -2741,7 +2741,7 @@ class PfsArmRatio:
         Wavelength range to use.
     normalize : `bool`
         Whether to normalize each ratio at all. If False, ``ratio``,
-        ``flattened_ratio`` and ``filtered_flattened_ratio`` are the naive
+        ``flux_over_norm_ratio`` and ``filtered_flux_over_norm_ratio`` are the naive
         ratios, which need not sit near 1. Overrides the two arguments below.
     normalize_over_fiber : `bool`
         When normalizing, divide by the median over the fibers, taken at each
@@ -2821,7 +2821,7 @@ class PfsArmRatio:
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Ratio of a pfsArm (divided by norm)
         to another pfsArm (divided by norm).
 
@@ -2842,15 +2842,15 @@ class PfsArmRatio:
 
         Returns
         -------
-        flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Normalized ratio of (flux / norm).
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        return self._normalize_if_enabled(self._naive_flattened_ratio)
+        return self._normalize_if_enabled(self._naive_flux_over_norm_ratio)
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def filtered_flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def filtered_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Ratio of a pfsArm (divided by norm)
         to another pfsArm (divided by norm).
 
@@ -2874,11 +2874,11 @@ class PfsArmRatio:
 
         Returns
         -------
-        filtered_flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        filtered_flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Normalized ratio of (flux / norm), filtered.
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        ratio = medfilt(self._naive_flattened_ratio, kernel_size=(1, 15))
+        ratio = medfilt(self._naive_flux_over_norm_ratio, kernel_size=(1, 15))
         return self._normalize_if_enabled(ratio)
 
     @functools.cached_property
@@ -2902,13 +2902,13 @@ class PfsArmRatio:
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def _naive_flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def _naive_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Naive ratio of a pfsArm (divided by norm)
         to another pfsArm (divided by norm).
 
         Returns
         -------
-        flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Ratio of (flux / norm).
             Shape (``num_fibers``, ``num_wavelengths``).
         """
