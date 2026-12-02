@@ -71,21 +71,20 @@ SM_COLOR_NAMES: dict[int, str] = {
 }
 """Name of the colour of each spectrograph, as written in the caption."""
 
-PERCENTILES: dict[str, float] = {
-    "p005": 0.5,
-    "p01": 1,
-    "p10": 10,
-    "p25": 25,
-    "p50": 50,
-    "p75": 75,
-    "p90": 90,
-    "p99": 99,
-    "p995": 99.5,
-}
-"""Percentiles of the per-fiber median quartz ratio, tracked across visits.
+def percentile_column(q: float) -> str:
+    """Get the name of the column that holds the ``q``-th percentile.
 
-Keyed by the name of the ``QuartzPercentiles`` field that holds each one.
-"""
+    Parameters
+    ----------
+    q : `float`
+        Percentile, in [0, 100].
+
+    Returns
+    -------
+    name : `str`
+        Column name, like "p25" or "p99.5".
+    """
+    return f"p{q:g}"
 
 QUARTZ_RATIO_KINDS: dict[str, str] = {
     "flux": "ratio",
@@ -203,6 +202,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_dataclass_to_argparser(config, subparser, prefix="config")
 
     args = parser.parse_args(argv)
+    try:
+        config.trend_band_pairs
+    except ValueError as e:
+        parser.error(f"--config-trend-bands: {e}")
 
     logging.basicConfig(
         level=getattr(logging, args.log_level), format="%(levelname)s:%(process)d:%(name)s:%(message)s"
@@ -352,7 +355,7 @@ def write_percentile_trend(
     """
     matplotlib.use("agg")
 
-    df = pd.DataFrame([dataclasses.asdict(p) for p in percentiles])
+    df = pd.DataFrame([p.to_row() for p in percentiles])
     df["obstime"] = pd.to_datetime(df["obstime"], errors="coerce")
     os.makedirs(output, exist_ok=True)
 
@@ -423,6 +426,11 @@ def make_percentile_trend_figure(
     """
     is_date_axis = x_column == "obstime"
 
+    bands = sorted(config.trend_band_pairs, key=lambda b: b[1] - b[0], reverse=True)
+    # Opacity steps evenly from 0.2 (widest) to 0.8 (narrowest).
+    # The default three bands thus get 0.2, 0.5, 0.8.
+    alphas = np.linspace(0.2, 0.8, len(bands)) if len(bands) > 1 else np.array([0.5])
+
     fig, axes = plt.subplots(
         len(spectrographs),
         1,
@@ -437,11 +445,18 @@ def make_percentile_trend_figure(
         spec_df = arm_df[arm_df["spectrograph"] == spectrograph].sort_values(x_column)
         x = spec_df[x_column]
 
-        ax.fill_between(x, spec_df.p005, spec_df.p995, color="C0", alpha=0.1, label="0.5-99.5%")
-        ax.fill_between(x, spec_df.p01, spec_df.p99, color="C0", alpha=0.2, label="1-99%")
-        ax.fill_between(x, spec_df.p10, spec_df.p90, color="C0", alpha=0.5, label="10-90%")
-        ax.fill_between(x, spec_df.p25, spec_df.p75, color="C0", alpha=0.8, label="25-75%")
-        ax.plot(x, spec_df.p50, ls="dashed", lw=1, color="k", alpha=1.0, label="50%")
+        # Widest band first, so the narrower (darker) ones sit on top of it.
+        for (lo, hi), alpha in zip(bands, alphas, strict=True):
+            ax.fill_between(
+                x,
+                spec_df[percentile_column(lo)],
+                spec_df[percentile_column(hi)],
+                color="C0",
+                alpha=alpha,
+                lw=0,
+                label=f"{lo:g}-{hi:g}%",
+            )
+        ax.plot(x, spec_df[percentile_column(50)], ls="dashed", lw=1, color="k", alpha=1.0, label="50%")
         ax.set_xlabel(x_label, fontsize=12)
         ax.set_ylabel("Normalized ratio", fontsize=12)
         ax.set_title(
@@ -698,7 +713,8 @@ def add_dataclass_to_argparser(
 
     The types of the members of ``dataclass`` must be `str`, `int`, `float`,
     `tuple` [`str`, ...], `tuple` [`int`, ...], or `tuple` [`float`, ...].
-    The length of the tuple must actually be positive and it must be finite.
+    A tuple is either of fixed length, e.g. ``tuple[float, float]``, or of
+    variable length, ``tuple[float, ...]``, which takes one or more values.
 
     If the definition of a member of the ``dataclass`` is like
     ``member: int = dataclasses.field(default=0, metadata={...})``
@@ -746,6 +762,19 @@ def add_dataclass_to_argparser(
             continue
         if typing.get_origin(fieldtype) is tuple:
             argtypes = typing.get_args(fieldtype)
+            if len(argtypes) == 2 and argtypes[1] is Ellipsis and argtypes[0] in (str, int, float):
+                elemtype = argtypes[0]
+                parser.add_argument(
+                    optionname,
+                    metavar=f"{elemtype.__name__.upper()},...",
+                    type=argtype_comma_separated(elemtype, nargs="+", restype=tuple),
+                    action=store_in_dataclass,
+                    help=f"""
+                    {doc} (default: {",".join(f"{x:g}" if isinstance(x, float) else str(x)
+                                              for x in getattr(dataclass, field.name))})
+                    """,
+                )
+                continue
             nargs = len(argtypes)
             if nargs >= 1 and (
                 all(t is str for t in argtypes)
@@ -1140,8 +1169,11 @@ class QuartzPercentiles:
     obstime : `str`
         Date of observation of the target quartz, Hawaii standard time,
         in ISO format (``YYYY-mm-ddTHH:MM:SS.S``).
-    p005, p01, p10, p25, p50, p75, p90, p99, p995 : `float`
-        Percentiles of the per-fiber median quartz ratio, over the fibers.
+    values : `dict` [`float`, `float`]
+        Percentiles of the per-fiber median quartz ratio, over the fibers,
+        keyed by the percentile (e.g. 25 for the 25th percentile).
+        Which percentiles are here is set by
+        ``FiberNormsQaConfig.trend_percentiles``.
     """
 
     kind: str
@@ -1150,15 +1182,22 @@ class QuartzPercentiles:
     visit: int
     ref_visit: int
     obstime: str
-    p005: float
-    p01: float
-    p10: float
-    p25: float
-    p50: float
-    p75: float
-    p90: float
-    p99: float
-    p995: float
+    values: dict[float, float]
+
+    def to_row(self) -> dict[str, Any]:
+        """Flatten into a row of a table.
+
+        Returns
+        -------
+        row : `dict` [`str`, `Any`]
+            The fields, with ``values`` spread over columns named by
+            `percentile_column`.
+        """
+        row: dict[str, Any] = {
+            field.name: getattr(self, field.name) for field in dataclasses.fields(self) if field.name != "values"
+        }
+        row.update({percentile_column(q): v for q, v in sorted(self.values.items())})
+        return row
 
 
 @dataclasses.dataclass
@@ -1266,6 +1305,15 @@ class FiberNormsQaConfig:
         default=1.029, metadata={"doc": "max limit of normalized ratio in the visit trend plot"}
     )
 
+    trend_bands: tuple[float, ...] = dataclasses.field(
+        default=(25, 75, 10, 90, 1, 99),
+        metadata={
+            "doc": "percentile bands shaded in the visit trend plot, as pairs of lower and upper"
+            " percentiles: e.g. 25,75,10,90,1,99,0.5,99.5 shades 25-75%%, 10-90%%, 1-99%% and"
+            " 0.5-99.5%%. Narrower bands are drawn darker"
+        },
+    )
+
     wavelength_range_b: tuple[float, float] = dataclasses.field(
         default=(450, 650), metadata={"doc": "Wavelength range to use (b-arm)"}
     )
@@ -1366,6 +1414,41 @@ class FiberNormsQaConfig:
             Extra-extra-small font size in points.
         """
         return self.fontsize * 0.7
+
+    @property
+    def trend_band_pairs(self) -> list[tuple[float, float]]:
+        """Get ``trend_bands`` as (lower, upper) pairs.
+
+        Returns
+        -------
+        pairs : `list` [`tuple` [`float`, `float`]]
+            Percentile bands, in the order given.
+
+        Raises
+        ------
+        ValueError
+            Raised if ``trend_bands`` is not a list of pairs with
+            ``0 <= lower < upper <= 100``.
+        """
+        bands = tuple(float(x) for x in self.trend_bands)
+        if not bands or len(bands) % 2 != 0:
+            raise ValueError(f"need an even, positive number of values, got {len(bands)}")
+        pairs = list(zip(bands[0::2], bands[1::2], strict=True))
+        for lo, hi in pairs:
+            if not 0 <= lo < hi <= 100:
+                raise ValueError(f"band ({lo:g}, {hi:g}) must satisfy 0 <= lower < upper <= 100")
+        return pairs
+
+    @property
+    def trend_percentiles(self) -> list[float]:
+        """Get the percentiles to measure for the visit trend.
+
+        Returns
+        -------
+        percentiles : `list` [`float`]
+            The median and the edges of ``trend_bands``, sorted, unique.
+        """
+        return sorted({50.0, *(q for pair in self.trend_band_pairs for q in pair)})
 
     @functools.cached_property
     def wavelength_ranges(self) -> dict[ArmId, tuple[float, float]]:
@@ -1584,7 +1667,8 @@ class FiberNormsQa:
             for kind, attribute in QUARTZ_RATIO_KINDS.items():
                 ratio = getattr(pfsArmRatio, attribute)
                 median_per_fiber = np.nanmedian(ratio, axis=1)
-                values = np.nanpercentile(median_per_fiber, list(PERCENTILES.values()))
+                qs = self.config.trend_percentiles
+                values = np.nanpercentile(median_per_fiber, qs)
                 percentiles.append(
                     QuartzPercentiles(
                         kind=kind,
@@ -1593,7 +1677,7 @@ class FiberNormsQa:
                         visit=self.visit,
                         ref_visit=self.ref_visit,
                         obstime=obstime,
-                        **{name: float(v) for name, v in zip(PERCENTILES, values, strict=True)},
+                        values={q: float(v) for q, v in zip(qs, values, strict=True)},
                     )
                 )
 

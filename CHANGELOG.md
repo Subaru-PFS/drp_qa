@@ -10,6 +10,18 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **`drpQa.py fiberNorms`: the percentile bands of the visit trend plot are configurable** —
+  `--config-trend-bands` takes pairs of lower and upper percentiles (default `25,75,10,90,1,99`; e.g.
+  `25,75,10,90,1,99,0.5,99.5` adds a 0.5-99.5% band). Only the median and the band edges are measured, and
+  opacity steps evenly from 0.2 (widest band) to 0.8 (narrowest).
+
+### Changed
+
+- **`drpQa.py fiberNorms`: the columns of `quartzPercentiles_*.csv` are named `p<percentile>`** (`p0.5`, `p1`,
+  `p99.5`, ...), no longer `p005`/`p01`/`p995`, and only the configured percentiles are written.
+
 ## [0.25.0] - 2026-12-02
 
 ### Changed
