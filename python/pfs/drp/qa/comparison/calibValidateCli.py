@@ -32,7 +32,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from pfs.drp.qa.comparison.calibInputs import calibrationSet, lampsOf, readClassified, setVisits
+from pfs.drp.qa.comparison.calibInputs import (
+    calibrationSet,
+    lampsOf,
+    readClassified,
+    recipeSequences,
+    setVisits,
+)
 from pfs.drp.qa.comparison.calibValidate import (
     buildSlitOffsetSection,
     buildValidationReport,
@@ -64,8 +70,12 @@ def chooseVisits(args) -> pd.DataFrame:
         inRanges = pd.Series(False, index=classified.index)
         for first, last in args.visits:
             inRanges |= (visit >= first) & (visit <= last)
-        # The named visits may be another set than the run's first: those taken as a set are the set.
-        chosen = classified[inRanges].assign(inSet=lambda rows: rows["cadence"] == "set")
+        # The named visits may be another set than the run's first: the recipe exposures among them
+        # that were taken as a set are the set, the rest the nights after it.
+        recipe = set(recipeSequences(classified)["pfs_visit_id"])
+        chosen = classified[inRanges].assign(
+            inSet=lambda rows: rows["pfs_visit_id"].isin(recipe) & (rows["cadence"] == "set")
+        )
     else:
         inSet = classified["pfs_visit_id"].isin(calibrationSet(classified)["pfs_visit_id"])
         chosen = classified.assign(inSet=inSet)[inSet | (classified["cadence"] == "daily")]
@@ -98,13 +108,22 @@ def notOfCandidate(butler, args, label: str, collection: str, metrics: pd.DataFr
     ``calexp``'s provenance: every image of a detector in ``<prefix>/<label>`` was reduced with the
     same inputs. Returns the RUN read instead, by detector.
     """
-    from pfs.drp.qa.comparison.butlerQueries import detectorMapUsed, heldDetectorMaps
+    from pfs.drp.qa.comparison.butlerQueries import collectionExists, detectorMapUsed, heldDetectorMaps
 
+    if not collectionExists(butler, collection):
+        raise SystemExit(f"--candidate {collection}: no such collection in {args.butler}")
     used = {}
     for (arm, spectrograph), rows in metrics.groupby(["arm", "spectrograph"], sort=True):
         visit = int(rows["visit"].min())
         used[f"{arm}{spectrograph}"] = detectorMapUsed(
             butler, visit, str(arm), int(spectrograph), f"{args.prefix}/{label}"
+        )
+    unknown = [detector for detector, found in used.items() if found is None]
+    if unknown:
+        print(
+            f"{label}: the calexp of {' '.join(unknown)} names no detectorMap_calib; not checked against"
+            f" {collection}",
+            flush=True,
         )
     return notTheCandidates(used, heldDetectorMaps(butler, collection))
 
@@ -252,6 +271,19 @@ def main(argv=None) -> int:
     theSet = setVisits(visits[visits["inSet"]])
     table = compareCalibrations(metrics, theSet["visit"])
     out = Path(args.output)
+    warnings = ""
+    for label, collection in cands.items():
+        elsewhere = notOfCandidate(butler, args, label, collection, metrics[label]) if collection else {}
+        if elsewhere:
+            listed = ", ".join(f"{detector} (`{run}`)" for detector, run in elsewhere.items())
+            print(
+                f"WARNING: {label}: not reduced with the detectorMap_calib of {collection}: {listed}",
+                flush=True,
+            )
+            warnings += (
+                f"\n\n**Reduce again: {' '.join(elsewhere)} of {label} were not reduced with the"
+                f" `detectorMap_calib` of `{collection}`**; they read {listed}."
+            )
     figures = {}
     import matplotlib
 
@@ -269,18 +301,7 @@ def main(argv=None) -> int:
         f"Visits: {int(visits['pfs_visit_id'].min())}–{int(visits['pfs_visit_id'].max())}, "
         f"{len(theSet)} in the set and {len(visits) - len(theSet)} nightly arcs and traces after it."
     )
-    for label, collection in cands.items():
-        elsewhere = notOfCandidate(butler, args, label, collection, metrics[label]) if collection else {}
-        if elsewhere:
-            listed = ", ".join(f"{detector} (`{run}`)" for detector, run in elsewhere.items())
-            print(
-                f"WARNING: {label}: not reduced with the detectorMap_calib of {collection}: {listed}",
-                flush=True,
-            )
-            note += (
-                f"\n\n**Reduce again: {' '.join(elsewhere)} of {label} were not reduced with the"
-                f" `detectorMap_calib` of `{collection}`**; they read {listed}."
-            )
+    note += warnings
     report = buildValidationReport(
         table, f"{args.period} {', '.join(args.detectors)}: candidate calibrations", shown, figures, note
     )
@@ -294,10 +315,20 @@ def main(argv=None) -> int:
         previousConfirmed = crossArmConfirmed(slitOffsetHealth(readSlitOffsets(butler, args.previous)))
     # A candidate's output collection holds its inputs too, with every run's calibrations: the one its
     # reductions read is the one in force for a visit of theirs, the candidate's own where it holds one.
-    lastVisit = int(visits["pfs_visit_id"].max())
+    # The last visit measured, which the Butler knows: the last one listed may not be ingested.
     for label in cands:
-        flagged = slitOffsetHealth(readSlitOffsets(butler, f"{args.prefix}/{label}", visit=lastVisit))
+        measured = metrics[label]["visit"]
+        offsets = (
+            readSlitOffsets(butler, f"{args.prefix}/{label}", visit=int(measured.max()))
+            if len(measured)
+            else pd.DataFrame()
+        )
+        flagged = slitOffsetHealth(offsets) if not offsets.empty else offsets
         if flagged.empty:
+            print(
+                f"{label}: no detectorMap_calib found for its last measured visit; no slit offsets",
+                flush=True,
+            )
             continue
         flagged.to_parquet(out.with_name(f"{out.stem}-{label}.slitoffsets.parquet"))
         heading = f" ({label})" if len(cands) > 1 else ""

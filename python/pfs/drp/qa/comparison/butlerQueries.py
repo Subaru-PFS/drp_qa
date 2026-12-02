@@ -747,22 +747,36 @@ def detectorMapUsed(
     return str(used.iloc[0]["id"]), str(used.iloc[0]["run"])
 
 
-def heldDetectorMaps(butler, collection: "str | Sequence[str]") -> set[str]:
-    """Return the identifiers of the ``detectorMap_calib`` datasets a collection holds.
+def heldDetectorMaps(butler, collection: str) -> set[str]:
+    """Return the identifiers of the ``detectorMap_calib`` datasets a candidate's collection holds.
+
+    A candidate built with ``pipetask -o`` is a chain of its own RUNs (``<collection>/<timestamp>``)
+    and its inputs, among them every certified calibration: only its own RUNs are searched, or a
+    detector the build made no map for would count as held, through the inputs. A RUN, a certified
+    calibration, or a chain with no RUNs of its own is searched as it is.
 
     Parameters
     ----------
     butler : `lsst.daf.butler.Butler`
         The Butler.
-    collection : `str` or sequence of `str`
-        A collection of any kind (a RUN, a chain, a certified calibration), or several.
+    collection : `str`
+        The candidate's collection, of any kind.
 
     Returns
     -------
     `set` [`str`]
         Dataset identifiers, every validity range included.
     """
-    collections = [collection] if isinstance(collection, str) else list(collection)
+    collections = [collection]
+    kinds = {info.name: info.type.name for info in butler.collections.query_info(collection)}
+    if kinds.get(collection) == "CHAINED":
+        prefix = f"{collection.rstrip('/')}/"
+        own = [
+            info.name
+            for info in butler.collections.query_info(f"{prefix}*")
+            if info.name.startswith(prefix) and info.type.name == "RUN"
+        ]
+        collections = sorted(own) or collections
     return {
         str(ref.id) for ref in butler.registry.queryDatasets("detectorMap_calib", collections=collections)
     }

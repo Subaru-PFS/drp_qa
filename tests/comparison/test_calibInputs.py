@@ -676,7 +676,7 @@ def recipeRun(periods, visit, listing):
 
     In time order: an attempt at the full-slit set given up after its traces and Argon (100 to 103,
     group 1); a trace on one arm alone (110); the full-slit set (111 to 135, group 2) and its
-    engineering-fiber arcs (136 to 138, no group); one HgCd exposure taken again (139, group 7); the
+    engineering-fiber arcs (136 and 137, no group); HgCd taken again, twice (138 and 139, group 7); the
     b+m set, its arcs taken as two exposures and
     then one and its traces three in all (140 to 154, group 3); HgCd and Neon taken again the night
     after (160 to 165, group 4); Neon and traces behind the black dots and Neon on one fiber group
@@ -703,8 +703,8 @@ def recipeRun(periods, visit, listing):
                 sequence(121 + 3 * k, 3, f"2026-01-03 03:{20 + 5 * k}", lamp, 5 + k, group=2)
                 for k, lamp in enumerate(arcs)
             ),
-            *sequence(136, 3, "2026-01-03 03:50", "iisNeon", 10, name="DetectorMap test (Ne)"),
-            *sequence(139, 1, "2026-01-03 03:55", "hgcd", 50, group=7),
+            *sequence(136, 2, "2026-01-03 03:50", "iisNeon", 10, name="DetectorMap test (Ne)"),
+            *sequence(138, 2, "2026-01-03 03:55", "hgcd", 50, group=7),
             *(
                 sequence(140 + 2 * k, 2, f"2026-01-03 04:{2 * k:02d}", lamp, 11 + k, cameras=MED, group=3)
                 for k, lamp in enumerate(("argon", "xenon", "neon", "krypton"))
@@ -770,7 +770,7 @@ def testTheCalibrationSetIsTheFirstGroupWithEveryLamp(recipeRun):
 def testRecipeSequencesLeaveOutWhatNoCalibrationIsBuiltFrom(recipeRun):
     recipe = set(recipeSequences(recipeRun())["pfs_visit_id"])
     assert not recipe & {110}  # one arm alone
-    assert not recipe & {136, 137, 138}  # engineering fibers
+    assert not recipe & {136, 137}  # engineering fibers
     assert not recipe & set(range(170, 179))  # behind the black dots, or one fiber group lit
     assert {160, 163, 201, 204} <= recipe  # taken again, and the nightly arc: of the recipe, in no set
     # Negative control: the design is what keeps the black-dot exposures out.
@@ -797,8 +797,8 @@ def testRecipeNotesNameWhatTheSetLacksAndWhatFollowsIt(recipeRun):
     assert len(short) == 1 and "3 of 10" in short[0]
     after = notes[-1]
     assert "160–162" in after and "163–165" in after and "180–182" in after  # taken again, and the later set
-    # One exposure taken again between the full-slit set and the b+m set: after its own configuration's.
-    assert "139" in after
+    # HgCd taken again between the full-slit set and the b+m set: after its own configuration's.
+    assert "138–139" in after
     assert "201" not in after and "204" not in after  # not the nightly arc
     assert "170" not in after and "136" not in after  # nor what is no recipe exposure
     assert "140" not in after and "152" not in after  # nor the set's own exposures
@@ -808,7 +808,17 @@ def testRecipeNotesNameWhatTheSetLacksAndWhatFollowsIt(recipeRun):
     alone = alone[alone["pfs_visit_id"].isin(FULL_SET)]
     ofFullSlit = recipeNotes(visits, alone)
     assert any(MEDIUM in note and "**" in note for note in ofFullSlit)
-    assert "139" in ofFullSlit[-1] and "140" not in ofFullSlit[-1] and "152" not in ofFullSlit[-1]
+    assert "138–139" in ofFullSlit[-1] and "140" not in ofFullSlit[-1] and "152" not in ofFullSlit[-1]
+    # Named with a later range, what was taken between the two ranges is still listed.
+    apart = recipeSequences(visits)
+    apart = apart[apart["pfs_visit_id"].isin([*FULL_SET, *range(160, 166)])]
+    assert "138–139" in recipeNotes(visits, apart)[-1] and "160" not in recipeNotes(visits, apart)[-1]
+    # A run three nights old: the nightly arc has not recurred enough to be told as nightly, and is
+    # still not listed as taken after the set.
+    young = recipeRun(drop=[43])
+    assert set(young.loc[young["pfs_visit_id"].isin([201, 202, 203]), "cadence"]) == {"single"}
+    youngNotes = recipeNotes(young, calibrationSet(young))
+    assert "201" not in youngNotes[-1] and "203" not in youngNotes[-1] and "160–162" in youngNotes[-1]
     # A run with no b+m set says so; Negative control: the full run does not.
     lacking = recipeNotes(recipeRun(drop=range(11, 21)), calibrationSet(recipeRun(drop=range(11, 21))))
     assert any(MEDIUM in note and "**" in note for note in lacking)

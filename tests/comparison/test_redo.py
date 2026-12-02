@@ -163,7 +163,7 @@ def testArmAndSpectrographSelection():
         _parser().parse_args(["run31", "--arm", "x"])
 
 
-def testCalibRangesAreTheCalibrationSets(periods, visit, listing):
+def testCalibRangesAreTheCalibrationSets(periods, visit, listing, monkeypatch, capsys):
     from pfs.drp.qa.comparison.classify import classifyVisits
     from pfs.drp.qa.comparison.redo import _calibRanges
 
@@ -212,6 +212,23 @@ def testCalibRangesAreTheCalibrationSets(periods, visit, listing):
     ]
     both = classifyVisits(listing(*rows, *medium), periods.values(), designNames=names)
     assert _withoutSet(SimpleNamespace(calib_visits=None), both) == []
+
+    # Through the stage itself: the values are made from the run's own set, and what it lacks is said.
+    from pfs.drp.qa.comparison import redo
+    from pfs.drp.qa.qadb import judge
+
+    calls, empty = [], pd.DataFrame(columns=["status"])
+    monkeypatch.setattr(
+        judge, "makeValues", lambda qadb, output, ranges, **more: calls.append(ranges) or (empty,) * 3
+    )
+    args = SimpleNamespace(
+        calib_visits=None, previous_collection="previous", arm=None, accept=None, reason="", all_values=False
+    )
+    capsys.readouterr()
+    redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
+    assert calls == [[(10, 21)]] and "no b+m calibration set" in capsys.readouterr().out
+    redo._values(args, "u/me/redo/run1/v1", both, "QADB")
+    assert "no b+m calibration set" not in capsys.readouterr().out
 
 
 def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):

@@ -123,9 +123,37 @@ def testDetectorMapUsedIsWhatTheReductionRead():
         queried.append((datasetType, collections))
         return [SimpleNamespace(id="d1"), SimpleNamespace(id="d2")]
 
-    registry = SimpleNamespace(registry=SimpleNamespace(queryDatasets=queryDatasets))
-    assert heldDetectorMaps(registry, "u/me/pick") == {"d1", "d2"}
-    assert queried == [("detectorMap_calib", ["u/me/pick"])]
+    # A candidate built with pipetask -o is a chain of its own RUNs and its inputs, where every certified
+    # map is: only its own RUNs say what it holds. Any other kind of collection is searched as it is.
+    kinds = {
+        "u/me/pick": "CHAINED",
+        "u/me/pick/20260103T000000Z": "RUN",
+        "u/me/pick/20260104T000000Z": "RUN",
+        "u/me/pickles": "RUN",
+        "PFS/calib/pick": "CALIBRATION",
+        "u/me/chosen": "CHAINED",
+    }
+
+    def queryInfo(expression):
+        names = [name for name in kinds if fnmatch(name, expression)]
+        return [SimpleNamespace(name=name, type=SimpleNamespace(name=kinds[name])) for name in names]
+
+    world = SimpleNamespace(
+        registry=SimpleNamespace(queryDatasets=queryDatasets),
+        collections=SimpleNamespace(query_info=queryInfo),
+    )
+    assert heldDetectorMaps(world, "u/me/pick") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "PFS/calib/pick") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "u/me/pickles") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "u/me/chosen") == {"d1", "d2"}  # a chain with no RUNs of its own
+    assert queried == [
+        ("detectorMap_calib", ["u/me/pick/20260103T000000Z", "u/me/pick/20260104T000000Z"]),
+        ("detectorMap_calib", ["PFS/calib/pick"]),
+        ("detectorMap_calib", ["u/me/pickles"]),
+        ("detectorMap_calib", ["u/me/chosen"]),
+    ]
+    # Negative control: the chain itself is not what is searched, or its inputs' maps would count as held.
+    assert ["u/me/pick"] not in [collections for _, collections in queried]
 
 
 def testEarlierReductions():

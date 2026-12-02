@@ -180,6 +180,7 @@ DAILY = [200, 201, 202, 203]
 def world(tmp_path, periods, visit, listing, services, monkeypatch):
     """Make a run with a calibration set, nightly arcs and what `calib validate` must leave out.
 
+    Taken again as a set after it, HgCd (80 to 82, group 10), which is in no calibration set.
     The set is the recipe in one sequence group, on the home design: Neon (10 to 12), Argon, Xenon,
     Krypton and HgCd (13 to 16) and a trace sequence (20, 21). An arc each night (200 to 203) is
     the daily cadence. Left out: the set's engineering-fiber arcs (30 to 32), black-dot arcs taken
@@ -192,6 +193,7 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
     home = {"design": 1}
     recipe = {"group": 8, **home}
     lamps = {52: "neon=5", 60: "argon=15", 61: "xenon=45", 62: "krypton=70", 63: "hgcd=45", 64: "neon=5"}
+    lamps[65] = "hgcd=45"
     rows = [
         *(
             visit(v, f"2026-01-03 18:0{v - 10}", "scienceArc", sequence=52, name="Arc: Neon", **recipe)
@@ -216,6 +218,12 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
         *(
             visit(
                 70 + i, f"2026-01-04 18:2{i}", "scienceArc", sequence=64, name="Arc: Neon", group=9, design=2
+            )
+            for i in range(3)
+        ),
+        *(
+            visit(
+                80 + i, f"2026-01-04 18:3{i}", "scienceArc", sequence=65, name="Arc: HgCd", group=10, **home
             )
             for i in range(3)
         ),
@@ -266,6 +274,7 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
 
     monkeypatch.setattr(butlerQueries, "detectorMapUsed", detectorMapUsed)
     monkeypatch.setattr(butlerQueries, "heldDetectorMaps", lambda butler, collection: {"pick-map"})
+    monkeypatch.setattr(butlerQueries, "collectionExists", lambda butler, name: name != "u/me/mistyped")
     arguments = ["--period", "run1", "--runs", str(tmp_path / "runs.yaml"), "--prefix", "u/me/validate"]
     arguments += [
         "--candidate",
@@ -319,12 +328,15 @@ def testVisitRangesTakeEveryArcAndTraceInThem(world, services):
     # 2 is a one-off trace and 40 a bootstrap's arc: a range takes them, whatever their cadence.
     assert sorted(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"]) == [2, *SET, 40]
     assert sorted(chosen(world, ("visits", [(10, 12), (20, 21)]))["pfs_visit_id"]) == [10, 11, 12, 20, 21]
-    # The named visits may be another set than the run's first: those taken as a set are "the set" in
-    # the report, the others the nights after it. 70 to 72 are in no calibration set of the run.
-    named = chosen(world, ("visits", [(70, 72), (200, 201)])).set_index("pfs_visit_id")["inSet"]
-    assert named.loc[70:72].all() and not named.loc[200:201].any()
-    # Negative control: unnamed, the set is the run's calibration set, which they are no part of.
-    assert 70 not in set(chosen(world)["pfs_visit_id"])
+    # The named visits may be another set than the run's first: the recipe exposures taken as a set are
+    # "the set" in the report, the others the nights after it. 80 to 82 are in no calibration set of the run.
+    named = chosen(world, ("visits", [(70, 82), (200, 201)])).set_index("pfs_visit_id")["inSet"]
+    assert named.loc[80:82].all() and not named.loc[200:201].any()
+    # Arcs behind the black dots are a set by their cadence and no recipe exposure: reduced, as named,
+    # and not counted with the set.
+    assert not named.loc[70:72].any()
+    # Negative control: unnamed, the set is the run's calibration set, which 80 to 82 are no part of.
+    assert 80 not in set(chosen(world)["pfs_visit_id"])
     # Negative control: the engineering-fiber arcs are in the range, and only their lamp keeps them out.
     services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
     assert {30, 31, 32} <= set(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"])
@@ -513,11 +525,12 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
     ).exists()
     # Each candidate's slit offsets, read from its own collection, against the previous run's.
     # The output collections hold their inputs too: there the calibration is the one in force for the
-    # last visit reduced, not the first found. The previous run's collection is read as it is.
+    # last visit measured (not the last listed, 202, which need not be in the Butler), not the first
+    # found. The previous run's collection is read as it is.
     assert offsetsRead == [
         ("PFS/previous", None),
-        ("u/me/validate/inForce", 202),
-        ("u/me/validate/candidate", 202),
+        ("u/me/validate/inForce", 200),
+        ("u/me/validate/candidate", 200),
     ]
     for label in ("inForce", "candidate"):
         flagged = pd.read_parquet(world.directory / f"validate-{label}.slitoffsets.parquet")
@@ -539,18 +552,44 @@ def testReportSaysWhenTheCandidateWasNotWhatWasReduced(world, monkeypatch, capsy
     argv = ["report", *world.arguments, "--detectors", "b1", "b2", "-o", str(out)]
     world.readBy["b2"] = ("other-map", "PFS/calib/detectorMap/3")
     assert calibValidateCli.main(argv) == 0
-    printed = capsys.readouterr().out
-    assert "WARNING" in printed and "b2" in printed and "PFS/calib/detectorMap/3" in printed
+    (warning,) = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING")]
+    assert "b2" in warning and "b1" not in warning and "PFS/calib/detectorMap/3" in warning
     report = out.read_text()
     assert "PFS/calib/detectorMap/3" in report and "u/me/pick/20260103T000000Z" not in report
-    # A detector whose calexp names no detectorMap_calib is not known to be wrong.
+    # A detector whose calexp names no detectorMap_calib is not known to be wrong: said, not warned of.
     world.readBy["b2"] = None
     assert calibValidateCli.main(argv) == 0
-    assert "WARNING" not in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "WARNING" not in printed and "not checked" in printed
+    # A candidate collection that does not exist stops the report before anything is drawn.
+    for path in world.directory.glob("validate*"):
+        path.unlink()
+    mistyped = [word if word != "u/me/pick" else "u/me/mistyped" for word in argv]
+    with pytest.raises(SystemExit, match="u/me/mistyped"):
+        calibValidateCli.main(mistyped)
+    assert not list(world.directory.glob("validate*"))
     # Negative control: reduced with the candidate's, nothing is said.
     world.readBy.clear()
     assert calibValidateCli.main(argv) == 0
     assert "WARNING" not in capsys.readouterr().out and "PFS/calib/detectorMap/3" not in out.read_text()
+
+
+def testNoSlitOffsetsWhenNoCalibrationIsFound(world, monkeypatch, capsys):
+    monkeypatch.setattr(readers, "readMetrics", lambda *a, **k: _metrics(0.1, 0.10, visits=(10, 11, 200)))
+    empty = pd.DataFrame(
+        columns=["arm", "spectrograph", "fiberId", "spatial", "spectral", "group", "collection"]
+    )
+    monkeypatch.setattr(butlerQueries, "readSlitOffsets", lambda butler, collection, visit=None: empty)
+    out = world.directory / "validate.md"
+    assert calibValidateCli.main(["report", *world.arguments, "--detectors", "b1", "-o", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert (
+        "inForce: no detectorMap_calib found" in printed
+        and "candidate: no detectorMap_calib found" in printed
+    )
+    assert "## Slit offsets" not in out.read_text() and not list(
+        world.directory.glob("*.slitoffsets.parquet")
+    )
 
 
 def testReportNeedsAnOutput(world):

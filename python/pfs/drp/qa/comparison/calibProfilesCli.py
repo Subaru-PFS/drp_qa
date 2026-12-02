@@ -89,7 +89,8 @@ def main(argv=None) -> int:
         "--no-in-force",
         dest="in_force",
         action="store_false",
-        help="leave out the calibration in force (the inputs as they are): nothing is then compared",
+        help="leave out the calibration in force (the inputs as they are): the candidate is then measured"
+        " alone, unless --previous names what to set it against",
     )
     parser.add_argument(
         "--prefix",

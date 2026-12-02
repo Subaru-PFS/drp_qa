@@ -329,8 +329,10 @@ def recipeNotes(visits: pd.DataFrame, chosen: pd.DataFrame) -> list[str]:
     """Return the report's lines on a set against the recipe.
 
     A configuration the set holds no exposure of, the lamps it holds fewer exposures of than the
-    recipe takes, and the recipe exposures taken after it in each configuration (not the nightly arc
-    and trace), which are no part of it unless their visits are named.
+    recipe takes, and the recipe exposures taken as a set after each configuration's first, which
+    are no part of it unless their visits are named. A lone exposure taken again in a sequence
+    group of its own is not listed: it is told from the nightly arc and trace only once those have
+    recurred.
 
     Parameters
     ----------
@@ -355,13 +357,15 @@ def recipeNotes(visits: pd.DataFrame, chosen: pd.DataFrame) -> list[str]:
         if not short.empty:
             listed = ", ".join(f"{r.lamp} {r.exposures} of {r.nominal}" for r in short.itertuples())
             notes.append(f"- Fewer exposures than the recipe takes ({configuration}): {listed}.")
-        # After this configuration's own exposures: the other configuration's may be taken later.
-        last = chosen.loc[chosen["configuration"] == configuration, "pfs_visit_id"].max()
-        after.append(recipe[(recipe["configuration"] == configuration) & (recipe["pfs_visit_id"] > last)])
+        # After this configuration's own first exposure: the other configuration's set may be taken
+        # later, and named ranges may leave a gap.
+        first = chosen.loc[chosen["configuration"] == configuration, "pfs_visit_id"].min()
+        after.append(recipe[(recipe["configuration"] == configuration) & (recipe["pfs_visit_id"] > first)])
     later = pd.concat(after)
     later = later[~later["pfs_visit_id"].isin(chosen["pfs_visit_id"])]
     if "cadence" in later:
-        later = later[later["cadence"] != "daily"]  # not the nightly arc and trace
+        # Not the nightly arc and trace, which are single exposures until they have recurred.
+        later = later[later["cadence"] == "set"]
     if not later.empty:
         nights = []
         for night, ofNight in later.groupby(later["time_exp_start"].dt.strftime("%Y-%m-%d"), sort=True):

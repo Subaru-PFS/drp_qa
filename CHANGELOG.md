@@ -52,7 +52,7 @@ made, and earlier sections to the weekly tag alone.
 - **`drpQa.py calib validate report`: the slit offsets are those of the calibration that was reduced with**
   (PIPE2D-2028) — the section read the first `detectorMap_calib` found through `<prefix>/<label>`, which holds
   the reductions' inputs and so every run's calibrations (as `redo` did before 0.23.0). It reads the one in
-  force for the last visit reduced (`readSlitOffsets(..., visit=)`): the candidate's where it holds one.
+  force for the last visit measured (`readSlitOffsets(..., visit=)`): the candidate's where it holds one.
 - **`drpQa.py calib inputs` judges a set its collection holds no `reductionStats` for** (PIPE2D-2028) — it
   stopped with a `LookupError`, as on Run31's set in `qaActor/reductions`, which was measured before the task
   existed. It now says so and leaves the reserved-line RMS unjudged, as the report already allowed for.
