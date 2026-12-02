@@ -34,9 +34,9 @@ the pipeline/config glue to run them.
 ### Key components
 
 - **QA pipeline (`pipelines/drpQA.yaml`)** — defines the sequence of QA tasks. It
-  currently registers **seven** task labels, and only these run under `pipetask`:
+  currently registers **six** task labels, and only these run under `pipetask`:
   `extractionQa`, `extractionQaCombined`, `imageQualityQa`, `dmLineResiduals`,
-  `twilightFluxQa`, `reductionStats`, `fiberProfilesQa`.
+  `twilightFluxQa`, `reductionStats`.
 - **Reduce then measure (two `pipetask` commands)** — `drpQa.py redo` and `drpQa.py calib validate`
   reduce with drp_stella's `reduceExposure` (less `mergeArms`), applying `drpActor`'s per-sequence-type
   config, and then measure with `drpQA.yaml`'s tasks; the pipeline paths and labels are in
@@ -59,17 +59,19 @@ the pipeline/config glue to run them.
     (the reduction's own inputs all optional), so it runs on every exposed detector and
     writes the coverage metrics `isrRan`, `reduceExposureRan` and `reductionStage` whatever
     ran — even a detector whose reduction never started. Loaded into `detector_health_qa`.
+- **QA modules *not* wired into `drpQA.yaml`** — these exist as `PipelineTask`s or CLIs
+  but must be run via their own pipeline/entry point:
   - `fiberProfilesQa.py` — measures a `fiberProfiles` calibration, per detector: one row per fiber
     (`fiberProfilesQaFibers`: width, wing light, `wingExcess` against the slit neighbours, and whether
     the profile is a copy of its neighbours, `replaced`) and the detector's metrics in long format
-    (`fiberProfilesQaMetrics`). Numbers only; the stack-free measurement is `metrics/fiberProfiles.py`.
-    In `drpQA.yaml` it measures the calibration in force on each quartz and skips any other visit at
-    the raw header. `drpQa.py load` stores the metrics per image (`fiber_profiles_qa`) and the fibers
-    once per collection and calibration (`fiber_profiles_qa_fiber`). It also has a pipeline of its own,
-    `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs with `anyFrameType` on a
-    candidate calibration before it is certified
-- **QA modules *not* wired into `drpQA.yaml`** — these exist as `PipelineTask`s or CLIs
-  but must be run via their own pipeline/entry point:
+    (`fiberProfilesQaMetrics`), by the stack-free `metrics/fiberProfiles.py`; and drp_stella's own statistics
+    of each swath of each fiber (`fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics`, laid out by
+    `stellaStatistics`; the names are `STELLA_STATISTICS`). Numbers only. A calibration is built once a run and
+    measured then: the task has its own pipeline, `pipelines/fiberProfilesQa.yaml`, which
+    `drpQa.py calib profiles` runs on a candidate calibration before it is certified, on a visit of any type,
+    and then loads into qadb (`fiber_profiles_qa`, `fiber_profiles_qa_fiber`, `fiber_profiles_qa_swath`). Keep
+    it out of `drpQA.yaml`: every quartz of a run would measure the same calibration again, and no image is
+    judged on it
   - `skySubtractionQa.py` — sky subtraction accuracy (`SkyArmSubtractionTask`,
     `SkySubtractionQaTask`)
   - `fluxCalQa.py`, `fluxCal/fluxCalQA.py` — flux calibration validation
@@ -120,7 +122,7 @@ the pipeline/config glue to run them.
 - **Metrics (`python/pfs/drp/qa/metrics/`)** — stack-free: the limits, the judging, and the
   measurements that need no Butler.
   - `registry` declares each metric once (`METRIC_SPECS`: direction, units, reference) and holds
-    every limit: `CHECKS`, 17 checks with a WARN and a FAIL each and the frame types they apply to,
+    every limit: `CHECKS`, 14 checks with a WARN and a FAIL each and the frame types they apply to,
     and `EXCLUSIONS`, what is measured but not judged, with the reason. Nothing else in the package
     holds a limit. It also says what a frame is, and nothing else does: `SEQUENCE_TYPES` gives each
     IIC sequence type (`seqType`, `W_SEQTYP` as the tasks store it) its frame type, `frameType` adds
@@ -141,14 +143,18 @@ the pipeline/config glue to run them.
     another calibration (`compareFibers`), and the profiles drp_stella replaced with the mean of two to four
     neighbours' (`findReplaced`), which are left out of that reference. Tested in `tests/fiberProfiles/`, on
     synthetic profiles and on the Run30 and Run31 calibrations of r4 (`data/makeProfileFixtures.py`).
-    The gate judges a detector's worst measured profile (`maxWingExcess`), its median width
-    (`medProfileFwhm`) and its median wing fraction (`medWingFrac`) on each quartz (`profileWingExcess`,
-    `profileWidth`, `profileWingFraction`); the other metrics are in `EXCLUSIONS`.
-    `WING_EXCESS_LIMIT` (the WARN of `profileWingExcess`, read from the registry) and `PROFILE_MINIMUM_LIMIT`
-    are the run-level listing limits of `drpQa.py calib profiles`
-    (`comparison/calibProfiles.py`, `calibProfilesCli.py`), which measures candidate calibrations before one
-    is certified and reports what to do, the fibers over the limit (a row per fiber, an arm per column) and
-    the detectors, against the calibration in force, with `plotting/fiberProfiles.py`'s figure.
+    The limits on a calibration are `registry.PROFILE_LIMITS` (a measured profile's wing excess, and the rise
+    of a detector's median width and wing fraction from the calibration in force), applied by
+    `drpQa.py calib profiles` and the dashboard's report, never per image; `WING_EXCESS_LIMIT` is the first's
+    WARN, and `PROFILE_MINIMUM_LIMIT` lists a profile far below zero.
+    `drpQa.py calib profiles` (`comparison/calibProfiles.py`, `calibProfilesCli.py`) measures candidate
+    calibrations before one is certified, loads them into qadb, and reports what to do, the fibers over the
+    limit (a row per fiber, an arm per column) and the detectors, against the calibration in force.
+    `plotting/fiberProfiles.py` draws from stored numbers: `plotWingExcess`, and for the dashboard's report
+    `plotStatistics` and `plotStatisticsMosaic` (the per-swath statistics as histograms and maps with a cell
+    per fiber and swath, an arm's detectors on one range per statistic, `statisticRanges`) and
+    `plotProfileShapes` (the profiles themselves, which are read from the Butler: `butlerQueries.findFiberProfiles`
+    finds each detector's, and `calibProfiles.sampleFibers` chooses the fibers drawn swath by swath).
   - `masterNoise` is the noise a master bias or dark adds to every exposure: a master's noise from its
     half-masters (`halfMasterNoise`), the variance two reduced frames share (`highPass`, `pairCovariance`) and
     what the masters' noise predicts of it (`sharedMasterVariance`, `addedVariance`), what is left of a reduced
@@ -543,11 +549,9 @@ drpQA.yaml#twilightFluxQa            dims: (instrument, visit, arm, spectrograph
     ← reads: pfsArm, raw.metadata, pfsConfig (optional)
     → writes: twilightFiberFlux (twilights only)
 
-drpQA.yaml#fiberProfilesQa           dims: (instrument, visit, arm, spectrograph)
-    ← reads: raw.metadata, fiberProfiles (calibration, on a quartz only), pfsConfig (optional)
-    → writes: fiberProfilesQaFibers, fiberProfilesQaMetrics (quartzes only; numbers, no verdict)
-    (also fiberProfilesQa.yaml, for drpQa.py calib profiles: any visit, the candidate's calibration
-     first in the inputs)
+fiberProfilesQa.yaml (drpQa.py calib profiles; not in drpQA.yaml)   dims: (instrument, visit, arm, spectrograph)
+    ← reads: raw.metadata, fiberProfiles (calibration: the candidate's, first in the inputs), pfsConfig (optional)
+    → writes: fiberProfilesQaFibers, fiberProfilesQaMetrics, fiberProfilesQaSwaths (numbers, no verdict)
 
 drpQA.yaml#extractionQa              → extQaStats, extQaImage, extQaImage_pickle
 drpQA.yaml#extractionQaCombined      ← extQaImage_pickle (multiple)
@@ -555,18 +559,21 @@ drpQA.yaml#extractionQaCombined      ← extQaImage_pickle (multiple)
 
 drpQa.py load / pfs.drp.qa.qadb.loader.loadCollection   (after pipetask, not a task)
     ← reads: iqQaMetrics, iqQaSpeciesMetrics, dmLineResidualSummary, dmLineResidualMetrics,
-             reductionStats, fiberProfilesQaMetrics, and fiberProfilesQaFibers of one image per calibration;
+             reductionStats; of a collection a fiberProfiles calibration was measured into,
+             fiberProfilesQaMetrics, and fiberProfilesQaFibers and fiberProfilesQaSwaths of one image per
+             calibration;
              packages (per RUN), pfsArm headers (the reducing pipeline);
              for a twilight visit, the opdb's visit_set and iic_sequence(_status), and once the
              sequence is complete the twilightFiberFlux of its visits;
              qa_normal_value (the collection's normal values)
-    → pfs.drp.qa.metrics.gate.gate: one verdict per image (a quartz also on its fiberProfiles calibration)
+    → pfs.drp.qa.metrics.gate.gate: one verdict per image
     → writes to qadb: image_quality_qa(_species), dm_line_residual_qa(_metric), twilight_qa,
-             detector_health_qa, fiber_profiles_qa (per image), fiber_profiles_qa_fiber (per calibration),
+             detector_health_qa, fiber_profiles_qa (per image), fiber_profiles_qa_fiber and
+             fiber_profiles_qa_swath (per calibration; no verdict),
              data_processing_pipe2d, pfs_visit, qa_gate (idempotent upserts)
 
 drpQa.py values / pfs.drp.qa.qadb.judge.makeValues   (qadb only: no Butler, no stack)
-    ← reads: the numbers of the run's calibration visits (fiber_profiles_qa among them), qa_normal_value
+    ← reads: the numbers of the run's calibration visits, qa_normal_value
     → writes, with --accept: qa_normal_value, then qa_gate for every frame the values cover
 
 drpQa.py judge / pfs.drp.qa.qadb.judge.judgeStored   (qadb only)

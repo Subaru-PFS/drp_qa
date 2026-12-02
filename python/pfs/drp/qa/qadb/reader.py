@@ -29,11 +29,13 @@ from pfs.drp.qa.qadb.tables import (
     LINE_RESIDUAL_METRIC,
     NORMAL_VALUE,
     PROFILE_FIBER_COLUMNS,
+    PROFILE_SWATH_COLUMNS,
     QA_GATE,
     TWILIGHT_QA,
     TableSpec,
     normalValueFrame,
     profileFiberFrame,
+    profileSwathFrame,
     slitOffsetConfirmedFrame,
 )
 
@@ -47,6 +49,7 @@ __all__ = [
     "readGate",
     "readNormalValues",
     "readProfileFibers",
+    "readProfileSwaths",
     "readQadb",
     "readSlitOffsetConfirmed",
     "readTwilight",
@@ -132,6 +135,11 @@ SELECT t.* FROM {FIBER_PROFILES.name} t
         AND w.pfs_visit_id = t.pfs_visit_id AND w.camera_name = t.camera_name
 ORDER BY t.pfs_visit_id, t.camera_name, t.metric
 """
+
+_PROFILE_SWATHS_SQL = (
+    "SELECT * FROM fiber_profiles_qa_swath WHERE collection_name = :collection AND calib_run = ANY(:runs)"
+    " ORDER BY camera_name, calib_visit0, calib_run, fiber_id, swath"
+)
 
 _PROFILE_FIBERS_SQL = (
     "SELECT * FROM fiber_profiles_qa_fiber WHERE collection_name = :collection AND calib_run = ANY(:runs)"
@@ -442,3 +450,32 @@ def readProfileFibers(qadb: Any, collection: str, calibrations: pd.DataFrame) ->
     fibers = profileFiberFrame(rows)
     # A RUN holds every detector's calibration, and may hold more than one of a detector: keep those asked for.
     return fibers.merge(wanted, on=keys, how="inner").reset_index(drop=True)
+
+
+def readProfileSwaths(qadb: Any, collection: str, calibrations: pd.DataFrame) -> pd.DataFrame:
+    """Read the per-swath statistics of some ``fiberProfiles`` calibrations, as a collection measured them.
+
+    Parameters
+    ----------
+    qadb : `pfs.utils.database.qadb.QaDB`
+        The qadb, read-only.
+    collection : `str`
+        The collection, as loaded.
+    calibrations : `pandas.DataFrame`
+        The calibrations wanted, per detector, as for `readProfileFibers`.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        `pfs.drp.qa.qadb.tables.profileSwathFrame`: one row per swath of each fiber of each calibration,
+        ordered by detector, calibration, fiber and swath. No rows for a calibration whose swaths the
+        collection never loaded.
+    """
+    keys = ["arm", "spectrograph", "calibVisit0", "calibRun"]
+    wanted = calibrations[keys].drop_duplicates().astype({"spectrograph": "int64", "calibVisit0": "int64"})
+    wanted = wanted.assign(arm=wanted["arm"].astype(str), calibRun=wanted["calibRun"].astype(str))
+    runs = sorted(set(wanted["calibRun"]))
+    if not runs:
+        return profileSwathFrame(pd.DataFrame(columns=list(PROFILE_SWATH_COLUMNS)))
+    rows = qadb.query_dataframe(_PROFILE_SWATHS_SQL, params={"collection": collection, "runs": runs})
+    return profileSwathFrame(rows).merge(wanted, on=keys, how="inner").reset_index(drop=True)

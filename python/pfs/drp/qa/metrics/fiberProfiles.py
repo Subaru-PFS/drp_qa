@@ -67,7 +67,7 @@ import pandas as pd
 from numpy.typing import ArrayLike
 
 from pfs.drp.qa.crossDispersion import profileFwhm
-from pfs.drp.qa.metrics.registry import CHECKS
+from pfs.drp.qa.metrics.registry import PROFILE_LIMITS
 
 __all__ = [
     "CORE_RADIUS",
@@ -78,6 +78,7 @@ __all__ = [
     "PLACEHOLDER_FWHM",
     "PROFILE_MINIMUM_LIMIT",
     "REPLACE_DONORS",
+    "STELLA_STATISTICS",
     "SWATH_COLUMNS",
     "WING_EXCESS_LIMIT",
     "WING_RADIUS",
@@ -90,6 +91,7 @@ __all__ = [
     "measureProfiles",
     "neighbourResidual",
     "profileQa",
+    "stellaStatistics",
     "summarizeFibers",
     "swathStats",
 ]
@@ -118,6 +120,20 @@ SWATH_STATS = ("fwhm", "centroid", "wingFrac", "wingMax", "minimum", "variation"
 
 #: Columns of the per-swath table.
 SWATH_COLUMNS = ("fiberId", "row", *SWATH_STATS)
+
+#: The per-swath statistics of drp_stella's ``FiberProfile.calculateStatistics``, in the order they are drawn:
+#: what each is, and whether it is signed (drawn about zero). They are drp_stella's definitions, not this
+#: module's: its width is a second moment and its wings start 3 px from the center.
+STELLA_STATISTICS = {
+    "centroid": ("center of the profile (px)", True),
+    "width": ("root of the second moment (px)", False),
+    "min": ("lowest value", True),
+    "max": ("highest value", False),
+    "skew": ("third moment, in units of the width", True),
+    "r90": ("half-width holding 90% of the light (px)", False),
+    "wingFrac": ("share of the light beyond 3 px", False),
+    "variation": ("RMS departure from the fiber's mean swath", False),
+}
 
 #: Columns of the per-fiber table.
 FIBER_COLUMNS = (
@@ -166,10 +182,8 @@ REPLACE_CLOSER = 0.1
 NEIGHBOUR_HALF_WINDOW = 5
 
 #: The ``wingExcess`` above which the calibration report (``drpQa.py calib profiles``) lists a profile: the WARN
-#: of the gate's check on a detector's worst measured profile, held in the registry as every limit is. Chosen on
-#: the Run24 to Run31 calibrations, b4 left out: it lists 19 to 31 fibers in an ordinary run, 62 in Run31 and 195
-#: in Run24.
-WING_EXCESS_LIMIT = CHECKS["profileWingExcess"].warn
+#: of the registry's limit on a calibration's measured profiles, held there as every limit is.
+WING_EXCESS_LIMIT = PROFILE_LIMITS["wingExcess"].warn
 
 #: The lowest value of a profile, as a fraction of its peak, below which the calibration report lists it. A
 #: profile is a share of a fiber's light, so it is not negative beyond its noise: measured profiles of the Run24
@@ -328,6 +342,42 @@ def iterProfiles(fiberProfiles: Any) -> Iterator[tuple[int, np.ndarray, np.ndarr
             np.asarray(profile.rows, dtype=np.float64),
             np.ma.atleast_2d(np.ma.asarray(profile.profiles, dtype=np.float64)),
         )
+
+
+def stellaStatistics(fiberProfiles: Any) -> pd.DataFrame:
+    """Return drp_stella's own statistics of every swath of every fiber in a calibration.
+
+    Parameters
+    ----------
+    fiberProfiles : `pfs.drp.stella.FiberProfileSet`
+        The calibration. Each profile's ``rows`` and ``calculateStatistics`` are used, so this needs
+        the stack's object, not the datamodel form.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        One row per fiber and swath: ``fiberId``, ``swath`` (its place up the detector, from 0),
+        ``row`` (the detector row at its middle) and the columns `STELLA_STATISTICS`, as
+        ``FiberProfile.calculateStatistics`` gives them; a masked value is NaN.
+    """
+    columns = ["fiberId", "swath", "row", *STELLA_STATISTICS]
+    frames = []
+    for fiberId in fiberProfiles.fiberId:
+        profile = fiberProfiles[fiberId]
+        rows = np.asarray(profile.rows, dtype=np.float64)
+        if len(rows) == 0:
+            continue
+        stats = profile.calculateStatistics()
+        values = {
+            name: np.ma.filled(np.ma.asarray(getattr(stats, name), dtype=np.float64), np.nan)
+            for name in STELLA_STATISTICS
+        }
+        frames.append(
+            pd.DataFrame({"fiberId": int(fiberId), "swath": np.arange(len(rows)), "row": rows, **values})
+        )
+    if not frames:
+        return pd.DataFrame(columns=columns)
+    return pd.concat(frames, ignore_index=True)[columns]
 
 
 def measureProfiles(

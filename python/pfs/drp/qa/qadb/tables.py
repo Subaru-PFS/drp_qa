@@ -43,6 +43,9 @@ __all__ = [
     "PROFILE_FIBER",
     "PROFILE_FIBER_COLUMNS",
     "PROFILE_FIBER_KEYS",
+    "PROFILE_SWATH",
+    "PROFILE_SWATH_COLUMNS",
+    "PROFILE_SWATH_KEYS",
     "QA_GATE",
     "SLIT_OFFSET_CONFIRMED_COLUMNS",
     "SLIT_OFFSET_CONFIRMED_KEYS",
@@ -55,6 +58,8 @@ __all__ = [
     "normalValueRows",
     "profileFiberFrame",
     "profileFiberRows",
+    "profileSwathFrame",
+    "profileSwathRows",
     "slitOffsetConfirmedFrame",
     "slitOffsetConfirmedRows",
     "snakeCase",
@@ -428,6 +433,30 @@ PROFILE_FIBER_COLUMNS = (
     *(snakeCase(column) for column in PROFILE_FIBER if column != "fiberId"),
 )
 
+#: ``fiber_profiles_qa_swath``: its column by ``fiberProfilesQaSwaths`` column after the calibration's and the
+#: fiber's. One row per swath of a fiber of a calibration: drp_stella's own statistics
+#: (``FiberProfile.calculateStatistics``), which the dashboard's report on a calibration draws. ``row``, ``min``
+#: and ``max`` are words of SQL, so the columns are named apart.
+PROFILE_SWATH = {
+    "row": "swath_row",
+    "centroid": "centroid",
+    "width": "width",
+    "min": "profile_min",
+    "max": "profile_max",
+    "skew": "skew",
+    "r90": "r90",
+    "wingFrac": "wing_frac",
+    "variation": "variation",
+}
+
+#: What identifies a ``fiber_profiles_qa_swath`` row: as `PROFILE_FIBER_KEYS`, and the swath's place up the
+#: detector, from 0.
+PROFILE_SWATH_KEYS = (*PROFILE_FIBER_KEYS, "swath")
+
+#: Columns of ``fiber_profiles_qa_swath``, in order: the key, the image the rows were last loaded from, then
+#: the swath's row and statistics.
+PROFILE_SWATH_COLUMNS = (*PROFILE_SWATH_KEYS, "processing_id", "pfs_visit_id", *PROFILE_SWATH.values())
+
 #: Columns of ``slit_offset_confirmed``, in order; the key is `SLIT_OFFSET_CONFIRMED_KEYS`.
 SLIT_OFFSET_CONFIRMED_COLUMNS = (
     "run",
@@ -540,6 +569,78 @@ def profileFiberRows(
         if column != "fiberId":
             rows[snakeCase(column)] = _column(fibers, column, dtype)
     return pd.DataFrame(rows, columns=list(PROFILE_FIBER_COLUMNS), dtype=object)
+
+
+def profileSwathRows(
+    swaths: pd.DataFrame, processingId: int | Mapping[str, int], collection: str
+) -> pd.DataFrame:
+    """Return ``fiberProfilesQaSwaths`` rows as ``fiber_profiles_qa_swath`` rows.
+
+    Parameters
+    ----------
+    swaths : `pandas.DataFrame`
+        Rows of ``fiberProfilesQaSwaths``: `IMAGE_KEYS`, ``calibVisit0``, ``calibRun``, ``fiberId``,
+        ``swath`` and the columns of `PROFILE_SWATH` (and ``run`` when ``processingId`` is a mapping).
+        One image's rows per calibration.
+    processingId : `int` or mapping [`str`, `int`]
+        As for `imageRows`.
+    collection : `str`
+        The collection the images were loaded from.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        `PROFILE_SWATH_COLUMNS`, in order, as Python scalars with `None` where there is no value; the
+        calibration's first visit and RUN as in `profileFiberRows`.
+    """
+    rows = {
+        "collection_name": [collection] * len(swaths),
+        "camera_name": [
+            cameraName(arm, spectrograph)
+            for arm, spectrograph in zip(swaths["arm"], swaths["spectrograph"], strict=True)
+        ],
+        "calib_visit0": [-1 if value is None else value for value in _column(swaths, "calibVisit0", "int")],
+        "calib_run": [value or "" for value in _column(swaths, "calibRun", "str")],
+        "fiber_id": _column(swaths, "fiberId", "int"),
+        "swath": _column(swaths, "swath", "int"),
+        "processing_id": _processingIds(swaths, processingId),
+        "pfs_visit_id": _column(swaths, "visit", "int"),
+    }
+    for column, name in PROFILE_SWATH.items():
+        rows[name] = _column(swaths, column, "float")
+    return pd.DataFrame(rows, columns=list(PROFILE_SWATH_COLUMNS), dtype=object)
+
+
+def profileSwathFrame(rows: pd.DataFrame) -> pd.DataFrame:
+    """Return ``fiber_profiles_qa_swath`` rows as ``fiberProfilesQaSwaths`` columns.
+
+    Parameters
+    ----------
+    rows : `pandas.DataFrame`
+        Rows of the table (`PROFILE_SWATH_COLUMNS`).
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        ``arm``, ``spectrograph``, ``calibVisit0``, ``calibRun``, ``visit`` (the image the rows were
+        last loaded from), ``fiberId``, ``swath``, then the columns of `PROFILE_SWATH` as floats: what
+        `pfs.drp.qa.plotting.fiberProfiles.plotStatistics` and ``plotStatisticsMosaic`` draw.
+    """
+    camera = rows["camera_name"].astype(str)
+    frame = pd.DataFrame(
+        {
+            "arm": camera.str[0],
+            "spectrograph": camera.str[1:].astype("int64"),
+            "calibVisit0": rows["calib_visit0"].astype("int64"),
+            "calibRun": rows["calib_run"].astype(str),
+            "visit": rows["pfs_visit_id"].astype("int64"),
+            "fiberId": rows["fiber_id"].astype("int64"),
+            "swath": rows["swath"].astype("int64"),
+        }
+    )
+    for column, name in PROFILE_SWATH.items():
+        frame[column] = pd.to_numeric(rows[name], errors="coerce").astype("float64")
+    return frame.reset_index(drop=True)
 
 
 def profileFiberFrame(rows: pd.DataFrame) -> pd.DataFrame:

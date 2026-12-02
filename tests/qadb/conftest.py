@@ -81,6 +81,15 @@ CREATE TABLE fiber_profiles_qa_fiber (
     masked_frac DOUBLE PRECISION, placeholder BOOLEAN, wing_excess DOUBLE PRECISION,
     fwhm_excess DOUBLE PRECISION, replaced BOOLEAN, donors TEXT,
     PRIMARY KEY (collection_name, camera_name, calib_visit0, calib_run, fiber_id));
+CREATE TABLE fiber_profiles_qa_swath (
+    collection_name TEXT, camera_name VARCHAR(2), calib_visit0 INTEGER, calib_run TEXT, fiber_id INTEGER,
+    swath INTEGER,
+    processing_id INTEGER REFERENCES data_processing_pipe2d ON DELETE SET NULL,
+    pfs_visit_id INTEGER REFERENCES pfs_visit,
+    swath_row DOUBLE PRECISION, centroid DOUBLE PRECISION, width DOUBLE PRECISION,
+    profile_min DOUBLE PRECISION, profile_max DOUBLE PRECISION, skew DOUBLE PRECISION,
+    r90 DOUBLE PRECISION, wing_frac DOUBLE PRECISION, variation DOUBLE PRECISION,
+    PRIMARY KEY (collection_name, camera_name, calib_visit0, calib_run, fiber_id, swath));
 CREATE TABLE dm_line_residual_qa (
     processing_id INTEGER REFERENCES data_processing_pipe2d ON DELETE CASCADE,
     pfs_visit_id INTEGER REFERENCES pfs_visit,

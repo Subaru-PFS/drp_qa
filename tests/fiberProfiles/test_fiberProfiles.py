@@ -15,6 +15,7 @@ from pfs.drp.qa.metrics.fiberProfiles import (
     METRIC_COLUMNS,
     METRICS,
     PLACEHOLDER_FWHM,
+    STELLA_STATISTICS,
     SWATH_COLUMNS,
     compareFibers,
     coverage,
@@ -25,6 +26,7 @@ from pfs.drp.qa.metrics.fiberProfiles import (
     measureProfiles,
     neighbourResidual,
     profileQa,
+    stellaStatistics,
     summarizeFibers,
     swathStats,
 )
@@ -182,7 +184,13 @@ class StellaForm:
     def __init__(self, fibers):
         self._fibers = {
             fiberId: SimpleNamespace(
-                index=profileIndex(), rows=np.array(rows), profiles=np.ma.masked_invalid(profiles)
+                index=profileIndex(),
+                rows=np.array(rows),
+                profiles=np.ma.masked_invalid(profiles),
+                # drp_stella's own statistics, one value per swath: here the fiber's number and the swath's.
+                calculateStatistics=lambda fiberId=fiberId, rows=rows: SimpleNamespace(
+                    **dict.fromkeys(STELLA_STATISTICS, fiberId + 0.01 * np.arange(len(rows)))
+                ),
             )
             for fiberId, (rows, profiles) in fibers.items()
         }
@@ -238,6 +246,42 @@ class TestMeasureProfiles:
         assert swaths.empty and list(swaths.columns) == list(SWATH_COLUMNS)
         fibers = summarizeFibers(swaths)
         assert fibers.empty and list(fibers.columns) == list(FIBER_COLUMNS)
+
+
+class TestStellaStatistics:
+    """drp_stella's own statistics, laid out as a table."""
+
+    @staticmethod
+    def calibration(masked=()):
+        """Return a calibration whose profiles answer ``calculateStatistics`` as drp_stella's do."""
+        calibration = StellaForm(makeFibers(3))
+        for fiberId in calibration.fiberId:
+            values = {name: np.ma.array([fiberId + 0.1, fiberId + 0.2]) for name in STELLA_STATISTICS}
+            if fiberId in masked:
+                values["width"] = np.ma.masked_array(values["width"], mask=[False, True])
+            calibration[fiberId].calculateStatistics = lambda values=values: SimpleNamespace(**values)
+        return calibration
+
+    def testOneRowPerFiberAndSwathWithEveryStatistic(self):
+        table = stellaStatistics(self.calibration())
+        assert list(table.columns) == ["fiberId", "swath", "row", *STELLA_STATISTICS]
+        assert len(STELLA_STATISTICS) == 8 and len(table) == 6
+        assert table["fiberId"].tolist() == [1, 1, 2, 2, 3, 3]
+        assert table["swath"].tolist() == [0, 1] * 3
+        assert table["row"].tolist() == [1000.0, 3000.0] * 3
+        # Each value stays with its fiber and its swath.
+        np.testing.assert_allclose(table.loc[table["fiberId"] == 2, "skew"], [2.1, 2.2])
+
+    def testAMaskedValueIsNotANumber(self):
+        table = stellaStatistics(self.calibration(masked=(2,)))
+        width = table.loc[table["fiberId"] == 2, "width"].to_numpy()
+        assert width[0] == pytest.approx(2.1) and np.isnan(width[1])
+        # Negative control: the fibers that are not masked keep both values.
+        assert table.loc[table["fiberId"] != 2, "width"].notna().all()
+
+    def testEmptyCalibrationGivesAnEmptyTable(self):
+        table = stellaStatistics(StellaForm({}))
+        assert table.empty and list(table.columns) == ["fiberId", "swath", "row", *STELLA_STATISTICS]
 
 
 class TestSummarizeFibers:
@@ -610,7 +654,7 @@ class TestTask:
         # Negative control: the engineering fibers, and the other spectrograph's, are not expected.
         assert not {9, 10, 11} & set(expected.tolist())
 
-    def testRunStoresBothTablesForTheCalibrationItWasGiven(self, task):
+    def testRunStoresItsTablesForTheCalibrationItWasGiven(self, task):
         calibration = StellaForm(variedFibers(8))
         calibration.identity = SimpleNamespace(visit0=153013, obsDate="2026-11-02")
         dataId = {"visit": 156021, "arm": "r", "spectrograph": 4}
@@ -625,6 +669,24 @@ class TestTask:
             values = metrics.set_index("metric")["value"]
             assert (values["nProfiles"], values["nMissing"]) == (8, 0)
             assert set(metrics["calibVisit0"]) == {153013}
+            # drp_stella's statistics of every swath, with the image and the calibration they are of.
+            swaths = outputs.fiberProfilesQaSwaths
+            assert list(swaths.columns) == [
+                "visit",
+                "arm",
+                "spectrograph",
+                "calibVisit0",
+                "calibRun",
+                "fiberId",
+                "swath",
+                "row",
+                *STELLA_STATISTICS,
+            ]
+            assert len(swaths) == sum(len(calibration[ff].rows) for ff in calibration.fiberId)
+            assert set(swaths["visit"]) == {156021} and set(swaths["calibRun"]) == {"u/me/gen/run"}
+            assert set(swaths["calibVisit0"]) == {153013}
+            third = swaths[swaths["fiberId"] == 3]
+            np.testing.assert_allclose(third["width"], 3 + 0.01 * third["swath"])
 
     def testRunWithoutAPfsConfigDoesNotKnowWhatIsMissing(self, task):
         calibration = StellaForm(variedFibers(8))

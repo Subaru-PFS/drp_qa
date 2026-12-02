@@ -2,9 +2,13 @@ r"""``drpQa.py calib profiles``: measure candidate fiberProfiles calibrations be
 
 ``run`` measures the candidate (``--candidate``) with ``fiberProfilesQa``, its collection first in the
 inputs so its ``fiberProfiles`` is the one resolved, into ``<prefix>/candidate``, and the calibration in
-force with the inputs as they are, into ``<prefix>/inForce`` (``--no-in-force`` leaves it out). ``report``
-reads their ``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Butler and writes the
-Markdown report of `pfs.drp.qa.comparison.calibProfiles`, with a figure: what to do before certifying, the
+force with the inputs as they are, into ``<prefix>/inForce`` (``--no-in-force`` leaves it out). It then
+loads what it measured of each into qadb under that output collection
+(`pfs.drp.qa.qadb.loader.loadCollection`): the detector metrics, the per-fiber rows and drp_stella's
+per-swath statistics, which the dashboard's report on a calibration is drawn from. ``--no-load`` measures
+only. ``report`` reads their ``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Butler and
+writes the Markdown report of `pfs.drp.qa.comparison.calibProfiles`, with a figure: what to do before
+certifying, the
 fibers whose wing light stands above their neighbours' (measured ones and copies apart), and each
 detector's numbers. The candidate is set against the calibration in force, which then gets no section of
 its own; ``--previous`` names a collection to measure and set it against in place of the calibration in
@@ -35,7 +39,7 @@ from pathlib import Path
 from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources
 from pfs.drp.qa.comparison.candidates import IN_FORCE, PREVIOUS, candidates
 
-__all__ = ["candidateCommand", "main"]
+__all__ = ["candidateCommand", "loadCandidate", "main"]
 
 #: A candidate's RUNs are told from the inputs after it by name: they are the collection or sit under it, as
 #: the RUNs of a pipetask output chain do.
@@ -49,7 +53,7 @@ def candidateCommand(args, label: str, collection: str) -> list[str]:
     """Return the ``pipetask`` command that measures one candidate.
 
     The candidate's collection goes first in the inputs so its ``fiberProfiles`` is the one resolved,
-    certified or not. ``anyFrameType`` lets the visit be of any type: it only anchors the quanta.
+    certified or not. The visit may be of any type: it only anchors the quanta.
     """
     inputs = ([collection] if collection else []) + list(args.inputs)
     data = f"instrument = 'PFS' AND visit IN ({', '.join(str(int(visit)) for visit in args.visit)})"
@@ -59,8 +63,36 @@ def candidateCommand(args, label: str, collection: str) -> list[str]:
     command = ["pipetask", "--long-log", "--log-level", "pfs=INFO", "run", "-j", str(args.jobs)]
     command += ["--register-dataset-types", "-b", args.butler, "-p", PIPELINE]
     command += ["-i", ",".join(inputs), "-o", f"{args.prefix}/{label}"]
-    command += ["-c", f"{LABEL}:anyFrameType=True", "-d", data]
+    command += ["-d", data]
     return command
+
+
+def loadCandidate(args, label: str) -> dict[str, int]:
+    """Load what was measured of one candidate into qadb, under its output collection.
+
+    Returns
+    -------
+    `dict` [`str`, `int`]
+        Rows written, by table.
+    """
+    from lsst.daf.butler import Butler
+
+    from pfs.drp.qa.qadb.loader import loadCollection
+    from pfs.utils.database.qadb import QaDB
+
+    collection = f"{args.prefix}/{label}"
+    qadb = QaDB(host=args.qadb_host, port=args.qadb_port, user=args.qadb_user, dbname=args.qadb_dbname)
+    print(f"loading {collection} into qadb at {args.qadb_host}:{args.qadb_port}", flush=True)
+    counts = loadCollection(
+        Butler(args.butler, writeable=False),
+        qadb,
+        collection,
+        visits=list(args.visit),
+        log=lambda line: print(line, flush=True),
+    )
+    for table, count in counts.items():
+        print(f"{table}: {count}", flush=True)
+    return counts
 
 
 def main(argv=None) -> int:
@@ -107,6 +139,11 @@ def main(argv=None) -> int:
     )
     parser.add_argument("-j", "--jobs", type=int, default=8)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--no-load", action="store_true", help="run: measure only, load nothing into qadb")
+    parser.add_argument("--qadb-host", default="pfsa-db", help="run: qadb host")
+    parser.add_argument("--qadb-port", type=int, default=5436, help="run: qadb port")
+    parser.add_argument("--qadb-user", default="pfs", help="run: qadb user; must be allowed to write")
+    parser.add_argument("--qadb-dbname", default="qadb", help="run: qadb database name")
     parser.add_argument("-o", "--output", default=None, help="report: the Markdown file")
     parser.add_argument(
         "--previous",
@@ -152,6 +189,9 @@ def main(argv=None) -> int:
             )
             if result.returncode:
                 failed.append(label)
+                continue
+            if not args.no_load:
+                loadCandidate(args, label)
         if failed:
             print(f"failed: {', '.join(failed)}", file=sys.stderr, flush=True)
             return 1

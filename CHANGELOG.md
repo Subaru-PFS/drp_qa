@@ -10,6 +10,59 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-02
+
+### Changed
+
+- **The `fiberProfiles` calibration is measured and judged when it is built, not on each quartz** (PIPE2D-2050)
+  — a run has one calibration, so every quartz measured the same thing and stored the same verdict.
+  `fiberProfilesQa` leaves `pipelines/drpQA.yaml` and the redo's measure pass, and measures on a visit of any
+  type (its `anyFrameType` option is gone). The checks `profileWingExcess`, `profileWidth` and
+  `profileWingFraction` leave `CHECKS` (14 again), the gate, the normal values and `drpQa.py values`/`judge`,
+  and the `difference` kind of check goes with them. Their limits are `registry.PROFILE_LIMITS`, applied by
+  `drpQa.py calib profiles report`: a detector whose median wing fraction rose by 0.008 from the calibration in
+  force, or its median width by 2 %, is named, and beyond 0.015 or 4 % the report says not to certify it as
+  built; both changes are between the detector's medians over the fibers the two calibrations measured. A
+  measured fiber that was already over 0.01 in the calibration in force and is now over 0.05, where it was
+  not, stops certification too (`fibersOverLimit` has a `worse` column for it), and the report no longer
+  calls the fibers already over the limit "no worse than what is in force". A fall is no longer named. `qa_gate` rows already stored with a profile verdict stay until their
+  images are judged again.
+- **`drpQa.py calib profiles run` loads what it measured into qadb** (PIPE2D-2050) — the candidate, the
+  calibration in force and a `--previous` collection, each under its output collection (`<prefix>/candidate`,
+  `<prefix>/inForce`, `<prefix>/previous`; `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname`;
+  `--no-load` measures only). `fiber_profiles_qa` and `fiber_profiles_qa_fiber` now hold calibrations as
+  measured at the build.
+
+### Added
+
+- **`fiberProfilesQa` stores drp_stella's statistics of each swath** (PIPE2D-2050) — a third table,
+  `fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics` (centroid, width, min, max, skew, r90, wingFrac,
+  variation) for every fiber and swath (`metrics.fiberProfiles.stellaStatistics`, `STELLA_STATISTICS`).
+  `drpQa.py load` stores it once per collection and calibration in `fiber_profiles_qa_swath` (from the first
+  image of the calibration that holds the table), and
+  `qadb.reader.readProfileSwaths` reads it back. Needs the `spt_qa_database` revision `444dffd1356e` (0.10.0).
+- **Figures of a calibration, for the dashboard's report** (PIPE2D-2050) —
+  `plotting.fiberProfiles.plotStatistics` (one detector: each statistic as a histogram and a map with one cell
+  per fiber and swath), `plotStatisticsMosaic` (one arm: its spectrographs side by side on one range per
+  statistic, `statisticRanges`) and `plotProfileShapes` (every fiber's profile overlaid with the worst named,
+  and a sample swath by swath, chosen by `comparison.calibProfiles.sampleFibers`).
+  `comparison.butlerQueries.findFiberProfiles` finds the calibration measured for each detector, in the RUN
+  the task recorded for it, so that it is the one measured whatever the collection resolves later. They redraw
+  what `examples/check_fiberProfiles.ipynb` drew: its maps were hexbins that averaged about six fibers into a
+  cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random ones.
+
+### Removed
+
+- **`examples/check_fiberProfiles.ipynb`** (PIPE2D-2050) — the QA dashboard's report on a calibration
+  (`/profiles`, pfs_qa_dashboard 0.22.0) draws its figures from qadb and the Butler: per detector the profile
+  shapes and each of drp_stella's eight statistics as a histogram and a map, and a mosaic per arm. PNG only; the
+  notebook's PDF copies and its header images have no counterpart.
+### Fixed
+
+- **`drpQa.py calib profiles report` names a calibration for what it is** (PIPE2D-2050) — its table of
+  collections called the calibration in force a candidate when it was measured alone, and a `--previous`
+  collection "in force". The command's three names now read `candidate`, `inForce (in force)` and
+  `previous (set against)`.
 ## [0.24.1] - 2026-12-02
 
 ### Fixed

@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from pfs.drp.qa.comparison import calibProfilesCli
-from pfs.drp.qa.comparison.butlerQueries import readProfileQa
+from pfs.drp.qa.comparison.butlerQueries import findFiberProfiles, readProfileQa
 from pfs.drp.qa.comparison.calibProfiles import (
     DETECTOR_COLUMNS,
     buildProfileReport,
@@ -16,9 +16,11 @@ from pfs.drp.qa.comparison.calibProfiles import (
     fibersOverLimit,
     negativeProfiles,
     overLimit,
+    sampleFibers,
     whatToDo,
 )
 from pfs.drp.qa.metrics.fiberProfiles import METRICS, PROFILE_MINIMUM_LIMIT, WING_EXCESS_LIMIT
+from pfs.drp.qa.metrics.registry import PROFILE_LIMITS
 
 
 def calibration(
@@ -153,28 +155,42 @@ def testWhatToDoSeparatesWhatWasAlreadyThere():
     )
 
 
-def testWhatToDoNamesAWholeDetectorThatMoved():
-    """Every fiber of a detector up by 0.015: no fiber stands out, so the detector is named."""
+def moved(wingFrac=0.0, fwhm=0.0):
+    """Return what to do for b4 with every fiber's wing fraction and width up by these from the one in force."""
     before = joined(calibration("b", 4, visit0=149068))
     fibers, metrics = calibration("b", 4)
-    fibers = fibers.assign(wingFrac=fibers["wingFrac"] + 0.015)
+    fibers = fibers.assign(wingFrac=fibers["wingFrac"] + wingFrac, fwhm=fibers["fwhm"] + fwhm)
+    shift = {"medWingFrac": wingFrac, "medProfileFwhm": fwhm}
     metrics = metrics.assign(
-        value=[
-            v + 0.015 if m == "medWingFrac" else v
-            for m, v in zip(metrics["metric"], metrics["value"], strict=True)
-        ]
+        value=[v + shift.get(m, 0.0) for m, v in zip(metrics["metric"], metrics["value"], strict=True)]
     )
-    items = whatToDo(
-        fibersOverLimit(fibers, before[0]), detectorTable(fibers, metrics, before[0]), [], "asis"
+    return whatToDo(fibersOverLimit(fibers, before[0]), detectorTable(fibers, metrics, before[0]), [], "asis")
+
+
+def testWhatToDoNamesAWholeDetectorThatMoved():
+    """Every fiber of a detector up together: no fiber stands out, so the detector is named, by the registry's limits."""
+    assert (PROFILE_LIMITS["wingFractionChange"].warn, PROFILE_LIMITS["wingFractionChange"].fail) == (
+        0.008,
+        0.015,
     )
-    assert items == [next(iter(items))] and items[0].startswith(
-        "**b4: the whole detector's median wing fraction changed by +0.015**"
+    assert (PROFILE_LIMITS["widthChange"].warn, PROFILE_LIMITS["widthChange"].fail) == (2.0, 4.0)
+    assert WING_EXCESS_LIMIT == PROFILE_LIMITS["wingExcess"].warn == 0.01
+    (item,) = moved(wingFrac=0.010)
+    assert item.startswith("**b4: the whole detector's median wing fraction rose by +0.010**")
+    (item,) = moved(wingFrac=0.020)
+    assert item.startswith(
+        "**Do not certify as built: b4: the whole detector's median wing fraction rose by +0.020**"
     )
-    # Negative control: a move of half the limit is not named.
-    small = fibers.assign(wingFrac=fibers["wingFrac"] - 0.010)
-    assert whatToDo(fibersOverLimit(small, before[0]), detectorTable(small, metrics, before[0]), [], "asis")[
-        0
-    ].startswith("Nothing")
+    # 3.04 px wider by 0.09 px is 3.0 %, by 0.15 px 4.9 %.
+    (item,) = moved(fwhm=0.09)
+    assert item.startswith("**b4: the detector's median profile width rose by 3.0 %**")
+    (item,) = moved(fwhm=0.15)
+    assert item.startswith(
+        "**Do not certify as built: b4: the detector's median profile width rose by 4.9 %**"
+    )
+    # Negative control: a rise under the limits is not named, and neither is a fall of any size.
+    assert moved(wingFrac=0.005, fwhm=0.03)[0].startswith("Nothing")
+    assert moved(wingFrac=-0.012, fwhm=-0.2)[0].startswith("Nothing")
 
 
 def testWhatToDoStopsAtMissingAndUnmeasuredProfiles():
@@ -319,7 +335,7 @@ def testCandidateCollectionGoesFirstInTheInputs():
     assert command[command.index("-i") + 1] == "u/me/profilesGen,PFS/defaults"
     assert command[command.index("-o") + 1] == "u/me/profiles/run31/new"
     assert command[command.index("-p") + 1].endswith("pipelines/fiberProfilesQa.yaml")
-    assert command[command.index("-c") + 1] == "fiberProfilesQa:anyFrameType=True"
+    assert "-c" not in command  # the task measures on a visit of any type: no configuration is passed
     assert command[command.index("-d") + 1] == "instrument = 'PFS' AND visit IN (156021)"
     # The inputs as they are: nothing is put before them.
     inForce = calibProfilesCli.candidateCommand(arguments(), "inForce", "")
@@ -468,3 +484,199 @@ def testReadProfileQaConcatenatesTheDetectorsOfAVisit():
     # Nothing stored: empty frames, for the command to say so.
     empty = SimpleNamespace(registry=SimpleNamespace(queryDatasets=lambda *a, **k: []), get=get)
     assert all(table.empty for table in readProfileQa(empty, "u/me/none"))
+
+
+class ProfilesButler:
+    """A Butler holding ``fiberProfilesQaMetrics`` of some detectors and a ``fiberProfiles`` in some RUNs.
+
+    ``measured`` is ``(visit, arm, spectrograph, calibRun)``: the RUN each table records, empty for a table
+    from before the task recorded it. ``held`` names the RUNs that hold a calibration; ``resolves`` is the
+    RUN the collection's inputs resolve by now.
+    """
+
+    def __init__(self, measured, held=("u/me/gen/1",), resolves="PFS/calib/later/1"):
+        self.measured = measured
+        self.held = set(held)
+        self.resolves = resolves
+        self.asked = []
+
+    def query_datasets(self, datasetType, collections=None, bind=None, **kwargs):
+        if datasetType == "fiberProfilesQaMetrics":
+            return [
+                SimpleNamespace(
+                    dataId={"visit": visit, "arm": arm, "spectrograph": spectrograph}, calibRun=run
+                )
+                for visit, arm, spectrograph, run in self.measured
+                if visit in bind["visits"]
+            ]
+        assert datasetType == "fiberProfiles"
+        (run,) = collections
+        self.asked.append(("run", run, bind["armName"], bind["spectrographId"]))
+        return [SimpleNamespace(run=run, arm=bind["armName"])] if run in self.held else []
+
+    def get(self, ref):
+        return pd.DataFrame({"metric": ["nProfiles", "nReplaced"], "calibRun": ref.calibRun})
+
+    def query_dimension_records(self, element, where=None, bind=None, explain=True):
+        return [SimpleNamespace(timespan=bind["visitId"])]
+
+    def find_dataset(self, datasetType, dataId, collections=None, timespan=None):
+        self.asked.append(("timespan", tuple(collections), dataId["arm"], dataId["spectrograph"], timespan))
+        return SimpleNamespace(run=self.resolves, arm=dataId["arm"])
+
+
+def testTheCalibrationFoundIsTheOneInTheRunTheTaskRecorded():
+    measured = [
+        (156021, "r", 4, "u/me/gen/1"),
+        (156021, "b", 1, "u/me/gen/1"),
+        (155123, "m", 4, "u/me/gen/1"),
+        (155123, "b", 1, "u/me/gen/1"),
+    ]
+    butler = ProfilesButler(measured)
+    found = findFiberProfiles(butler, "u/me/profiles/candidate", [156021, 155123])
+    # By arm (b, r, n, m) and spectrograph; b1 was measured on both visits and is taken from the first named.
+    assert [(row["arm"], row["spectrograph"], row["visit"]) for row in found] == [
+        ("b", 1, 156021),
+        ("r", 4, 156021),
+        ("m", 4, 155123),
+    ]
+    # Each comes from the RUN its table records, not from what the collection resolves by now.
+    assert {row["calibRun"] for row in found} == {"u/me/gen/1"} == {row["ref"].run for row in found}
+    assert butler.asked == [
+        ("run", "u/me/gen/1", "b", 1),
+        ("run", "u/me/gen/1", "r", 4),
+        ("run", "u/me/gen/1", "m", 4),
+    ]
+    # Negative control: the inputs resolve another calibration by now, and it is not the one returned.
+    assert butler.resolves not in {row["calibRun"] for row in found}
+    # The visits' order is the preference: named the other way round, b1 is taken from the other visit.
+    swapped = findFiberProfiles(ProfilesButler(measured), "u/me/profiles/candidate", [155123, 156021])
+    assert (swapped[0]["arm"], swapped[0]["visit"]) == ("b", 155123)
+    assert findFiberProfiles(ProfilesButler([]), "u/me/profiles/candidate", [156021]) == []
+
+
+def testARecordedRunThatNoLongerHoldsTheCalibrationIsNotResolvedAnew():
+    measured = [(156021, "r", 4, "u/me/gone/1"), (156021, "b", 1, "u/me/gen/1")]
+    butler = ProfilesButler(measured)
+    found = findFiberProfiles(butler, "u/me/profiles/candidate", [156021])
+    assert [(row["arm"], row["calibRun"]) for row in found] == [("b", "u/me/gen/1")]
+    assert not [asked for asked in butler.asked if asked[0] == "timespan"]
+
+
+def testATableThatRecordsNoRunIsResolvedThroughTheCollection():
+    butler = ProfilesButler([(156021, "r", 4, "")])
+    (row,) = findFiberProfiles(butler, "u/me/profiles/candidate", [156021])
+    # At the time of the visit, as the task's input was.
+    assert butler.asked == [("timespan", ("u/me/profiles/candidate",), "r", 4, 156021)]
+    assert row["calibRun"] == butler.resolves
+
+
+def testSampleTakesTheFlaggedFirstAndSpreadsTheRestAlongTheSlit():
+    fiberId = range(1, 601)
+    sample = sampleFibers(fiberId, flagged=[300, 17, 9999], count=25)
+    assert len(sample) == 25 and sample == sorted(sample)
+    assert {300, 17} <= set(sample) and 9999 not in sample
+    # The rest reach both ends of the slit.
+    assert sample[0] == 1 and sample[-1] == 600
+    # At most half are flagged ones, the worst first.
+    many = sampleFibers(fiberId, flagged=range(100, 140), count=25)
+    assert len(many) == 25 and sum(100 <= each < 140 for each in many) >= 12
+    assert set(range(100, 112)) <= set(many)
+    # A detector with few fibers gives them all, once.
+    assert sampleFibers([5, 3, 4], flagged=[4], count=25) == [3, 4, 5]
+    # Negative control: without flagged fibers the one at 300 is not sought out.
+    assert 300 not in sampleFibers(fiberId, count=25)
+
+
+def testRunLoadsEachCalibrationItMeasured(tmp_path, monkeypatch, capsys):
+    """The candidate and the calibration in force are loaded into qadb, each under its own output collection."""
+    exits = {"candidate": 0, "inForce": 0}
+    loaded = []
+
+    def pipetask(command, **kwargs):
+        label = command[command.index("-o") + 1].rsplit("/", 1)[-1]
+        return SimpleNamespace(returncode=exits[label])
+
+    monkeypatch.setattr(calibProfilesCli.subprocess, "run", pipetask)
+    monkeypatch.setattr(calibProfilesCli, "loadCandidate", lambda args, label: loaded.append(label))
+    argv = ["run", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen"]
+    argv += ["--work-dir", str(tmp_path)]
+    assert calibProfilesCli.main(argv) == 0
+    assert sorted(loaded) == ["candidate", "inForce"]
+    # --no-load measures only.
+    loaded.clear()
+    assert calibProfilesCli.main([*argv, "--no-load"]) == 0 and loaded == []
+    # Negative control: a calibration whose measurement failed is not loaded.
+    exits["candidate"] = 1
+    assert calibProfilesCli.main(argv) == 1 and loaded == ["inForce"]
+    capsys.readouterr()
+
+
+def testTheReportSaysWhatEachOfTheCommandsCalibrationsIs():
+    """Measured under the command's fixed names, a calibration is named for what it is, not for its place."""
+    shown = {
+        "inForce": "the inputs as they are: `PFS/defaults`",
+        "candidate": "`u/me/gen`",
+        "previous": "`u/me/before`",
+    }
+    # The calibration in force measured alone is not a candidate.
+    alone = buildProfileReport({"inForce": ASIS}, shown, "t")
+    assert "| inForce (in force) | the inputs as they are: `PFS/defaults` |" in alone
+    both = buildProfileReport({"inForce": ASIS, "candidate": NEW}, shown, "t", previous="inForce")
+    assert "| inForce (in force) |" in both and "| candidate | `u/me/gen` |" in both
+    # A collection named to set the candidate against is not in force.
+    named = buildProfileReport({"previous": ASIS, "candidate": NEW}, shown, "t", previous="previous")
+    assert "| previous (set against) | `u/me/before` |" in named and "(in force)" not in named
+    # Negative control: any other label keeps its place's name.
+    other = buildProfileReport(
+        {"asis": ASIS, "new": NEW}, {"asis": "`a`", "new": "`b`"}, "t", previous="asis"
+    )
+    assert "| asis (in force) |" in other and "| new (candidate) |" in other
+
+
+def testAFiberAlreadyOverTheLimitThatIsNowBeyondTheFailLimitStopsCertification():
+    """0.02 in force and 0.20 now: over the limit in both, so not new, and it is not what was in force."""
+    assert PROFILE_LIMITS["wingExcess"].fail == 0.05
+    before = joined(calibration("r", 4, {9: 0.02, 12: 0.03, 15: 0.07}, visit0=149068))
+    after = joined(calibration("r", 4, {9: 0.20, 12: 0.03, 15: 0.08}))
+    byFiber = fibersOverLimit(after[0], before[0]).set_index("fiberId")
+    assert byFiber["new"].tolist() == [False, False, False]
+    # Fiber 9 went beyond the FAIL limit; 15 was already beyond it; 12 stayed under it.
+    assert byFiber["worse"].to_dict() == {9: True, 12: False, 15: False}
+    items = whatToDo(byFiber.reset_index(), detectorTable(*after, before[0]), [], "asis")
+    assert items[0].startswith(
+        "**Do not certify as built: 1 measured fiber already over the limit in asis is now over 0.05"
+    )
+    assert "4: 9." in items[0]
+    assert (
+        items[1].startswith("2 measured fibers are over the limit as already in asis")
+        and "4: 12, 15." in items[1]
+    )
+    # Negative control: with the fiber as it was in force, nothing stops certification.
+    same = whatToDo(fibersOverLimit(before[0], before[0]), detectorTable(*before, before[0]), [], "asis")
+    assert not any(item.startswith("**Do not certify") for item in same)
+    report = buildProfileReport(
+        {"asis": before, "new": after}, {"asis": "`a`", "new": "`b`"}, "t", previous="asis"
+    )
+    assert "| 9 | 0.200 |  | worse |" in report
+
+
+def testTheWidthChangeIsBetweenTheMediansOfTheSameFibers():
+    """Fibers that move apart leave the median where it was: no rise, whatever the median of their changes."""
+    before, _ = calibration("b", 4, visit0=149068, count=3)
+    after, metrics = calibration("b", 4, count=3)
+    before = before.assign(fwhm=[3.0, 3.2, 3.4])
+    after = after.assign(fwhm=[3.125, 3.2, 3.525])
+    metrics = metrics.assign(
+        value=[
+            3.2 if m == "medProfileFwhm" else v
+            for m, v in zip(metrics["metric"], metrics["value"], strict=True)
+        ]
+    )
+    (row,) = detectorTable(after, metrics, before).itertuples()
+    assert row.fwhmChange == pytest.approx(0.0) and row.fwhmPrevious == pytest.approx(3.2)
+    assert whatToDo(fibersOverLimit(after, before), detectorTable(after, metrics, before), [], "asis")[
+        0
+    ].startswith("Nothing")
+    # Negative control: the median of the fibers' own changes is 0.125 px, 4 % of what that would leave.
+    assert np.median(after["fwhm"].to_numpy() - before["fwhm"].to_numpy()) == pytest.approx(0.125)

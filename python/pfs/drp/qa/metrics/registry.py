@@ -3,18 +3,16 @@
 A `MetricSpec` says what a measured number is: its units, direction, the
 reference it is measured against and how to phrase it. A `Check` is a rule
 that turns numbers into a verdict: the frames it applies to, a WARN and a FAIL
-limit, and whether the limits are fixed, a percentage from the camera's normal
-value, or a difference from it. `CHECKS` holds every rule there is, 17 of them; nothing else in
+limit, and whether the limits are fixed or a percentage from the camera's
+normal value. `CHECKS` holds every rule there is, 14 of them; nothing else in
 the package holds a limit. `pfs.drp.qa.metrics.gate` reads them to judge and
 `pfs.drp.qa.metrics.normalValues` to make the normal values, so the two cannot
 disagree on what a check covers.
 
 A fixed check needs only the number measured. A relative check compares it
 with the camera's normal value for that frame type and lamp or species
-(`Check.by`), in per cent, and gives no verdict without one. A difference check
-compares it with the normal value too, in the metric's own units: for a number
-that sits near zero on some cameras, where a percentage means nothing. A value
-at a limit has crossed it.
+(`Check.by`), and gives no verdict without one. A value at a limit has crossed
+it.
 
 `EXCLUSIONS` names what is measured and stored but not judged, with the reason.
 
@@ -41,7 +39,6 @@ __all__ = [
     "BIAS",
     "CHECKS",
     "DARK",
-    "DIFFERENCE",
     "DITHERED",
     "DOME_FLAT",
     "DOT_ROACH",
@@ -57,6 +54,7 @@ __all__ = [
     "MIN_NORMAL_FRAMES",
     "M_ARM_OFFSETS",
     "NOT_JUDGED",
+    "PROFILE_LIMITS",
     "QUARTZ",
     "RELATIVE",
     "SCIENCE",
@@ -66,6 +64,7 @@ __all__ = [
     "UNJUDGED_SPECIES",
     "WINDOWED",
     "Check",
+    "Limit",
     "MetricSpec",
     "addSpecies",
     "checkFor",
@@ -194,9 +193,8 @@ _LAMPS = {
     "qth": "Quartz",
 }
 
-#: Kinds of `Check`: limits in the metric's own units, in per cent from the normal value, or in the metric's
-#: units from the normal value.
-FIXED, RELATIVE, DIFFERENCE = "fixed", "relative", "difference"
+#: Kinds of `Check`: limits in the metric's own units, or in per cent from the normal value.
+FIXED, RELATIVE = "fixed", "relative"
 
 #: A normal value made from fewer exposures than this judges nothing, however many detectors each gave.
 MIN_NORMAL_FRAMES = 3
@@ -498,15 +496,15 @@ class Check:
     frames : `tuple` [`str`]
         The `FRAME_TYPES` it applies to.
     warn, fail : `float`
-        The limits: in the metric's units for a `FIXED` check; from the
-        normal value, in the metric's bad direction, in per cent for a
-        `RELATIVE` one and in the metric's units for a `DIFFERENCE` one.
+        The limits: in the metric's units for a `FIXED` check, in per cent
+        from the normal value, in the metric's bad direction, for a
+        `RELATIVE` one.
     kind : `str`
-        `FIXED`, `RELATIVE` or `DIFFERENCE`.
+        `FIXED` or `RELATIVE`.
     arms : `tuple` [`str`]
         The arms it applies to; every arm when empty.
     by : `tuple` [`str`]
-        `RELATIVE` and `DIFFERENCE` only: what a normal value is kept per, besides the frame
+        `RELATIVE` only: what a normal value is kept per, besides the frame
         type. ``camera`` or ``arm``, then ``lamp`` (the lamp of the sequence)
         or ``species`` (the line species), or neither.
     """
@@ -527,15 +525,13 @@ class Check:
         Parameters
         ----------
         normal : `float`, optional
-            The normal value, for a `RELATIVE` or `DIFFERENCE` check.
+            The normal value, for a `RELATIVE` check.
         higherIsWorse : `bool`, optional
-            The metric's direction, for a `RELATIVE` or `DIFFERENCE` check.
+            The metric's direction, for a `RELATIVE` check.
         """
         if self.kind == FIXED:
             return self.warn, self.fail
         sign = 1.0 if higherIsWorse else -1.0
-        if self.kind == DIFFERENCE:
-            return normal + sign * self.warn, normal + sign * self.fail
         return normal * (1 + sign * self.warn / 100), normal * (1 + sign * self.fail / 100)
 
 
@@ -561,10 +557,6 @@ _LINE_FLUX = (
 )
 _NORMAL = (
     " Judged against the camera's normal value for the frame type: cameras differ by more than the tolerance."
-)
-_PROFILES = (
-    "The fiberProfiles calibration the image is reduced with, measured by itself: every exposure of the run is "
-    "extracted with its profiles, so the number is the calibration's, the same on every quartz that uses it."
 )
 _SLIT = (
     "The visit's own slit offsets against the calibration's. Normal reduction leaves them untouched "
@@ -734,42 +726,14 @@ METRIC_SPECS = {
             unitSuffix=" px",
         ),
         MetricSpec("nSlitOffsetChanged", units="fibers", reference=_SLIT, valueFormat=".0f"),
-        # The fiberProfiles calibration in force (pfs.drp.qa.metrics.fiberProfiles), per detector.
-        MetricSpec(
-            "maxWingExcess",
-            units="of the profile's light",
-            reference=_PROFILES
-            + " Each measured profile's wing fraction is set against the median of the measured fibers beside it "
-            "on the slit; this is the largest.",
-            label="fiber-profile wing excess",
-            valueFormat=".3f",
-        ),
-        MetricSpec(
-            "medProfileFwhm",
-            units="pixels",
-            reference=_PROFILES + " The median width at half maximum of the measured profiles." + _NORMAL,
-            label="fiber-profile width",
-            valueFormat=".3f",
-            unitSuffix=" px",
-        ),
-        MetricSpec(
-            "medWingFrac",
-            units="of the profile's light",
-            reference=_PROFILES
-            + " The median, over the measured profiles, of the light 4 px or more from the center."
-            + _NORMAL,
-            label="fiber-profile wing fraction",
-            valueFormat=".4f",
-        ),
     )
 }
 
 _SKY = (SCIENCE, ALLSKY)
 _LAMP = (ARC, QUARTZ)
 _ALL_LAMP = (ARC, QUARTZ, IIS_ARC, IIS_QUARTZ)
-_ANY_QUARTZ = (QUARTZ, IIS_QUARTZ)
 
-#: Every rule, by name: the 17 pairs of limits. `pfs.drp.qa.metrics.gate` says which rows of which table each
+#: Every rule, by name: the 14 pairs of limits. `pfs.drp.qa.metrics.gate` says which rows of which table each
 #: reads.
 CHECKS = {
     check.name: check
@@ -828,19 +792,6 @@ CHECKS = {
             warn=0.02,
             fail=0.10,
         ),
-        # The fiberProfiles calibration in force, judged on each quartz however it is lit: the measured profile
-        # with the most wing light above its slit neighbors. WARN is the limit the calibration report lists a
-        # fiber by: 8 to 10 of the 16 detectors of every calibration from Run24 to Run31 read over it. FAIL:
-        # 7 detectors of the Run31 calibration read over it (0.056 to 0.27) and 6 of Run24's; none of Run30's
-        # (0.047 at most); and one each of Run25's, Run28's and Run29's (0.060, 0.110 and 0.053, one fiber each).
-        Check(
-            "profileWingExcess",
-            "wing light of the fiber profiles in use",
-            ("maxWingExcess",),
-            _ANY_QUARTZ,
-            warn=0.01,
-            fail=0.05,
-        ),
         # Twilights: each exposure against the sequence's others.
         Check(
             "twilightLevel",
@@ -879,36 +830,6 @@ CHECKS = {
             fail=5.0,
             kind=RELATIVE,
             by=("camera", "lamp"),
-        ),
-        # The calibration's median profile width: a camera's moved by 1.3 % at most between the Run25 to Run31
-        # calibrations; Run24's was up to 5 % wider than Run25's (m1). Judged on the full-slit quartz, whose
-        # normal values these are: the number is the calibration's, the same on a quartz lit through the
-        # engineering fibers. A run's own quartzes give its normal value, so within the run every quartz equals
-        # it; a step from the run before shows when the run's values are made (drpQa.py values) and, until they
-        # are accepted, on its quartzes.
-        Check(
-            "profileWidth",
-            "width of the fiber profiles in use",
-            ("medProfileFwhm",),
-            (QUARTZ,),
-            warn=2.0,
-            fail=4.0,
-            kind=RELATIVE,
-            by=("camera",),
-        ),
-        # The calibration's median wing fraction, in its own units from the camera's normal value: the n arm's
-        # sits near zero, so a percentage means nothing there. Between the Run24 to Run31 calibrations a
-        # camera's rose by 0.005 at most from one to the next, but b4's, by 0.017 to 0.020 in three of five.
-        # On the full-slit quartz, and against the run before, as the width.
-        Check(
-            "profileWingFraction",
-            "wing fraction of the fiber profiles in use",
-            ("medWingFrac",),
-            (QUARTZ,),
-            warn=0.008,
-            fail=0.015,
-            kind=DIFFERENCE,
-            by=("camera",),
         ),
         Check(
             "scatterX",
@@ -953,7 +874,49 @@ CHECKS = {
     )
 }
 
+
 #: What is measured and stored but not judged, and why.
+@dataclass(frozen=True)
+class Limit:
+    """A WARN and a FAIL limit that no per-image check applies.
+
+    Parameters
+    ----------
+    warn, fail : `float`
+        The limits.
+    what : `str`
+        What is compared with them.
+    """
+
+    warn: float
+    fail: float
+    what: str
+
+
+#: The limits on a ``fiberProfiles`` calibration, applied where a candidate is checked before it is certified
+#: (``drpQa.py calib profiles`` and the dashboard's report), not by the gate: a calibration is built once a
+#: run, and a quartz reduced with it would only repeat its verdict. Set on the Run24 to Run31 calibrations.
+#:
+#: ``wingExcess``: 8 to 10 of the 16 detectors of every calibration have a measured profile over the WARN. Over
+#: the FAIL read 7 detectors of Run31's (0.056 to 0.27) and 6 of Run24's; none of Run30's (0.047 at most); and
+#: one each of Run25's, Run28's and Run29's (0.060, 0.110 and 0.053, one fiber each).
+#: ``widthChange``: a camera's median width moved by 1.3 % at most between the Run25 to Run31 calibrations;
+#: Run24's was up to 5 % wider than Run25's (m1).
+#: ``wingFractionChange``: in the fraction's own units, as the n arm's sits near zero and a percentage means
+#: nothing there. A camera's rose by 0.005 at most from one calibration to the next, but b4's, by 0.017 to 0.020
+#: in three of five.
+PROFILE_LIMITS = {
+    "wingExcess": Limit(
+        0.01, 0.05, "a measured profile's wing fraction above the median of the measured fibers beside it"
+    ),
+    "widthChange": Limit(
+        2.0, 4.0, "the rise of a detector's median profile width from the calibration in force, in per cent"
+    ),
+    "wingFractionChange": Limit(
+        0.008, 0.015, "the rise of a detector's median wing fraction from the calibration in force"
+    ),
+}
+
 EXCLUSIONS = (
     (
         "Width and line or trace scatter on science and all-sky frames",
@@ -982,7 +945,7 @@ EXCLUSIONS = (
         "No normal values are kept for them. Their width and lines per lit fiber are judged, against their own.",
     ),
     (
-        "A relative or difference check whose normal value rests on fewer than "
+        "A relative check whose normal value rests on fewer than "
         f"{MIN_NORMAL_FRAMES} exposures, or that has none",
         "A median of one or two exposures is not a normal value, however many detectors each gave.",
     ),
@@ -995,17 +958,10 @@ EXCLUSIONS = (
         "Stored for cross-visit comparison; no limit has been set.",
     ),
     (
-        "The other statistics of the fiberProfiles calibration (fiberProfilesQa): its median swath-to-swath "
-        "variation, its counts of profiles, copies, placeholders and missing or unmeasured profiles, the wing "
-        "light of the copies, and the largest width difference and lowest value of a profile",
-        "Stored for the dashboard and for comparison across runs; no check reads them. A copy's wing light is its "
-        "donors', which the check on the measured profiles judges. drpQa.py calib profiles lists the fibers for the "
-        "person certifying a calibration, by the wing-excess WARN and metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT.",
-    ),
-    (
-        "The width and wing fraction of the fiber profiles on a quartz lit through the engineering fibers",
-        "They are the calibration's, not the frame's: judged on the full-slit quartzes, whose normal values they are "
-        "compared with. The wing-excess check needs no normal value and applies to both.",
+        "The statistics of the fiberProfiles calibration (fiberProfilesQa)",
+        "A calibration is built once a run, so it is measured and judged once, before it is certified (drpQa.py "
+        "calib profiles, by PROFILE_LIMITS), and loaded into qadb for the dashboard's report on it. No image is "
+        "judged on it: every exposure of the run would repeat the calibration's verdict.",
     ),
     (
         "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",
