@@ -34,6 +34,11 @@ made, and earlier sections to the weekly tag alone.
   whose last set is at its end. They are now valid from the run's first visit. The value each is printed beside
   is still the previous pipeline's just after the calibration frames (`makeValues` reads a `baseline` there,
   whatever `validFrom` is). Science frames are judged by fixed limits and were not affected.
+- **`drpQa.py redo`: the slit offsets recorded for a run are that run's** (PIPE2D-2019) — they were read from
+  the first `detectorMap_calib` found through the redo collection, whose inputs hold every run's calibrations:
+  a redo of Run30 recorded a Run18 calibration's outliers under `run30`. They are now read from the calibration
+  in force for the run's last measured visit (`butlerQueries.readSlitOffsets(..., visit=)`), and the log names
+  it. `drpQa.py calib validate` reads candidates' own collections and is unchanged.
 - **`drpQa.py redo`: the plan's table counts each row's own images** (PIPE2D-2019) — gated and unvalidated
   visits of one sequence type and cadence each showed the images of both. The total under the table was right.
 

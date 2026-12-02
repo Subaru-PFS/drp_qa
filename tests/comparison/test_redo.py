@@ -212,6 +212,28 @@ def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
     assert call["validFrom"] != 13
 
 
+def testSlitOffsetsAreReadForTheRunsLastMeasuredVisit(monkeypatch, capsys):
+    from pfs.drp.qa.comparison import butlerQueries, redo
+
+    butlerModule = ModuleType("lsst.daf.butler")
+    butlerModule.Butler = lambda repo, writeable=False: "BUTLER"
+    for name, module in (("lsst", ModuleType("lsst")), ("lsst.daf", ModuleType("lsst.daf"))):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(sys.modules, "lsst.daf.butler", butlerModule)
+    asked = []
+
+    def readSlitOffsets(butler, collection, instrument="PFS", visit=None):
+        asked.append((butler, collection, visit))
+        return pd.DataFrame(columns=["arm", "spectrograph", "fiberId", "spatial", "spectral", "group"])
+
+    monkeypatch.setattr(butlerQueries, "readSlitOffsets", readSlitOffsets)
+    period = SimpleNamespace(run="run1")
+    redo._loadSlitOffsets(SimpleNamespace(butler="/repo"), "u/me/redo/run1/v1", period, "QADB", 12)
+    # The calibration in force for the visit given, not the first one the inputs hold.
+    assert asked == [("BUTLER", "u/me/redo/run1/v1", 12)]
+    assert "no detectorMap_calib in force for visit 12" in capsys.readouterr().out
+
+
 def testBiasesAndDarksAreOptIn():
     from pfs.drp.qa.comparison.redo import _parser
 

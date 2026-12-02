@@ -423,15 +423,17 @@ def _load(args, output: str, visits: pd.DataFrame, opdb, qadb, period: Period) -
     )
     for table, count in counts.items():
         say(f"{table}: {count}")
-    _loadSlitOffsets(args, output, period, qadb)
+    if judged:
+        _loadSlitOffsets(args, output, period, qadb, judged[-1])
 
 
-def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
+def _loadSlitOffsets(args, output: str, period: Period, qadb, visit: int) -> None:
     """Record the run's cross-arm slit-offset outliers in qadb's ``slit_offset_confirmed``.
 
-    Read per-fiber from the run's ``detectorMap_calib`` (through the reduction's chain), flagged
-    within each MTP ferrule and kept where confirmed in two or more arms. Keyed by the run, so a
-    reprocessing replaces its rows; the run-to-run trajectory is read back from the table.
+    Read per-fiber from the ``detectorMap_calib`` in force for ``visit``, the run's last measured one
+    (the reduction's chain holds every run's calibrations), flagged within each MTP ferrule and kept
+    where confirmed in two or more arms. Keyed by the run, so a reprocessing replaces its rows; the
+    run-to-run trajectory is read back from the table.
     """
     from lsst.daf.butler import Butler
 
@@ -440,9 +442,9 @@ def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
     from pfs.drp.qa.metrics.slitOffsets import crossArmConfirmed
     from pfs.drp.qa.qadb.writer import writeSlitOffsetConfirmed
 
-    offsets = readSlitOffsets(Butler(args.butler, writeable=False), output)
+    offsets = readSlitOffsets(Butler(args.butler, writeable=False), output, visit=visit)
     if offsets.empty:
-        say("\nno detectorMap_calib found through the collection; no slit-offset outliers recorded")
+        say(f"\nno detectorMap_calib in force for visit {visit}; no slit-offset outliers recorded")
         return
     confirmed = crossArmConfirmed(slitOffsetHealth(offsets))
     provenance = str(offsets["collection"].mode().iloc[0]) if "collection" in offsets else output
@@ -455,7 +457,10 @@ def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
             f"\nslit offsets: could not record for {period.run} (is slit_offset_confirmed migrated?): {error}"
         )
         return
-    say(f"\nslit offsets: {written} cross-arm outliers recorded for {period.run} (from {provenance})")
+    say(
+        f"\nslit offsets: {written} cross-arm outliers recorded for {period.run}"
+        f" (from {provenance}, in force for visit {visit})"
+    )
 
 
 def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
