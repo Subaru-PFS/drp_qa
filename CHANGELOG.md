@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-01
+
 ### Changed
 
 - **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
