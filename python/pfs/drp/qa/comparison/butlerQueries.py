@@ -7,6 +7,7 @@ as an argument and never imports one, so the package stays stack-free; read-only
 import re
 import uuid
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -550,8 +551,10 @@ def findFiberProfiles(
 ) -> list[dict]:
     """Return the ``fiberProfiles`` calibration ``fiberProfilesQa`` measured for each detector of a collection.
 
-    The detectors are those the collection holds ``fiberProfilesQaMetrics`` for on the visits. Each one's
-    calibration is resolved as the task's was: through the collection, at the time of the visit.
+    The detectors are those the collection holds ``fiberProfilesQaMetrics`` for on the visits. Each
+    one's calibration is the dataset in the RUN the task recorded (``calibRun``): a RUN holds one
+    calibration of a detector and never another, so this is the calibration that was measured,
+    whatever the collection's inputs resolve by now.
 
     Parameters
     ----------
@@ -560,42 +563,68 @@ def findFiberProfiles(
     collection : `str`
         The collection the task wrote into, with its inputs after it (a ``pipetask`` output chain).
     visits : sequence of `int`
-        The visits the task ran on, in order of preference: a detector measured on several is resolved for
-        the first of them.
+        The visits the task ran on, in order of preference: a detector measured on several is taken
+        from the first of them.
     instrument : `str`, optional
         Instrument name. Default is ``PFS``.
 
     Returns
     -------
     `list` [`dict`]
-        ``visit``, ``arm``, ``spectrograph`` and ``ref`` (the calibration's
+        ``visit``, ``arm``, ``spectrograph``, ``calibRun`` and ``ref`` (the calibration's
         `lsst.daf.butler.DatasetRef`, to ``butler.get``), one per detector, by arm (b, r, n, m) and
-        spectrograph. A detector whose calibration cannot be resolved is left out.
+        spectrograph. A detector whose recorded RUN no longer holds its calibration is left out,
+        not resolved anew. Only a table that records no RUN is resolved through the collection, at
+        the time of the visit, as the task's input was.
     """
     visits = [int(visit) for visit in visits]
-    measured = datasetDetectors(butler, "fiberProfilesQaMetrics", visits, [collection], instrument)
-    if measured.empty:
+    if not visits:
         return []
-    measured = measured.sort_values("visit", key=lambda column: column.map(visits.index), kind="stable")
-    measured = measured.drop_duplicates(["arm", "spectrograph"])
-    measured = measured.sort_values(
-        ["arm", "spectrograph"],
-        key=lambda column: column.map("brnm".find) if column.name == "arm" else column,
+    refs = butler.query_datasets(
+        "fiberProfilesQaMetrics",
+        collections=[collection],
+        where="instrument = instrumentName AND visit IN (visits)",
+        bind={"instrumentName": instrument, "visits": sorted(set(visits))},
+        find_first=True,
+        limit=None,
+        explain=False,
     )
+    # One table per detector: that of the first named visit that has it.
+    chosen: dict[tuple[str, int], Any] = {}
+    for ref in sorted(refs, key=lambda ref: visits.index(int(ref.dataId["visit"]))):
+        chosen.setdefault((str(ref.dataId["arm"]), int(ref.dataId["spectrograph"])), ref)
     timespans = {}
     found = []
-    for visit, arm, spectrograph in measured[list(DETECTOR_KEYS)].itertuples(index=False):
-        if visit not in timespans:
-            timespans[visit] = visitTimespan(butler, visit, instrument)
-        if timespans[visit] is None:
-            continue
-        dataId = {"instrument": instrument, "arm": str(arm), "spectrograph": int(spectrograph)}
-        ref = butler.find_dataset(
-            "fiberProfiles", dataId, collections=[collection], timespan=timespans[visit]
-        )
-        if ref is not None:
+    for (arm, spectrograph), ref in sorted(
+        chosen.items(), key=lambda item: ("brnm".find(item[0][0]), item[0][1])
+    ):
+        visit = int(ref.dataId["visit"])
+        metrics = butler.get(ref)
+        recorded = [str(run) for run in metrics.get("calibRun", []) if str(run)]
+        if recorded:
+            calibration = findMaster(
+                butler, "fiberProfiles", arm, spectrograph, recorded[0], instrument=instrument
+            )
+        else:
+            if visit not in timespans:
+                timespans[visit] = visitTimespan(butler, visit, instrument)
+            dataId = {"instrument": instrument, "arm": arm, "spectrograph": spectrograph}
+            calibration = (
+                None
+                if timespans[visit] is None
+                else butler.find_dataset(
+                    "fiberProfiles", dataId, collections=[collection], timespan=timespans[visit]
+                )
+            )
+        if calibration is not None:
             found.append(
-                {"visit": int(visit), "arm": str(arm), "spectrograph": int(spectrograph), "ref": ref}
+                {
+                    "visit": visit,
+                    "arm": arm,
+                    "spectrograph": spectrograph,
+                    "calibRun": calibration.run,
+                    "ref": calibration,
+                }
             )
     return found
 

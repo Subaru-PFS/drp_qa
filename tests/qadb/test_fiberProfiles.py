@@ -283,6 +283,18 @@ class TestLoad:
         again = readGate(qadb, COLLECTION, 0, 10**9)
         assert again["qaStatus"].tolist() == withProfiles["qaStatus"].tolist()
 
+    def testTheSwathsComeFromTheFirstImageThatHoldsThem(self, StubButler, tables, qadb):
+        """A collection whose first visit was measured before the task stored the swaths, and a later one after."""
+        swaths = tables[PROFILE_SWATHS]
+        tables[PROFILE_SWATHS] = swaths[swaths["visit"] == 133040]
+        counts = load(StubButler(tables, datasets=PACKAGES), qadb)
+        assert counts[PROFILE_SWATH_TABLE] == qadb.count(PROFILE_SWATH_TABLE) == 30
+        stored = qadb.query_dataframe(f"SELECT DISTINCT pfs_visit_id FROM {PROFILE_SWATH_TABLE}")
+        assert set(stored["pfs_visit_id"]) == {133040}
+        # Negative control: the fibers, which the first visit holds, are still read from it.
+        fibers = qadb.query_dataframe(f"SELECT DISTINCT pfs_visit_id FROM {PROFILE_FIBER_TABLE}")
+        assert set(fibers["pfs_visit_id"]) == {133025}
+
     def testWithoutThePerSwathTableTheRestStillLoads(self, StubButler, tables, qadb):
         """A collection measured before the task stored the swaths."""
         del tables[PROFILE_SWATHS]

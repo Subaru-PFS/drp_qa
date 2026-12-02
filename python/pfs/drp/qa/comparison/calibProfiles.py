@@ -57,6 +57,7 @@ DETECTOR_COLUMNS = (
     "medWingFrac",
     "wingFracChange",
     "fwhmChange",
+    "fwhmPrevious",
     "nOverMeasured",
     "nOverCopies",
 )
@@ -95,7 +96,10 @@ def overLimit(fibers: pd.DataFrame, limit: float = WING_EXCESS_LIMIT) -> pd.Data
 
 
 def fibersOverLimit(
-    fibers: pd.DataFrame, previous: pd.DataFrame | None = None, limit: float = WING_EXCESS_LIMIT
+    fibers: pd.DataFrame,
+    previous: pd.DataFrame | None = None,
+    limit: float = WING_EXCESS_LIMIT,
+    failLimit: float = PROFILE_LIMITS["wingExcess"].fail,
 ) -> pd.DataFrame:
     """Return the fibers over the limit in any arm, one row per fiber, an arm per column.
 
@@ -110,6 +114,8 @@ def fibersOverLimit(
         The same of the calibration in force.
     limit : `float`
         Wing excess above which a profile is over the limit.
+    failLimit : `float`
+        Wing excess beyond which a profile fails, whatever it read in the calibration in force.
 
     Returns
     -------
@@ -118,10 +124,13 @@ def fibersOverLimit(
         where the profile is over the limit, NaN where it is not), ``copy`` (the profile is a copy
         in an arm it is over the limit in), ``donors`` (the fibers it is the mean of) and, with
         ``previous``, ``new`` (it is over the limit in an arm in which the calibration in force is
-        not). Ordered by fiber.
+        not) and ``worse`` (it is over ``failLimit`` in an arm in which the calibration in force is
+        not, so a fiber already over the limit that went beyond the FAIL limit is told from one that
+        stayed as it was). Ordered by fiber.
     """
     arms = [arm for arm in _ARMS if not fibers.empty and arm in set(fibers["arm"].astype(str))]
-    columns = ["spectrograph", "fiberId", *arms, "copy", "donors", *(["new"] if previous is not None else [])]
+    columns = ["spectrograph", "fiberId", *arms, "copy", "donors"]
+    columns += ["new", "worse"] if previous is not None else []
     over = overLimit(fibers, limit)
     if over.empty:
         return pd.DataFrame(columns=columns)
@@ -137,6 +146,25 @@ def fibersOverLimit(
             key not in was for key in zip(over["arm"], over["spectrograph"], over["fiberId"], strict=True)
         ]
         wide["new"] = over.assign(isNew=isNew).groupby(keys)["isNew"].any()
+        # Over the FAIL limit where the calibration in force is not: worse, whether or not it was listed before.
+        failed = set(
+            zip(
+                *(
+                    previous.loc[previous["wingExcess"] > failLimit, name]
+                    for name in ("arm", "spectrograph", "fiberId")
+                ),
+                strict=True,
+            )
+        )
+        isWorse = [
+            excess > failLimit and key not in failed
+            for excess, key in zip(
+                over["wingExcess"],
+                zip(over["arm"], over["spectrograph"], over["fiberId"], strict=True),
+                strict=True,
+            )
+        ]
+        wide["worse"] = over.assign(isWorse=isWorse).groupby(keys)["isWorse"].any()
     return wide.reset_index().sort_values("fiberId").reset_index(drop=True)[columns]
 
 
@@ -188,10 +216,10 @@ def detectorTable(
     Returns
     -------
     `pandas.DataFrame`
-        `DETECTOR_COLUMNS`: the stored metrics; ``wingFracChange`` and ``fwhmChange``, the change of
-        the median over the fibers both calibrations measured, candidate minus previous (NaN
-        without ``previous``, or where it lacks the detector); and the measured profiles and the
-        copies over the limit.
+        `DETECTOR_COLUMNS`: the stored metrics; ``wingFracChange`` and ``fwhmChange``, the
+        candidate's median less the previous one's, each over the fibers both calibrations measured,
+        and ``fwhmPrevious``, that median width of the previous one (NaN without ``previous``, or
+        where it lacks the detector); and the measured profiles and the copies over the limit.
     """
     if metrics.empty:
         return pd.DataFrame(columns=list(DETECTOR_COLUMNS))
@@ -205,17 +233,17 @@ def detectorTable(
         wide[name] = wide["detector"].map(counts.get(isCopy, pd.Series(dtype=int))).fillna(0).astype(int)
     wide["wingFracChange"] = float("nan")
     wide["fwhmChange"] = float("nan")
+    wide["fwhmPrevious"] = float("nan")
     if previous is not None and not previous.empty:
         new, old = _withDetector(fibers), _withDetector(previous)
         both = new.merge(old, on=["detector", "fiberId"], suffixes=("", "Previous"))
         both = both[~both["replaced"].astype(bool) & ~both["replacedPrevious"].astype(bool)]
-        change = both.assign(
-            wingFracChange=both["wingFrac"] - both["wingFracPrevious"],
-            fwhmChange=both["fwhm"] - both["fwhmPrevious"],
-        )
-        medians = change.groupby("detector")[["wingFracChange", "fwhmChange"]].median()
-        wide["wingFracChange"] = wide["detector"].map(medians["wingFracChange"])
-        wide["fwhmChange"] = wide["detector"].map(medians["fwhmChange"])
+        # The change of the detector's median, each median over the fibers both measured: the limits are on
+        # that, and the median of the fibers' own changes is another number.
+        medians = both.groupby("detector")[["wingFrac", "wingFracPrevious", "fwhm", "fwhmPrevious"]].median()
+        wide["wingFracChange"] = wide["detector"].map(medians["wingFrac"] - medians["wingFracPrevious"])
+        wide["fwhmChange"] = wide["detector"].map(medians["fwhm"] - medians["fwhmPrevious"])
+        wide["fwhmPrevious"] = wide["detector"].map(medians["fwhmPrevious"])
     for name in DETECTOR_COLUMNS:
         if name not in wide:
             wide[name] = float("nan")
@@ -362,11 +390,16 @@ def whatToDo(
         )
     isCopy = byFiber["copy"].astype(bool)
     measured, copies = byFiber[~isCopy], byFiber[isCopy]
+    fail = PROFILE_LIMITS["wingExcess"].fail
     if previous is not None and len(measured):
         isNew = measured["new"].astype(bool)
-        fresh, old = measured[isNew], measured[~isNew]
+        # A fiber already over the limit that is now beyond the FAIL limit, where it was not, is worse.
+        isWorse = (
+            measured["worse"].astype(bool) if "worse" in measured else pd.Series(False, index=measured.index)
+        )
+        fresh, worse, old = measured[isNew], measured[~isNew & isWorse], measured[~isNew & ~isWorse]
     else:
-        fresh, old = measured, measured.iloc[0:0]
+        fresh, worse, old = measured, measured.iloc[0:0], measured.iloc[0:0]
     if len(fresh):
         since = f" and not in {previous}" if previous is not None else ""
         items.append(
@@ -376,10 +409,16 @@ def whatToDo(
             "leave them out of the build so that each takes the mean of its neighbours. "
             f"{_bySpectrograph(fresh).capitalize()}."
         )
+    if len(worse):
+        items.append(
+            f"**Do not certify as built: {_count(len(worse), 'measured fiber', 'measured fibers')} already over "
+            f"the limit in {previous} {'is' if len(worse) == 1 else 'are'} now over {fail:g}, which "
+            f"{'it was' if len(worse) == 1 else 'they were'} not.** {_bySpectrograph(worse).capitalize()}."
+        )
     if len(old):
         items.append(
             f"{_count(len(old), 'measured fiber is', 'measured fibers are')} over the limit as already in "
-            f"{previous}: no worse than what is in force. {_bySpectrograph(old).capitalize()}."
+            f"{previous}, and none of them is newly over {fail:g}. {_bySpectrograph(old).capitalize()}."
         )
     if len(copies):
         items.append(
@@ -406,7 +445,7 @@ def whatToDo(
                 f"{row.wingFracChange:+.3f}** (to {row.medWingFrac:.3f}; limits {wings.warn:g} and {wings.fail:g}). "
                 "Every fiber moves together, so no fiber stands out against its neighbours for it."
             )
-        before = row.medProfileFwhm - row.fwhmChange
+        before = row.fwhmPrevious
         rise = 100.0 * row.fwhmChange / before if pd.notna(before) and before > 0 else float("nan")
         if pd.notna(rise) and rise >= width.warn:
             stop = "Do not certify as built: " if rise >= width.fail else ""
@@ -439,7 +478,7 @@ def _fiberLines(byFiber: pd.DataFrame, withNew: bool) -> list[str]:
             cells = [_number(getattr(row, arm), ".3f") for arm in arms]
             line = f"| {int(row.fiberId)} | " + " | ".join(cells) + f" | {row.donors if row.copy else ''} |"
             if withNew:
-                line += f" {'new' if row.new else ''} |"
+                line += f" {'new' if row.new else 'worse' if getattr(row, 'worse', False) else ''} |"
             lines.append(line)
     return lines
 
@@ -581,7 +620,7 @@ def buildProfileReport(
         if before is not None:
             out += [
                 "",
-                f"Change: the median over the fibers both calibrations measured, {label} minus {previous}.",
+                f"Change: the median of {label} less that of {previous}, each over the fibers both measured.",
             ]
         if sources:
             out += ["", "Calibration read from:", ""]

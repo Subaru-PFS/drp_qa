@@ -254,7 +254,7 @@ def calibrationFibers(
     """Read the per-fiber rows of each calibration among the images loaded, once per calibration.
 
     Every visit a calibration is measured on stores the same rows, so of the images of one load they
-    are read for the first of each detector's calibration and no other.
+    are read for the first of each detector's calibration that holds the table, and no other.
 
     Parameters
     ----------
@@ -282,16 +282,33 @@ def calibrationFibers(
     if profiles.empty:
         return pd.DataFrame(columns=[*keys, "run"])
     images = profiles[[*keys, "calibVisit0", "calibRun", "run"]].drop_duplicates(keys)
-    first = images.sort_values("visit", kind="stable").drop_duplicates(list(_CALIBRATION))
-    try:
-        fibers = readMetrics(butler, sorted(set(first["visit"])), table, collections=[collection], log=log)
-    except LookupError:
-        log(f"{table}: none in {collection} for the {len(first)} calibration(s) measured")
+    images = images.sort_values("visit", kind="stable")
+    nCalibrations = len(images.drop_duplicates(list(_CALIBRATION)))
+    parts = []
+    # The first image of each calibration, and when it holds no such table (an image measured before the task
+    # stored it), the next one of that calibration: until each has its rows or no image is left.
+    while len(images):
+        first = images.drop_duplicates(list(_CALIBRATION))
+        try:
+            read = readMetrics(butler, sorted(set(first["visit"])), table, collections=[collection], log=log)
+        except LookupError:
+            read = pd.DataFrame(columns=keys)
+        # The image says which calibration its rows are of: the first of each calibration, and no other image.
+        rows = read.drop(columns=["calibVisit0", "calibRun"], errors="ignore").merge(
+            first, on=keys, how="inner"
+        )
+        if len(rows):
+            parts.append(rows)
+        served = rows[list(_CALIBRATION)].drop_duplicates()
+        # Done with the calibrations that have their rows, and with the images just tried for the others.
+        images = images.merge(served.assign(_served=True), on=list(_CALIBRATION), how="left")
+        images = images[images["_served"].isna()].drop(columns="_served")
+        images = images.merge(first[keys].assign(_tried=True), on=keys, how="left")
+        images = images[images["_tried"].isna()].drop(columns="_tried")
+    if not parts:
+        log(f"{table}: none in {collection} for the {nCalibrations} calibration(s) measured")
         return pd.DataFrame(columns=[*keys, "run"])
-    # The image says which calibration its rows are of: the first of each calibration, and no other image.
-    return fibers.drop(columns=["calibVisit0", "calibRun"], errors="ignore").merge(
-        first, on=keys, how="inner"
-    )
+    return pd.concat(parts, ignore_index=True)
 
 
 def imageRuns(*tables: pd.DataFrame) -> pd.DataFrame:

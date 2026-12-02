@@ -22,7 +22,10 @@ made, and earlier sections to the weekly tag alone.
   and the `difference` kind of check goes with them. Their limits are `registry.PROFILE_LIMITS`, applied by
   `drpQa.py calib profiles report`: a detector whose median wing fraction rose by 0.008 from the calibration in
   force, or its median width by 2 %, is named, and beyond 0.015 or 4 % the report says not to certify it as
-  built. A fall is no longer named. `qa_gate` rows already stored with a profile verdict stay until their
+  built; both changes are between the detector's medians over the fibers the two calibrations measured. A
+  measured fiber that was already over 0.01 in the calibration in force and is now over 0.05, where it was
+  not, stops certification too (`fibersOverLimit` has a `worse` column for it), and the report no longer
+  calls the fibers already over the limit "no worse than what is in force". A fall is no longer named. `qa_gate` rows already stored with a profile verdict stay until their
   images are judged again.
 - **`drpQa.py calib profiles run` loads what it measured into qadb** (PIPE2D-2050) — the candidate, the
   calibration in force and a `--previous` collection, each under its output collection (`<prefix>/candidate`,
@@ -35,14 +38,16 @@ made, and earlier sections to the weekly tag alone.
 - **`fiberProfilesQa` stores drp_stella's statistics of each swath** (PIPE2D-2050) — a third table,
   `fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics` (centroid, width, min, max, skew, r90, wingFrac,
   variation) for every fiber and swath (`metrics.fiberProfiles.stellaStatistics`, `STELLA_STATISTICS`).
-  `drpQa.py load` stores it once per collection and calibration in `fiber_profiles_qa_swath`, and
+  `drpQa.py load` stores it once per collection and calibration in `fiber_profiles_qa_swath` (from the first
+  image of the calibration that holds the table), and
   `qadb.reader.readProfileSwaths` reads it back. Needs the `spt_qa_database` revision `444dffd1356e` (0.10.0).
 - **Figures of a calibration, for the dashboard's report** (PIPE2D-2050) —
   `plotting.fiberProfiles.plotStatistics` (one detector: each statistic as a histogram and a map with one cell
   per fiber and swath), `plotStatisticsMosaic` (one arm: its spectrographs side by side on one range per
   statistic, `statisticRanges`) and `plotProfileShapes` (every fiber's profile overlaid with the worst named,
   and a sample swath by swath, chosen by `comparison.calibProfiles.sampleFibers`).
-  `comparison.butlerQueries.findFiberProfiles` finds the calibration measured for each detector. They redraw
+  `comparison.butlerQueries.findFiberProfiles` finds the calibration measured for each detector, in the RUN
+  the task recorded for it, so that it is the one measured whatever the collection resolves later. They redraw
   what `examples/check_fiberProfiles.ipynb` drew: its maps were hexbins that averaged about six fibers into a
   cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random ones.
 
