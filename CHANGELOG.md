@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-02
+
 ### Added
 
 - **`drpQa.py redo --biases-darks`: biases and darks are reduced and measured too** (PIPE2D-2019) — off by
