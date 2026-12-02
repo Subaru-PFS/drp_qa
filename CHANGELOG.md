@@ -10,6 +10,15 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-02
+
+### Fixed
+
+- **`calibInputs.speciesTable` returns an empty table when no line of the set was measured** (PIPE2D-2053) — it
+  raised a `KeyError` when the line metrics it was given held no usable row for the set's visits, as when the
+  dashboard reads a whole collection from qadb and the set is not measured yet: the run report then dropped its
+  calibration-set section. `speciesOf` takes a lamp with no name (NaN) for unknown, as it did `None`.
+
 ## [0.24.0] - 2026-12-02
 
 ### Changed
