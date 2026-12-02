@@ -184,7 +184,7 @@ def lampOf(cmdStr: str | None, sequenceType: str | None = None) -> str | None:
     return "halogen" if sequenceType == "scienceTrace" else None
 
 
-def speciesOf(lamp: str | None) -> tuple[str, ...]:
+def speciesOf(lamp: object) -> tuple[str, ...]:
     """Return the species a lamp name from `lampOf` gives; empty if unknown, or no name (None, NaN)."""
     if not isinstance(lamp, str) or not lamp:
         return ()
