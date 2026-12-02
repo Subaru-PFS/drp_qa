@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-01
+
 ### Changed
 
 - **The `fiberProfiles` calibration is measured and judged when it is built, not on each quartz** (PIPE2D-2050)
@@ -33,15 +35,22 @@ made, and earlier sections to the weekly tag alone.
   `fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics` (centroid, width, min, max, skew, r90, wingFrac,
   variation) for every fiber and swath (`metrics.fiberProfiles.stellaStatistics`, `STELLA_STATISTICS`).
   `drpQa.py load` stores it once per collection and calibration in `fiber_profiles_qa_swath`, and
-  `qadb.reader.readProfileSwaths` reads it back. Needs the `spt_qa_database` revision that adds the table.
+  `qadb.reader.readProfileSwaths` reads it back. Needs the `spt_qa_database` revision `444dffd1356e` (0.10.0).
 - **Figures of a calibration, for the dashboard's report** (PIPE2D-2050) —
   `plotting.fiberProfiles.plotStatistics` (one detector: each statistic as a histogram and a map with one cell
   per fiber and swath), `plotStatisticsMosaic` (one arm: its spectrographs side by side on one range per
   statistic, `statisticRanges`) and `plotProfileShapes` (every fiber's profile overlaid with the worst named,
   and a sample swath by swath, chosen by `comparison.calibProfiles.sampleFibers`).
   `comparison.butlerQueries.findFiberProfiles` finds the calibration measured for each detector. They redraw
-  what `examples/check_fiberProfiles.ipynb` draws: its maps were hexbins that averaged about six fibers into a
+  what `examples/check_fiberProfiles.ipynb` drew: its maps were hexbins that averaged about six fibers into a
   cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random ones.
+
+### Removed
+
+- **`examples/check_fiberProfiles.ipynb`** (PIPE2D-2050) — the QA dashboard's report on a calibration
+  (`/profiles`, pfs_qa_dashboard 0.21.0) draws its figures from qadb and the Butler: per detector the profile
+  shapes and each of drp_stella's eight statistics as a histogram and a map, and a mosaic per arm. PNG only; the
+  notebook's PDF copies and its header images have no counterpart.
 
 ## [0.22.0] - 2026-12-01
 
