@@ -575,3 +575,25 @@ def testRunLoadsEachCalibrationItMeasured(tmp_path, monkeypatch, capsys):
     exits["candidate"] = 1
     assert calibProfilesCli.main(argv) == 1 and loaded == ["inForce"]
     capsys.readouterr()
+
+
+def testTheReportSaysWhatEachOfTheCommandsCalibrationsIs():
+    """Measured under the command's fixed names, a calibration is named for what it is, not for its place."""
+    shown = {
+        "inForce": "the inputs as they are: `PFS/defaults`",
+        "candidate": "`u/me/gen`",
+        "previous": "`u/me/before`",
+    }
+    # The calibration in force measured alone is not a candidate.
+    alone = buildProfileReport({"inForce": ASIS}, shown, "t")
+    assert "| inForce (in force) | the inputs as they are: `PFS/defaults` |" in alone
+    both = buildProfileReport({"inForce": ASIS, "candidate": NEW}, shown, "t", previous="inForce")
+    assert "| inForce (in force) |" in both and "| candidate | `u/me/gen` |" in both
+    # A collection named to set the candidate against is not in force.
+    named = buildProfileReport({"previous": ASIS, "candidate": NEW}, shown, "t", previous="previous")
+    assert "| previous (set against) | `u/me/before` |" in named and "(in force)" not in named
+    # Negative control: any other label keeps its place's name.
+    other = buildProfileReport(
+        {"asis": ASIS, "new": NEW}, {"asis": "`a`", "new": "`b`"}, "t", previous="asis"
+    )
+    assert "| asis (in force) |" in other and "| new (candidate) |" in other

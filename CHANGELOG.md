@@ -52,6 +52,13 @@ made, and earlier sections to the weekly tag alone.
   (`/profiles`, pfs_qa_dashboard 0.21.0) draws its figures from qadb and the Butler: per detector the profile
   shapes and each of drp_stella's eight statistics as a histogram and a map, and a mosaic per arm. PNG only; the
   notebook's PDF copies and its header images have no counterpart.
+### Fixed
+
+- **`drpQa.py calib profiles report` names a calibration for what it is** (PIPE2D-2050) — its table of
+  collections called the calibration in force a candidate when it was measured alone, and a `--previous`
+  collection "in force". The command's three names now read `candidate`, `inForce (in force)` and
+  `previous (set against)`.
+
 ## [0.24.0] - 2026-12-02
 
 ### Changed

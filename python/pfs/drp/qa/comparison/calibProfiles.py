@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 import pandas as pd
 
+from pfs.drp.qa.comparison.candidates import CANDIDATE, IN_FORCE, PREVIOUS
 from pfs.drp.qa.metrics.fiberProfiles import PROFILE_MINIMUM_LIMIT, WING_EXCESS_LIMIT
 from pfs.drp.qa.metrics.registry import PROFILE_LIMITS
 
@@ -38,6 +39,11 @@ __all__ = [
 
 #: Arms in the order they are shown.
 _ARMS = "brnm"
+
+#: What each of the command's fixed names is (`pfs.drp.qa.comparison.candidates`), whichever of them the
+#: others are set against: the calibration in force is that when it is measured alone, too, and a collection
+#: named with ``--previous`` is not in force.
+_ROLES = {CANDIDATE: "candidate", IN_FORCE: "in force", PREVIOUS: "set against"}
 
 #: Columns of `detectorTable`, in order.
 DETECTOR_COLUMNS = (
@@ -513,8 +519,11 @@ def buildProfileReport(
     out += ["| | collection |", "|---|---|"]
     for label in tables:
         shown = candidates.get(label, "")
-        role = "in force" if label == previous else "candidate"
-        out.append(f"| {label} ({role}) | {shown if '`' in shown else f'`{shown}`'} |")
+        # The command's own names say what a calibration is; any other label is the one the rest are set
+        # against, or a candidate.
+        role = _ROLES.get(label) or ("in force" if label == previous else "candidate")
+        named = label if role == label else f"{label} ({role})"
+        out.append(f"| {named} | {shown if '`' in shown else f'`{shown}`'} |")
     # A detector measured on several visits is reported once: the first rows of it.
     tables = {
         label: (
