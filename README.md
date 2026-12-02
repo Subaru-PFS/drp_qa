@@ -837,7 +837,8 @@ every frame against them (a shift beyond FAIL needs `--reason`; without `--accep
 relative checks stay `UNKNOWN`). The collection holds that run alone, so the values judge all of it, the
 calibration frames included; where values are carried from run to run (`drpQa.py values`) they start after the
 calibration frames instead.
-`--calib-visits FIRST LAST` names the calibration frames; the default is the run's set-cadence arcs and traces.
+`--calib-visits FIRST LAST` names the calibration frames, and can be repeated; the default is the run's
+calibration set, its first complete take of the recipe (see [Calibration inputs](#calibration-inputs)).
 The run report is the dashboard's: redo prints the `qaDashboard.py report --collection <redo collection> …`
 command (`pfs_qa_dashboard` reads qadb and renders a stand-alone page; see [Loading QA results into
 qadb](#loading-qa-results-into-qadb) and the dashboard's own README).
@@ -846,10 +847,22 @@ qadb](#loading-qa-results-into-qadb) and the dashboard's own README).
 
 `drpQa.py calib inputs` judges a run's calibration set exposure by exposure and detector by detector, for
 whoever builds `detectorMap_calib` and the fiber profiles from it: which visits to use per detector,
-which to leave out and why. It reads the set's arcs and traces (cadence `set`, or `--visits`) from the period's
-visit listing (the opdb, `--opdb-host`) and what was measured on them (`iqQaMetrics`, `dmLineResidualMetrics`)
-from a Butler collection (a redo's, `--collection`), and writes a Markdown report with its tables beside it as
-CSV. It is blind: no calibration built from the set is used.
+which to leave out and why. It finds the set in the period's visit listing (the opdb, `--opdb-host`), reads
+what was measured on it (`iqQaMetrics`, `dmLineResidualMetrics`) from a Butler collection (a redo's,
+`--collection`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
+built from the set is used.
+
+The set is the run's first complete take of the calibration recipe (`calibInputs.calibrationSet`). The recipe
+is ten traces and three exposures of each arc lamp, in two configurations: full slit (b, r and n cameras:
+Argon, Xenon, Krypton, HgCd, Neon) and b+m (the same without HgCd). A recipe exposure is a gated arc or trace
+on the home design, `cobraHome`, in one of those configurations: not an engineering-fiber `DetectorMap test`,
+not one behind the black dots or with one fiber group lit, not one arm alone. For each configuration the set
+is the recipe exposures of the first sequence group that holds every lamp of its recipe; an attempt given up
+part way is passed over. A set with fewer exposures than the recipe takes is still the set, and the report
+says how many it has; so does a run with no b+m set. Recipe exposures taken after the set (a lamp taken again,
+a second set) are no part of it and are listed in the report: name them, with the set, as visit ranges
+(`--visits FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
+other arc or trace there.
 
 ```bash
 python bin.src/drpQa.py redo run31 --cadence set                                # measure the set
@@ -888,11 +901,15 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 
 ### Validating a built calibration
 
-`drpQa.py calib validate` is the verdict after the build: it compares candidate calibrations on the same
-visits. `run` reduces the period's set-cadence and daily arcs and traces (or `--visits`) once per candidate —
-`reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — the candidate's collection first in
-the inputs so its `detectorMap_calib` is the one used (an empty collection means the inputs as they are, e.g. the
-certified calibration in `PFS/defaults`), into `<prefix>/<label>`. `report` lays the candidates'
+`drpQa.py calib validate` is the verdict after the build: it compares a candidate calibration with the one in
+force on the same visits. `run` reduces the run's calibration set (as `calib inputs` finds it) and the period's
+daily arcs and traces, or the arcs and traces in the `--visits FIRST LAST` ranges —
+`reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — twice: with the candidate's
+collection (`--candidate COLLECTION`) first in the inputs, so its `detectorMap_calib` is the one used, into
+`<prefix>/candidate`; and with the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
+`<prefix>/inForce`. The calibration in force is measured without being named; `--no-in-force` leaves it out,
+and without `--candidate` it is measured alone. The collections' names are fixed, so a prefix holds one
+candidate: validate another under a new `--prefix`. `report` lays the two'
 `dmLineResidualMetrics` side by side per detector: the offsets and RMS of every line against the calibration (the
 drift it leaves) and the reserved-line RMS against the visit's own map, medians over the set's images and over
 the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibValidate`,
@@ -900,9 +917,17 @@ the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibVal
 
 ```bash
 python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --detectors b1 r2 \
-    --candidate asis= --candidate pick=u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
+    --candidate u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
 python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 ```
+
+A visit the Butler holds a raw image of the detectors for, but no `pfsConfig`, is left out and named on the
+first line of output: `pipetask` refuses a candidate's whole pass over one such visit.
+
+`report` asks the candidate's reductions which `detectorMap_calib` they read (one `calexp` per detector, from
+its provenance) and says so, in its output and at the head of the report, when it is not one the candidate's
+collection holds: the collection named was not first in the inputs when `<prefix>/candidate` was reduced, or
+holds no calibration for that detector, and the comparison is then of another calibration.
 
 The set's own images read near zero against a calibration built from them, so the later nights are the fair
 comparison. A candidate built from the go/no-go pick is made with the certified build's own task configurations,
@@ -910,10 +935,10 @@ stack and inputs (read from its collection) and only the visit list changed.
 
 ### Checking fiber profiles before they are certified
 
-`drpQa.py calib profiles` measures candidate `fiberProfiles` calibrations before one is certified. `run`
-measures each candidate with `fiberProfilesQa`, the candidate's collection first in the inputs so its
-`fiberProfiles` is the one resolved (an empty collection means the inputs as they are: the calibration in
-force), into `<prefix>/<label>`. `--visit` names visits of the run the candidates are for, of any frame type:
+`drpQa.py calib profiles` measures a candidate `fiberProfiles` calibration before it is certified. `run`
+measures the candidate (`--candidate COLLECTION`) with `fiberProfilesQa`, its collection first in the inputs so
+its `fiberProfiles` is the one resolved, into `<prefix>/candidate`, and the calibration in force with the
+inputs as they are, into `<prefix>/inForce`. `--visit` names visits of the run the candidates are for, of any frame type:
 each gives the fiber configuration, the date the calibration in force is resolved at and the detectors it
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
@@ -931,21 +956,21 @@ light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candid
   where the build had nothing usable, such as a masked region of the detector, and is not a shape there.
 - **Detectors**: each detector's numbers, with the change from the calibration in force.
 
-A candidate is `LABEL=COLLECTION`. The label is a name of your choosing: it names the candidate in the report
-and its output collection, `<prefix>/<label>`. That collection is defined with the candidate's collection first, so
-a label stays with the collection it was first run with: measure a rebuilt candidate under a new label or a new
-`--prefix`. Give the collection the build's RUNs sit under, as `pipetask` names them; a RUN outside it counts as
-not the candidate's.
+The output collections' names are fixed, and each is defined with its calibration's collection first, so a
+prefix holds one candidate: measure a rebuilt candidate under a new `--prefix`. Give the collection the build's
+RUNs sit under, as `pipetask` names them; a RUN outside it counts as not the candidate's.
 
-With `--previous` the candidate is set against the calibration in force, which gets no section of its own.
-Give the calibration in force as `asis=`: it is then whatever is certified for each detector, whichever run built
-it. A named collection is a reference only for the detectors it holds.
+The calibration in force is measured without being named: it is whatever is certified for each detector,
+whichever run built it. The candidate is set against it, and it gets no section of its own. `--no-in-force`
+leaves it out. `--previous COLLECTION` measures that collection in place of the calibration in force, into
+`<prefix>/previous`, and sets the candidate against it; a named collection is a reference only for the
+detectors it holds.
 
 ```bash
 python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate asis= --candidate new=<the build's output collection>
+    --candidate <the build's output collection>
 python bin.src/drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \
-    --candidate asis= --candidate new=<the build's output collection> --previous asis -o profiles-run31.md
+    --candidate <the build's output collection> -o profiles-run31.md
 ```
 
 A fiber is over the limit when its wing fraction is more than 0.01 (`metrics.fiberProfiles.WING_EXCESS_LIMIT`)

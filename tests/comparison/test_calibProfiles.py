@@ -322,8 +322,8 @@ def testCandidateCollectionGoesFirstInTheInputs():
     assert command[command.index("-c") + 1] == "fiberProfilesQa:anyFrameType=True"
     assert command[command.index("-d") + 1] == "instrument = 'PFS' AND visit IN (156021)"
     # The inputs as they are: nothing is put before them.
-    asis = calibProfilesCli.candidateCommand(arguments(), "asis", "")
-    assert asis[asis.index("-i") + 1] == "PFS/defaults"
+    inForce = calibProfilesCli.candidateCommand(arguments(), "inForce", "")
+    assert inForce[inForce.index("-i") + 1] == "PFS/defaults"
     # Negative control: the candidate after the inputs would resolve the calibration in force instead.
     assert not command[command.index("-i") + 1].startswith("PFS/defaults")
 
@@ -332,19 +332,6 @@ def testSeveralVisitsCoverTheArmsOneVisitDoesNot():
     """A visit exposes the red arm in low or in medium resolution: two visits measure all four arms."""
     command = calibProfilesCli.candidateCommand(arguments(visit=[156021, 155123]), "new", "u/me/gen")
     assert command[command.index("-d") + 1] == "instrument = 'PFS' AND visit IN (156021, 155123)"
-
-
-def testACandidateNeedsItsEqualsSign():
-    """Without it the item would be a label with no collection: the calibration in force, under the build's name."""
-    for item in ("u/me/profilesGen", "=u/me/profilesGen"):
-        with pytest.raises(SystemExit, match="LABEL=COLLECTION"):
-            calibProfilesCli.candidates(SimpleNamespace(candidate=["asis=", item]))
-    with pytest.raises(SystemExit, match="given twice"):
-        calibProfilesCli.candidates(SimpleNamespace(candidate=["new=a", "new=b"]))
-    assert calibProfilesCli.candidates(SimpleNamespace(candidate=["asis=", "new=u/me/gen"])) == {
-        "asis": "",
-        "new": "u/me/gen",
-    }
 
 
 def testADetectorMeasuredOnTwoVisitsIsReportedOnce():
@@ -365,38 +352,87 @@ def testDryRunPrintsTheCommandsAndRunsNothing(capsys, monkeypatch):
         raise AssertionError("a dry run must not run pipetask")
 
     monkeypatch.setattr(calibProfilesCli.subprocess, "run", refuse)
-    argv = [
-        "run",
-        "--visit",
-        "156021",
-        "--prefix",
-        "u/me/p",
-        "--candidate",
-        "asis=",
-        "--candidate",
-        "new=u/me/gen",
-    ]
-    assert calibProfilesCli.main([*argv, "--dry-run"]) == 0
+    argv = ["run", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen", "--dry-run"]
+    assert calibProfilesCli.main(argv) == 0
     out = capsys.readouterr().out
-    assert "# asis" in out and "# new" in out and "u/me/gen,PFS/defaults" in out
+    # The calibration in force is measured without being named, with the inputs as they are.
+    assert "# inForce (1 of 2)" in out and "# candidate (2 of 2)" in out
+    assert (
+        "-i PFS/defaults -o u/me/p/inForce" in out and "-i u/me/gen,PFS/defaults -o u/me/p/candidate" in out
+    )
+    # Negative control: left out, it is not measured.
+    assert calibProfilesCli.main([*argv, "--no-in-force"]) == 0
+    out = capsys.readouterr().out
+    assert "inForce" not in out and "# candidate (1 of 1)" in out
 
 
-def testPreviousMustBeACandidate():
-    argv = [
-        "report",
-        "--visit",
-        "1",
-        "--prefix",
-        "p",
-        "--candidate",
-        "new=x",
-        "--previous",
-        "asis",
-        "-o",
-        "r.md",
-    ]
-    with pytest.raises(SystemExit, match="not one of the candidates"):
-        calibProfilesCli.main(argv)
+@pytest.fixture
+def measured(services, monkeypatch, tmp_path):
+    """Stand in for the Butler of a report: every candidate's collection holds its tables.
+
+    Returns ``main``'s arguments for a report on a candidate and the collections read.
+    """
+    from pfs.drp.qa.comparison import butlerQueries
+
+    read = []
+
+    def readTables(butler, collection, visits):
+        read.append(collection)
+        return ASIS if collection.endswith("/inForce") else NEW
+
+    monkeypatch.setattr(butlerQueries, "collectionExists", lambda butler, name: True)
+    monkeypatch.setattr(butlerQueries, "readProfileQa", readTables)
+    argv = ["report", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/profilesGen"]
+    return SimpleNamespace(argv=[*argv, "-o", str(tmp_path / "profiles.md")], read=read, directory=tmp_path)
+
+
+def sections(directory):
+    return [line for line in (directory / "profiles.md").read_text().splitlines() if line.startswith("## ")]
+
+
+def testReportSetsTheCandidateAgainstTheCalibrationInForce(measured):
+    assert calibProfilesCli.main(measured.argv) == 0
+    assert measured.read == ["u/me/p/inForce", "u/me/p/candidate"]
+    # The calibration in force is what the candidate is set against: it has no section and no figure.
+    assert sections(measured.directory) and all(
+        line.startswith("## candidate: ") for line in sections(measured.directory)
+    )
+    assert sorted(path.name for path in measured.directory.glob("*.png")) == ["profiles-candidate.png"]
+    for label in ("inForce", "candidate"):
+        assert (measured.directory / f"profiles-{label}.fibers.parquet").exists()
+    compared = (measured.directory / "profiles.md").read_text()
+    # Negative control: left out, nothing is read of it, and the candidate's report differs: no comparison.
+    measured.read.clear()
+    assert calibProfilesCli.main([*measured.argv, "--no-in-force"]) == 0
+    assert measured.read == ["u/me/p/candidate"]
+    assert all(line.startswith("## candidate: ") for line in sections(measured.directory))
+    assert (measured.directory / "profiles.md").read_text() != compared
+
+
+def testPreviousNamesACollectionToSetTheOthersAgainst(measured, capsys, monkeypatch):
+    assert calibProfilesCli.main([*measured.argv, "--previous", "PFS/calib/old"]) == 0
+    # It takes the place of the calibration in force: the report has one reference, and one candidate.
+    assert measured.read == ["u/me/p/previous", "u/me/p/candidate"]
+    labels = {line.split(":")[0] for line in sections(measured.directory)}
+    assert labels == {"## candidate"}  # the reference has no section and no figure of its own
+    assert sorted(path.name for path in measured.directory.glob("*.png")) == ["profiles-candidate.png"]
+    # The run measures it, its collection first in the inputs, under its fixed name, and not the
+    # calibration in force.
+    monkeypatch.setattr(calibProfilesCli.subprocess, "run", None)
+    capsys.readouterr()
+    run = ["run", *measured.argv[1 : measured.argv.index("-o")], "--previous", "PFS/calib/old", "--dry-run"]
+    assert calibProfilesCli.main(run) == 0
+    out = capsys.readouterr().out
+    assert "-i PFS/calib/old,PFS/defaults -o u/me/p/previous" in out and "inForce" not in out
+
+
+def testTheCalibrationInForceAloneIsReportedForItself(measured):
+    argv = [word for word in measured.argv if word not in ("--candidate", "u/me/profilesGen")]
+    assert calibProfilesCli.main(argv) == 0
+    assert measured.read == ["u/me/p/inForce"]
+    assert sections(measured.directory) and all(
+        line.startswith("## inForce: ") for line in sections(measured.directory)
+    )
 
 
 def testReadProfileQaConcatenatesTheDetectorsOfAVisit():

@@ -163,20 +163,72 @@ def testArmAndSpectrographSelection():
         _parser().parse_args(["run31", "--arm", "x"])
 
 
-def testCalibRangesAreTheSetCadenceGatedVisits():
+def testCalibRangesAreTheCalibrationSets(periods, visit, listing, monkeypatch, capsys):
+    from pfs.drp.qa.comparison.classify import classifyVisits
     from pfs.drp.qa.comparison.redo import _calibRanges
 
-    visits = pd.DataFrame(
-        {
-            "pfs_visit_id": [10, 11, 12, 20, 30],
-            "validated": [True, True, True, True, False],
-            "cadence": ["set", "set", "set", "daily", "set"],
-        }
+    lamps = ("halogen", "argon", "xenon", "krypton", "hgcd", "neon")
+
+    def take(first, group, design=1, cameras="b1,r1,n1", when="2026-01-03 03"):
+        """Two exposures of each lamp of the full-slit recipe, a sequence per lamp."""
+        rows = []
+        for k, lamp in enumerate(lamps):
+            kind = "scienceTrace" if lamp == "halogen" else "scienceArc"
+            for i in range(2):
+                number = first + 2 * k + i
+                row = visit(
+                    number, f"{when}:{2 * k + i:02d}", kind, sequence=first + k, group=group, design=design
+                )
+                rows.append(row | {"cmd_str": f"iic {kind} {lamp}=5", "cameras": cameras})
+        return rows
+
+    rows = [
+        *take(10, group=1),  # the set
+        visit(22, "2026-01-03 03:30", "darks", sequence=22),
+        *take(30, group=2, design=2, when="2026-01-03 04"),  # the recipe behind the black dots
+        *take(50, group=3, when="2026-01-04 03"),  # the recipe taken again
+    ]
+    names = pd.Series({1: "cobraHome"})
+    visits = classifyVisits(listing(*rows), periods.values(), designNames=names)
+    # The first complete take of the recipe, as contiguous ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 21)]
+    # Negative control: every one of these is a gated arc or trace taken as a set, which is what the
+    # normal values were made from before.
+    wasTaken = visits.loc[visits["validated"] & (visits["cadence"] == "set"), "pfs_visit_id"]
+    assert set(wasTaken) == {*range(10, 22), *range(30, 42), *range(50, 62)}
+    # --calib-visits overrides, and takes several ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=[[5, 9]]), visits) == [(5, 9)]
+    assert _calibRanges(SimpleNamespace(calib_visits=[[10, 21], [50, 61]]), visits) == [(10, 21), (50, 61)]
+    # The run has no b+m set: redo says so, since no normal values come from one. Named ranges are the user's.
+    from pfs.drp.qa.comparison.redo import _withoutSet
+
+    assert _withoutSet(SimpleNamespace(calib_visits=None), visits) == ["b+m"]
+    assert _withoutSet(SimpleNamespace(calib_visits=[[10, 21]]), visits) == []
+    # Negative control: with the b+m recipe taken too, nothing is lacking.
+    medium = [
+        row | {"cameras": "b1,m1"}
+        for row in take(70, group=4, when="2026-01-03 05")
+        if "hgcd" not in row["cmd_str"]
+    ]
+    both = classifyVisits(listing(*rows, *medium), periods.values(), designNames=names)
+    assert _withoutSet(SimpleNamespace(calib_visits=None), both) == []
+
+    # Through the stage itself: the values are made from the run's own set, and what it lacks is said.
+    from pfs.drp.qa.comparison import redo
+    from pfs.drp.qa.qadb import judge
+
+    calls, empty = [], pd.DataFrame(columns=["status"])
+    monkeypatch.setattr(
+        judge, "makeValues", lambda qadb, output, ranges, **more: calls.append(ranges) or (empty,) * 3
     )
-    # The set-cadence gated visits, as contiguous ranges; the daily and the unvalidated are left out.
-    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 12)]
-    # --calib-visits overrides.
-    assert _calibRanges(SimpleNamespace(calib_visits=[5, 9]), visits) == [(5, 9)]
+    args = SimpleNamespace(
+        calib_visits=None, previous_collection="previous", arm=None, accept=None, reason="", all_values=False
+    )
+    capsys.readouterr()
+    redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
+    assert calls == [[(10, 21)]] and "no b+m calibration set" in capsys.readouterr().out
+    redo._values(args, "u/me/redo/run1/v1", both, "QADB")
+    assert "no b+m calibration set" not in capsys.readouterr().out
 
 
 def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
@@ -200,8 +252,14 @@ def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
         return empty, empty, empty
 
     monkeypatch.setattr(judge, "makeValues", makeValues)
+    # The calibration frames are named: how the run's own set is found is another test's.
     args = SimpleNamespace(
-        calib_visits=None, previous_collection="previous", arm=None, accept="me", reason="", all_values=False
+        calib_visits=[[10, 12]],
+        previous_collection="previous",
+        arm=None,
+        accept="me",
+        reason="",
+        all_values=False,
     )
     redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
     (call,) = calls

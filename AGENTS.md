@@ -88,6 +88,11 @@ the pipeline/config glue to run them.
   calibrations compared on the same visits) are stack-free, with plots in `plotting/calibInputs.py`;
   `drpQa.py calib inputs` and `drpQa.py calib validate` drive them, reading the listing from the opdb
   (`--opdb-host`) and numbers from a Butler collection. The opdb reads list science visits: they stay local.
+  Both take the run's calibration set from `calibInputs.calibrationSet`: per configuration (full slit, b+m),
+  the recipe exposures of the first sequence group with every lamp of the recipe (`RECIPE`), on the home design.
+  `calib validate` and `calib profiles` measure one candidate (`--candidate COLLECTION`) and, without its
+  being named, the calibration in force, into collections of fixed names under `--prefix`
+  (`comparison/candidates.py`): no name is typed on the command line.
 - **Guider analysis (`python/pfs/drp/qa/guiders/`)** — notebook tools for the AG
   cameras, being moved from `pfs.drp.stella.utils.guiders` (epic PIPE2D-1891). Four
   layers: `coordinates`, `queries` (the only code touching the opdb or a butler),

@@ -16,6 +16,7 @@ __all__ = [
     "buildSlitOffsetSection",
     "buildValidationReport",
     "compareCalibrations",
+    "notTheCandidates",
     "slitOffsetHealth",
     "validationSummary",
 ]
@@ -41,7 +42,7 @@ def compareCalibrations(metrics: Mapping[str, pd.DataFrame], setVisits=None) -> 
     Parameters
     ----------
     metrics : mapping of `str` to `pandas.DataFrame`
-        ``dmLineResidualMetrics`` rows per candidate, by label (e.g. ``asis``, ``pick``).
+        ``dmLineResidualMetrics`` rows per candidate, by label (e.g. ``inForce``, ``pick``).
     setVisits : iterable of `int`, optional
         The calibration set's visits: rows get ``inSet``.
 
@@ -147,6 +148,34 @@ def validationSummary(table: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame(rows)
     out["metric"] = pd.Categorical(out["metric"], categories=order, ordered=True)
     return out.sort_values(["detector", "metric", "calibration"]).reset_index(drop=True)
+
+
+def notTheCandidates(used: Mapping[str, tuple[str, str] | None], held: "set[str]") -> dict[str, str]:
+    """Return the detectors that were not reduced with the candidate's ``detectorMap_calib``.
+
+    A candidate's collection is first in the inputs of its reductions, but a reduction made with
+    another collection there, or a detector the candidate holds no calibration for, read the
+    calibration of the inputs after it: the comparison would then be of that one, under the
+    candidate's name.
+
+    Parameters
+    ----------
+    used : mapping of `str` to (`str`, `str`) or `None`
+        By detector, the identifier and RUN of the ``detectorMap_calib`` its reduction read
+        (`pfs.drp.qa.comparison.butlerQueries.detectorMapUsed`); `None` where that is not known.
+    held : `set` [`str`]
+        The identifiers of the ``detectorMap_calib`` datasets the candidate's collection holds
+        (`pfs.drp.qa.comparison.butlerQueries.heldDetectorMaps`).
+
+    Returns
+    -------
+    `dict` [`str`, `str`]
+        By detector, the RUN of the calibration read instead; a detector whose calibration is
+        not known is not one of them.
+    """
+    return {
+        detector: found[1] for detector, found in used.items() if found is not None and found[0] not in held
+    }
 
 
 def buildValidationReport(

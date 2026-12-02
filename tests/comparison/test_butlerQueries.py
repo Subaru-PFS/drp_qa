@@ -45,6 +45,117 @@ def testNoCollectionsFindNothing():
     assert datasetDetectors(butler, "calexp", [1, 2], []).empty  # --fresh: no reductions to reuse
 
 
+def testVisitsWithoutPfsConfig():
+    from pfs.drp.qa.comparison.butlerQueries import visitsWithoutPfsConfig
+
+    # 1 has both; 2 a raw image and no pfsConfig; 3 neither; 4 a raw image of n4 alone, and no pfsConfig.
+    raw = [(1, "b", 1), (2, "b", 1), (2, "r", 2), (4, "n", 4)]
+    held = {
+        "raw": [{"visit": v, "arm": a, "spectrograph": s} for v, a, s in raw],
+        "pfsConfig": [{"visit": 1}],
+    }
+    asked = []
+
+    def query(datasetType, collections, bind, **kwargs):
+        asked.append((datasetType, collections, bind["visits"]))
+        return [SimpleNamespace(dataId=d) for d in held[datasetType] if d["visit"] in bind["visits"]]
+
+    butler = SimpleNamespace(query_datasets=query)
+    assert visitsWithoutPfsConfig(butler, [4, 3, 2, 1], ["PFS/defaults"]) == [2, 4]
+    # Both are searched in the pipeline's inputs, the pfsConfig for the visits with a raw image only.
+    assert asked == [("raw", ["PFS/defaults"], [1, 2, 3, 4]), ("pfsConfig", ["PFS/defaults"], [1, 2, 4])]
+    # A raw image of a detector that is not reduced does not count.
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["b1", "r2"]) == [2]
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"], detectors=["m3"]) == []
+    # Negative control: 3 has no pfsConfig either; what keeps it in is that it has no raw image.
+    held["raw"].append({"visit": 3, "arm": "b", "spectrograph": 1})
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [2, 3, 4]
+    held["raw"].pop()
+    # Negative control: with its pfsConfig ingested, 2 is no longer left out.
+    held["pfsConfig"].append({"visit": 2})
+    assert visitsWithoutPfsConfig(butler, [1, 2, 3, 4], ["PFS/defaults"]) == [4]
+
+
+def testDetectorMapUsedIsWhatTheReductionRead():
+    from pfs.drp.qa.comparison.butlerQueries import detectorMapUsed, heldDetectorMaps
+
+    header = {
+        "LSST BUTLER INPUT 0 ID": "p0",
+        "LSST BUTLER INPUT 0 RUN": "u/me/validate/candidate/1",
+        "LSST BUTLER INPUT 0 DATASETTYPE": "postISRCCD",
+        "LSST BUTLER INPUT 1 ID": "d1",
+        "LSST BUTLER INPUT 1 RUN": "u/me/pick/1",
+        "LSST BUTLER INPUT 1 DATASETTYPE": "detectorMap_calib",
+    }
+    asked = []
+
+    def get(name, **dataId):
+        asked.append((name, dataId))
+        if dataId["visit"] == 9:
+            raise LookupError("no calexp")
+        return (
+            header
+            if dataId["visit"] == 1
+            else {key: value for key, value in header.items() if " 1 " not in key}
+        )
+
+    butler = SimpleNamespace(get=get)
+    assert detectorMapUsed(butler, 1, "b", 1, "u/me/validate/candidate") == ("d1", "u/me/pick/1")
+    assert asked == [
+        (
+            "calexp.metadata",
+            {
+                "instrument": "PFS",
+                "visit": 1,
+                "arm": "b",
+                "spectrograph": 1,
+                "collections": "u/me/validate/candidate",
+            },
+        )
+    ]
+    # No calexp there, or one whose provenance names no detectorMap_calib: not known.
+    assert detectorMapUsed(butler, 9, "b", 1, "u/me/validate/candidate") is None
+    assert detectorMapUsed(butler, 2, "b", 1, "u/me/validate/candidate") is None
+
+    queried = []
+
+    def queryDatasets(datasetType, collections):
+        queried.append((datasetType, collections))
+        return [SimpleNamespace(id="d1"), SimpleNamespace(id="d2")]
+
+    # A candidate built with pipetask -o is a chain of its own RUNs and its inputs, where every certified
+    # map is: only its own RUNs say what it holds. Any other kind of collection is searched as it is.
+    kinds = {
+        "u/me/pick": "CHAINED",
+        "u/me/pick/20260103T000000Z": "RUN",
+        "u/me/pick/20260104T000000Z": "RUN",
+        "u/me/pickles": "RUN",
+        "PFS/calib/pick": "CALIBRATION",
+        "u/me/chosen": "CHAINED",
+    }
+
+    def queryInfo(expression):
+        names = [name for name in kinds if fnmatch(name, expression)]
+        return [SimpleNamespace(name=name, type=SimpleNamespace(name=kinds[name])) for name in names]
+
+    world = SimpleNamespace(
+        registry=SimpleNamespace(queryDatasets=queryDatasets),
+        collections=SimpleNamespace(query_info=queryInfo),
+    )
+    assert heldDetectorMaps(world, "u/me/pick") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "PFS/calib/pick") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "u/me/pickles") == {"d1", "d2"}
+    assert heldDetectorMaps(world, "u/me/chosen") == {"d1", "d2"}  # a chain with no RUNs of its own
+    assert queried == [
+        ("detectorMap_calib", ["u/me/pick/20260103T000000Z", "u/me/pick/20260104T000000Z"]),
+        ("detectorMap_calib", ["PFS/calib/pick"]),
+        ("detectorMap_calib", ["u/me/pickles"]),
+        ("detectorMap_calib", ["u/me/chosen"]),
+    ]
+    # Negative control: the chain itself is not what is searched, or its inputs' maps would count as held.
+    assert ["u/me/pick"] not in [collections for _, collections in queried]
+
+
 def testEarlierReductions():
     from pfs.drp.qa.comparison.butlerQueries import earlierReductions
 

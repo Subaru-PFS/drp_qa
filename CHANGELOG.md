@@ -10,6 +10,58 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-02
+
+### Changed
+
+- **`drpQa.py calib inputs` and `calib validate` take the run's first complete calibration set** (PIPE2D-2028) —
+  they took every arc and trace of the `set` cadence in the period: in Run31, 149 visits on four nights, with
+  arcs behind the black dots, one-fiber-group arcs, engineering-fiber tests and the later sets. The set is now
+  `calibInputs.calibrationSet`: for each configuration of the recipe (full slit; b+m), the recipe exposures of
+  the first sequence group that holds every lamp (`RECIPE`), a recipe exposure being a gated arc or trace on
+  the home design. On Runs 25 to 31 that is the set each run's calibrations were built from (Run31: 152652 to
+  152677 and 152684 to 152705). The report says where the set is short of the recipe's ten traces and three
+  exposures per lamp (`recipeCounts`), which configuration has no set, and which recipe exposures were taken
+  after it. `--visits FIRST LAST` can be repeated, to add exposures taken again; in `calib inputs` the ranges
+  take recipe exposures only. `calib validate` reduces the set and the daily arcs and traces, and
+  `drpQa.py redo` makes its normal values from the set (it took the same set-cadence arcs and traces);
+  `--calib-visits` can be repeated.
+  `queries.readDesignNames` also returns the home design's name, and `classifyVisits` has a `homeDesign` column.
+- **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
+  calibration in force by default** (PIPE2D-2028) — candidates were `--candidate LABEL=COLLECTION`, any number
+  of them, the label naming the output collection (`<prefix>/<label>`), and the calibration in force was one
+  with an empty collection (`asis=`). A mistyped label made a new collection, and `calib validate` took a
+  candidate with no `=` for the calibration in force under that name. Now `--candidate COLLECTION` is given at
+  most once and goes to `<prefix>/candidate`; the calibration in force is measured without being named, into
+  `<prefix>/inForce`, and `--no-in-force` leaves it out. A value with a `=`, or an option given twice, is an
+  error: a second candidate goes under a new `--prefix`. `calib profiles report` sets the candidate against the
+  calibration in force by default; `--previous` now takes a collection, measured by `run` into
+  `<prefix>/previous`, to set the candidate against in place of the calibration in force. `calib masters` keeps its labels. The parsing is
+  `pfs.drp.qa.comparison.candidates`.
+
+### Added
+
+- **`drpQa.py calib validate report` checks the candidate is what was reduced** (PIPE2D-2028) — it reads, from
+  one `calexp` per detector of `<prefix>/candidate`, the `detectorMap_calib` its reduction used
+  (`butlerQueries.detectorMapUsed`) and warns, in its output and in the report, when the candidate's collection
+  does not hold it (`butlerQueries.heldDetectorMaps`, `calibValidate.notTheCandidates`): the comparison is then
+  of another calibration under the candidate's name.
+
+### Fixed
+
+- **`drpQa.py calib validate report`: the slit offsets are those of the calibration that was reduced with**
+  (PIPE2D-2028) — the section read the first `detectorMap_calib` found through `<prefix>/<label>`, which holds
+  the reductions' inputs and so every run's calibrations (as `redo` did before 0.23.0). It reads the one in
+  force for the last visit measured (`readSlitOffsets(..., visit=)`): the candidate's where it holds one.
+- **`drpQa.py calib inputs` judges a set its collection holds no `reductionStats` for** (PIPE2D-2028) — it
+  stopped with a `LookupError`, as on Run31's set in `qaActor/reductions`, which was measured before the task
+  existed. It now says so and leaves the reserved-line RMS unjudged, as the report already allowed for.
+- **`drpQa.py calib validate` leaves out a visit with no `pfsConfig` again** (PIPE2D-2028) — a chosen visit the
+  Butler holds a raw image of the detectors for, but no `pfsConfig`, stopped `pipetask` from building a
+  candidate's whole pass. `run` and `report` now leave it out and name it, from the Butler
+  (`butlerQueries.visitsWithoutPfsConfig`); the earlier filter read a parquet table that is no longer written.
+  A visit with no raw image stays in the list: it makes no quanta.
+
 ## [0.23.0] - 2026-12-02
 
 ### Added

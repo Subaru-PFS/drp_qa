@@ -109,7 +109,7 @@ def fetch(opdb, period: Period, now: datetime.datetime | None = None) -> tuple[d
 
 
 def _designNames(frames: dict[str, pd.DataFrame]) -> pd.Series:
-    """Return the shaka designs' names as a Series indexed by ``pfs_design_id``, for `classifyVisits`."""
+    """Return the home and shaka designs' names as a Series indexed by ``pfs_design_id``, for `classifyVisits`."""
     return frames["designNames"].set_index("pfs_design_id")["design_name"]
 
 
@@ -239,6 +239,7 @@ RESULT_NEUTRAL_PATHS = (
             "calibProfilesCli.py",
             "calibValidate.py",
             "calibValidateCli.py",
+            "candidates.py",
             "classify.py",
             "data",
             "plan.py",
@@ -468,13 +469,15 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
 
     ranges = _calibRanges(args, visits)
     if not ranges:
-        say("\nno calibration-set arcs or traces in the run; no normal values made")
+        say("\nno calibration set in the run; no normal values made")
         return
     # The collection holds this run alone, so its values judge the run from its first visit: every frame,
     # the calibration frames included. (Where values are carried from run to run they start after the
     # calibration frames, which the previous run's values judge.)
     validFrom = int(visits["pfs_visit_id"].min())
     say(f"\nnormal values from the calibration set, each beside its value in {args.previous_collection}")
+    for configuration in _withoutSet(args, visits):
+        say(f"no {configuration} calibration set in the run: no normal values are made from one")
     compared, stored, refused = makeValues(
         qadb,
         output,
@@ -512,11 +515,28 @@ def _judge(args, output: str, visits: pd.DataFrame, qadb) -> None:
 
 
 def _calibRanges(args, visits: pd.DataFrame) -> list[tuple[int, int]]:
-    """Return the run's calibration-frame visit ranges: ``--calib-visits``, or its set arcs and traces."""
+    """Return the visit ranges of the frames the normal values are made from.
+
+    The ``--calib-visits`` ranges, or the run's calibration set
+    (`pfs.drp.qa.comparison.calibInputs.calibrationSet`): its first complete take of the recipe, and
+    not every arc and trace taken as a set, which include exposures behind the black dots, with one
+    fiber group lit, and the sets taken later in the run.
+    """
     if args.calib_visits:
-        return [tuple(args.calib_visits)]
-    calib = visits.loc[visits["validated"] & (visits["cadence"] == "set"), "pfs_visit_id"]
-    return _ranges(int(v) for v in calib)
+        return [(int(first), int(last)) for first, last in args.calib_visits]
+    from pfs.drp.qa.comparison.calibInputs import calibrationSet
+
+    return _ranges(int(v) for v in calibrationSet(visits)["pfs_visit_id"])
+
+
+def _withoutSet(args, visits: pd.DataFrame) -> list[str]:
+    """Return the recipe's configurations the run has no calibration set of; none with ``--calib-visits``."""
+    if args.calib_visits:
+        return []
+    from pfs.drp.qa.comparison.calibInputs import calibrationSet, recipeCounts
+
+    exposures = recipeCounts(calibrationSet(visits)).groupby("configuration", sort=False)["exposures"].sum()
+    return [configuration for configuration, count in exposures.items() if not count]
 
 
 def _ranges(values) -> list[tuple[int, int]]:
@@ -956,8 +976,10 @@ def _parser() -> argparse.ArgumentParser:
         "--calib-visits",
         type=int,
         nargs=2,
+        action="append",
         metavar=("FIRST", "LAST"),
-        help="the calibration frames for the normal values (default: the run's set-cadence arcs and traces)",
+        help="a visit range of the calibration frames for the normal values, repeatable (default: the run's"
+        " calibration set, its first complete take of the recipe)",
     )
     parser.add_argument(
         "--accept",
