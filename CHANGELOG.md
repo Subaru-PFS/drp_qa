@@ -19,6 +19,13 @@ made, and earlier sections to the weekly tag alone.
 
 ### Changed
 
+- **`drpQa.py fiberNorms`: without `-r`, each quartz is looked at by itself, as `pfsArm.flux/pfsArm.norm`** — no
+  longer divided by the quartz of the smallest visit. Every visit is then measured, file names lose their
+  `_over_<visit>` part, and the noise subtracted from sigma is that of one spectrum instead of two. `-r <visit>`
+  still divides by that visit's quartz, as before.
+- **`drpQa.py fiberNorms` reads no `fiberNorms`** — panels [3] and [6] show the target's `pfsArm.flux/pfsArm.norm`,
+  which is what `fiberNorms.values` is (drp_stella's `ExposureFiberNormsTask` computes it from the same pfsArm), and
+  the observation date is the pfsArm's. A visit needs only `pfsConfig` and `pfsArm` to be measured.
 - **`drpQa.py fiberNorms`: the columns of `quartzPercentiles_*.csv` are named `p<percentile>`** (`p0.5`, `p1`,
   `p99.5`, ...), no longer `p005`/`p01`/`p995`, and only the configured percentiles are written.
 
