@@ -12,7 +12,7 @@ PIPELINES = Path(__file__).parent.parent / "pipelines"
 #: The labels a measure pass runs, as text, mirroring
 #: ``pfs.drp.qa.comparison.reduction.MEASURE_LABELS`` (imported and checked against the pipeline in
 #: ``tests/comparison/test_plan.py``); kept in step with that tuple.
-MEASURE_LABELS = ("imageQualityQa", "dmLineResiduals", "reductionStats")
+MEASURE_LABELS = ("imageQualityQa", "dmLineResiduals", "reductionStats", "fiberProfilesQa")
 
 
 def testMeasureLabelsAreRegisteredInDrpQa():
@@ -23,10 +23,19 @@ def testMeasureLabelsAreRegisteredInDrpQa():
     assert not re.search(r"^  mergeArms:$", drpQa, flags=re.MULTILINE)
 
 
-def testFiberProfilesQaHasAPipelineOfItsOwn():
-    """``drpQa.py calib profiles`` runs it on a candidate calibration; it is not part of the nightly pipeline."""
+def testFiberProfilesQaIsInBothPipelines():
+    """The QA actor's pipeline has it, and so does the pipeline of its own.
+
+    The first measures the calibration in force on each quartz; ``drpQa.py calib profiles`` runs the second
+    on a candidate calibration.
+    """
+    task = "class: pfs.drp.qa.fiberProfilesQa.FiberProfilesQaTask"
+    for name in ("drpQA.yaml", "fiberProfilesQa.yaml"):
+        pipeline = (PIPELINES / name).read_text()
+        assert re.search(r"^  fiberProfilesQa:$", pipeline, flags=re.MULTILINE), name
+        assert task in pipeline, name
     own = (PIPELINES / "fiberProfilesQa.yaml").read_text()
-    assert re.search(r"^  fiberProfilesQa:$", own, flags=re.MULTILINE)
-    assert "class: pfs.drp.qa.fiberProfilesQa.FiberProfilesQaTask" in own
-    # Negative control: the QA actor's pipeline does not register it.
-    assert not re.search(r"^  fiberProfilesQa:$", (PIPELINES / "drpQA.yaml").read_text(), flags=re.MULTILINE)
+    # Negative control: the pipeline of its own holds that task and no other.
+    assert len(re.findall(r"^  \w+:$", own, flags=re.MULTILINE)) == 1
+    # Neither sets anyFrameType: the nightly run measures on quartzes only, and the command passes it itself.
+    assert "anyFrameType" not in (PIPELINES / "drpQA.yaml").read_text() + own

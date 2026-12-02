@@ -250,9 +250,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/plotting/calibInputs.py",
     "python/pfs/drp/qa/plotting/fiberProfiles.py",
     "python/pfs/drp/qa/plotting/masterNoise.py",
-    # fiberProfilesQa is not in drpQA.yaml: a redo runs none of it. They count again once it is.
-    "python/pfs/drp/qa/fiberProfilesQa.py",
-    "python/pfs/drp/qa/metrics/fiberProfiles.py",
+    # drpQa.py calib profiles runs fiberProfilesQa from this pipeline of its own; a redo runs drpQA.yaml's.
     "pipelines/fiberProfilesQa.yaml",
     # The tasks write numbers only: the limits and the judging cannot change them.
     "python/pfs/drp/qa/metrics/registry.py",
@@ -914,7 +912,7 @@ def _parser() -> argparse.ArgumentParser:
         "--cadence",
         action="append",
         default=[],
-        choices=["set", "daily", "single"],
+        choices=["set", "daily", "single", "bootstrap"],
         help="process only the arcs and traces of this cadence, e.g. set for the calibration sets; repeatable",
     )
     parser.add_argument(

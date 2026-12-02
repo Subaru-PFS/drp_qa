@@ -6,7 +6,7 @@ table of each camera's normal values (`pfs.drp.qa.metrics.normalValues`), and
 returns ``PASS``, ``WARN``, ``FAIL`` or ``UNKNOWN`` per image. An image takes
 its worst check; one with no check judged is ``UNKNOWN``, never ``PASS``.
 
-The numbers come as up to three tables, as the Butler or qadb holds them:
+The numbers come as up to four tables, as the Butler or qadb holds them:
 
 ``iq``
     ``iqQaMetrics``: one row per image, with ``seqType``, ``seqName``,
@@ -20,6 +20,9 @@ The numbers come as up to three tables, as the Butler or qadb holds them:
 ``twilight``
     The twilight metrics (`pfs.drp.qa.metrics.twilight.sequenceConsistency`):
     one row per image of a twilight sequence.
+``profiles``
+    ``fiberProfilesQaMetrics``: one row per quartz image and metric of the
+    ``fiberProfiles`` calibration the image is reduced with.
 
 `measurements` says which numbers each check reads, as one row per image,
 check and number. `judge` gives each a verdict, and `gate` the image's.
@@ -39,6 +42,15 @@ What each check reads:
 - ``width``, ``linesPerFiberArc``, ``linesPerFiberQuartz`` and
   ``traceCentreOffset``: ``iqQaMetrics`` columns.
 - the three twilight checks: the twilight metrics' columns.
+- ``profileWingExcess``, ``profileWidth`` and ``profileWingFraction``: the
+  calibration's ``maxWingExcess``, ``medProfileFwhm`` and ``medWingFrac`` of
+  ``fiberProfilesQaMetrics``, on a quartz with an ``iqQaMetrics`` row, which
+  says what the frame is: the first on a quartz however it is lit, the other
+  two on a full-slit quartz. They judge the calibration and say nothing of the
+  frame, so a quartz reduced with it has the same verdict of them as the next;
+  and they can make an image ``WARN`` or ``FAIL``, never ``PASS``: an image with
+  nothing of its own judged stays ``UNKNOWN`` (`PROFILE_CHECKS`). The table
+  gives no image of its own: an image only it holds has no verdict.
 
 On a visit read with the m arm, the b arm's standing x offset and the n arm's
 y offset (`pfs.drp.qa.metrics.registry.M_ARM_OFFSETS` rows of the normal
@@ -65,6 +77,7 @@ from pfs.drp.qa.metrics.registry import (
     ALLSKY,
     ARC,
     CHECKS,
+    DIFFERENCE,
     FIXED,
     IIS_ARC,
     IIS_QUARTZ,
@@ -87,6 +100,7 @@ __all__ = [
     "IMAGE_KEYS",
     "MEASUREMENT_COLUMNS",
     "NORMAL_KEYS",
+    "PROFILE_CHECKS",
     "SKY_LINE",
     "STATUS_ORDER",
     "VERDICT_COLUMNS",
@@ -122,6 +136,10 @@ VERDICT_COLUMNS = (*IMAGE_KEYS, "frameType", "qaStatus", "qaDecidedBy", "qaReaso
 
 #: What identifies a normal value, with the visit it is valid from.
 NORMAL_KEYS = ("metric", "camera", "frameType", "selector")
+
+#: The checks on the fiberProfiles calibration an image is reduced with. They judge the calibration, not the
+#: frame: one that passes says nothing of the image, so it does not make an image ``PASS``.
+PROFILE_CHECKS = ("profileWingExcess", "profileWidth", "profileWingFraction")
 
 #: The sky species whose held-back lines give an arm's residual in km/s.
 SKY_LINE = {"b": "OI", "r": "OH", "n": "OH", "m": "OH"}
@@ -321,8 +339,39 @@ def _twilightRows(twilight: pd.DataFrame) -> list[pd.DataFrame]:
     return frames
 
 
+def _profileRows(profiles: pd.DataFrame, iq: pd.DataFrame | None) -> list[pd.DataFrame]:
+    """Return the measurements ``fiberProfilesQaMetrics`` gives: the calibration's wing light and width."""
+    if iq is None or not len(iq):
+        return []
+    keys = list(IMAGE_KEYS)
+    # The table holds the calibration's numbers, not the frame's: iqQaMetrics says what the frame is.
+    known = pd.DataFrame(
+        {
+            "visit": iq["visit"].astype("int64").to_numpy(),
+            "arm": iq["arm"].astype(str).to_numpy(),
+            "spectrograph": iq["spectrograph"].astype("int64").to_numpy(),
+            "frameType": _frameTypes(iq),
+        }
+    ).drop_duplicates(keys)
+    rows = profiles.reset_index(drop=True)
+    rows = rows.assign(
+        visit=rows["visit"].astype("int64"),
+        arm=rows["arm"].astype(str),
+        spectrograph=rows["spectrograph"].astype("int64"),
+    ).merge(known, on=keys, how="inner")
+    frames = []
+    for check in PROFILE_CHECKS:
+        (name,) = CHECKS[check].metrics
+        measured = rows[rows["metric"] == name]
+        frames.append(_rows(measured, check, name, "", "", measured["value"]))
+    return frames
+
+
 def measurements(
-    iq: pd.DataFrame | None = None, lines: pd.DataFrame | None = None, twilight: pd.DataFrame | None = None
+    iq: pd.DataFrame | None = None,
+    lines: pd.DataFrame | None = None,
+    twilight: pd.DataFrame | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Return the numbers each check reads: one row per image, check and number.
 
@@ -334,6 +383,8 @@ def measurements(
         ``dmLineResidualMetrics`` rows (`longLines` of a wide table).
     twilight : `pandas.DataFrame`, optional
         Twilight metrics rows.
+    profiles : `pandas.DataFrame`, optional
+        ``fiberProfilesQaMetrics`` rows.
 
     Returns
     -------
@@ -352,6 +403,8 @@ def measurements(
         frames += _lineRows(lines, iq)
     if twilight is not None and len(twilight):
         frames += _twilightRows(twilight)
+    if profiles is not None and len(profiles):
+        frames += _profileRows(profiles, iq)
     result = pd.concat([frame for frame in frames if len(frame)] or [_empty()], ignore_index=True)
     return result[~np.isnan(result["value"])].reset_index(drop=True)
 
@@ -412,7 +465,8 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
     normalValues : `pandas.DataFrame`, optional
         The normal values that may judge these images
         (`pfs.drp.qa.metrics.normalValues.NORMAL_COLUMNS`): those of the
-        images' collection. Without them a relative check gives no verdict.
+        images' collection. Without them a relative or difference check
+        gives no verdict.
 
     Returns
     -------
@@ -424,11 +478,12 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
         ``mArmOffset``
             The offset subtracted, NaN where none was.
         ``normal``
-            The normal value in force, for a relative check.
+            The normal value in force, for a relative or difference check.
         ``excess``
             What is compared with the limits: the absolute value for an
             offset, the per cent from ``normal`` in the bad direction for a
-            relative check, else the value.
+            relative check, the value less ``normal`` in the bad direction
+            for a difference check, else the value.
         ``warn``, ``fail``
             The check's limits.
         ``status``
@@ -467,7 +522,9 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
         numRows = len(judged)
 
     checks = judged["check"].map(CHECKS)
-    relative = np.array([check.kind != FIXED for check in checks], dtype=bool)
+    kinds = np.array([check.kind for check in checks], dtype=object)
+    # Against a normal value: in per cent of it, or in the metric's units from it.
+    relative = kinds != FIXED
     higherIsWorse = np.array([specFor(name).higherIsWorse for name in judged["metric"]], dtype=bool)
     absolute = np.array([specFor(name).absolute for name in judged["metric"]], dtype=bool)
     judged["normal"] = _inForce(judged, normalValues)["normal"].where(relative).to_numpy() if numRows else []
@@ -475,7 +532,9 @@ def judge(measured: pd.DataFrame, normalValues: pd.DataFrame | None = None) -> p
     normal = judged["normal"].to_numpy(dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         percent = np.where(higherIsWorse, 1.0, -1.0) * (value / normal - 1.0) * 100.0
-    excess = np.where(relative, percent, np.where(absolute, np.abs(value), value))
+        difference = np.where(higherIsWorse, 1.0, -1.0) * (value - normal)
+    fromNormal = np.where(kinds == DIFFERENCE, difference, percent)
+    excess = np.where(relative, fromNormal, np.where(absolute, np.abs(value), value))
     judged["excess"] = excess
     judged["warn"] = [check.warn for check in checks]
     judged["fail"] = [check.fail for check in checks]
@@ -523,6 +582,12 @@ def _reason(row: pd.Series) -> str:
         return text
     sign = "+" if spec.higherIsWorse else "-"
     change = row["excess"] if spec.higherIsWorse else -row["excess"]
+    if check.kind == DIFFERENCE:
+        shown = format(change, "+" + spec.valueFormat.lstrip("+"))
+        return (
+            f"{name} {spec.show(row['value'])} is {shown}{spec.unitSuffix} from normal "
+            f"{spec.show(row['normal'])}, limit {sign}{limit:g}{spec.unitSuffix}"
+        )
     return (
         f"{name} {spec.show(row['value'])} is {change:+.1f} % from normal {spec.show(row['normal'])}, "
         f"limit {sign}{limit:g} %"
@@ -534,12 +599,13 @@ def gate(
     lines: pd.DataFrame | None = None,
     twilight: pd.DataFrame | None = None,
     normalValues: pd.DataFrame | None = None,
+    profiles: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Give each image a verdict, the check that decided it, and why.
 
     Parameters
     ----------
-    iq, lines, twilight : `pandas.DataFrame`, optional
+    iq, lines, twilight, profiles : `pandas.DataFrame`, optional
         The numbers; see `measurements`.
     normalValues : `pandas.DataFrame`, optional
         The normal values of the images' collection; see `judge`.
@@ -547,7 +613,7 @@ def gate(
     Returns
     -------
     `pandas.DataFrame`
-        One row per image of any table, sorted, with `VERDICT_COLUMNS`:
+        One row per image of ``iq``, ``lines`` or ``twilight``, sorted, with `VERDICT_COLUMNS`:
 
         ``frameType``
             The image's frame type, `None` when it has none.
@@ -587,8 +653,10 @@ def gate(
         .astype({"visit": "int64", "spectrograph": "int64"})
     )
 
-    judged = judge(measurements(iq, lines, twilight), normalValues)
+    judged = judge(measurements(iq, lines, twilight, profiles), normalValues)
     verdicts = judged[judged["status"] != ""]
+    # A calibration that passes its checks says nothing of the frame: it gives the image no verdict.
+    verdicts = verdicts[~(verdicts["check"].isin(PROFILE_CHECKS) & (verdicts["status"] == "PASS"))]
     rank = verdicts["status"].map(STATUS_ORDER.index)
     verdicts = verdicts.assign(_rank=rank)
     status = verdicts.groupby(keys, sort=False)["_rank"].max().map(lambda index: STATUS_ORDER[int(index)])

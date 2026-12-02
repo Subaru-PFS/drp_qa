@@ -105,7 +105,7 @@ def selectCadences(visits: pd.DataFrame, cadences: Sequence[str]) -> pd.DataFram
     visits : `pandas.DataFrame`
         From `pfs.drp.qa.comparison.classify.classifyVisits`.
     cadences : sequence of `str`
-        ``set``, ``daily`` and/or ``single``; empty for all.
+        ``set``, ``daily``, ``single`` and/or ``bootstrap``; empty for all.
 
     Returns
     -------

@@ -8,6 +8,10 @@ sequence is complete. ``qa_gate`` holds the one verdict per image
 (`pfs.drp.qa.metrics.gate`), and ``qa_normal_value`` each camera's normal
 values (`pfs.drp.qa.metrics.normalValues`). No numbers table holds a verdict.
 
+One numbers table is not keyed by the image: ``fiber_profiles_qa_fiber``, the
+per-fiber rows of a ``fiberProfiles`` calibration, is keyed by the collection,
+the detector and the calibration, which every quartz of a run shares.
+
 Nothing here touches a database: every function takes and returns
 `pandas.DataFrame`, with Python scalars and `None` for missing values, ready
 for `pfs.drp.qa.qadb.writer`.
@@ -27,6 +31,7 @@ import pandas as pd
 
 __all__ = [
     "DETECTOR_HEALTH",
+    "FIBER_PROFILES",
     "IMAGE_KEYS",
     "IMAGE_QUALITY",
     "IMAGE_QUALITY_SPECIES",
@@ -35,6 +40,9 @@ __all__ = [
     "LINE_RESIDUAL_METRIC",
     "NORMAL_VALUE",
     "NORMAL_VALUE_KEYS",
+    "PROFILE_FIBER",
+    "PROFILE_FIBER_COLUMNS",
+    "PROFILE_FIBER_KEYS",
     "QA_GATE",
     "SLIT_OFFSET_CONFIRMED_COLUMNS",
     "SLIT_OFFSET_CONFIRMED_KEYS",
@@ -45,6 +53,8 @@ __all__ = [
     "imageRows",
     "normalValueFrame",
     "normalValueRows",
+    "profileFiberFrame",
+    "profileFiberRows",
     "slitOffsetConfirmedFrame",
     "slitOffsetConfirmedRows",
     "snakeCase",
@@ -158,6 +168,16 @@ IMAGE_QUALITY_SPECIES = TableSpec(
 #: row, so it is loaded on its own rather than as a long partner of a per-image table.
 DETECTOR_HEALTH = TableSpec(
     "detector_health_qa", "reductionStats", {"value": "float"}, extraKeys=("amplifier", "metric")
+)
+
+#: ``fiber_profiles_qa``: the detector metrics of the ``fiberProfiles`` calibration in force on a quartz
+#: image, long format, with the calibration they are of (``calib_visit0``, ``calib_run``). Its rows key to
+#: the image, so it is loaded on its own, as ``detector_health_qa`` is.
+FIBER_PROFILES = TableSpec(
+    "fiber_profiles_qa",
+    "fiberProfilesQaMetrics",
+    {"value": "float", "calibVisit0": "int", "calibRun": "str"},
+    extraKeys=("metric",),
 )
 
 LINE_RESIDUAL = TableSpec(
@@ -369,6 +389,45 @@ def normalValueFrame(rows: pd.DataFrame) -> pd.DataFrame:
     return frame.reindex(columns=list(NORMAL_VALUE.values())).reset_index(drop=True)
 
 
+#: ``fiber_profiles_qa_fiber``: by ``fiberProfilesQaFibers`` column after the calibration's, the type it is
+#: stored as. One row per fiber of a calibration, not of an image: every quartz of a run measures the same
+#: calibration, so its 600 fibers per detector are kept once, however many quartzes are loaded.
+PROFILE_FIBER = {
+    "fiberId": "int",
+    "calibObsDate": "datetime",
+    "nSwath": "int",
+    "nMeasured": "int",
+    "fwhm": "float",
+    "fwhmRange": "float",
+    "centroid": "float",
+    "wingFrac": "float",
+    "wingMax": "float",
+    "minimum": "float",
+    "variation": "float",
+    "maskedFrac": "float",
+    "placeholder": "bool",
+    "wingExcess": "float",
+    "fwhmExcess": "float",
+    "replaced": "bool",
+    "donors": "str",
+}
+
+#: What identifies a ``fiber_profiles_qa_fiber`` row: the collection whose quartzes measured it, the detector,
+#: the calibration (the first visit it was built from and the Butler RUN it was read from) and the fiber. Storing
+#: the same key again replaces it. The collection is part of it because two collections can measure one
+#: calibration with different drp_qa versions, a redo beside the QA actor's: each keeps the rows its own detector
+#: metrics were made from.
+PROFILE_FIBER_KEYS = ("collection_name", "camera_name", "calib_visit0", "calib_run", "fiber_id")
+
+#: Columns of ``fiber_profiles_qa_fiber``, in order: the key, the image the rows were last loaded from
+#: (``processing_id``, ``pfs_visit_id``), then the fiber's statistics.
+PROFILE_FIBER_COLUMNS = (
+    *PROFILE_FIBER_KEYS,
+    "processing_id",
+    "pfs_visit_id",
+    *(snakeCase(column) for column in PROFILE_FIBER if column != "fiberId"),
+)
+
 #: Columns of ``slit_offset_confirmed``, in order; the key is `SLIT_OFFSET_CONFIRMED_KEYS`.
 SLIT_OFFSET_CONFIRMED_COLUMNS = (
     "run",
@@ -440,3 +499,83 @@ def slitOffsetConfirmedFrame(rows: pd.DataFrame) -> pd.DataFrame:
     """
     frame = rows.rename(columns=_SLIT_OFFSET_READ)
     return frame.reindex(columns=list(_SLIT_OFFSET_READ.values())).reset_index(drop=True)
+
+
+def profileFiberRows(
+    fibers: pd.DataFrame, processingId: int | Mapping[str, int], collection: str
+) -> pd.DataFrame:
+    """Return ``fiberProfilesQaFibers`` rows as ``fiber_profiles_qa_fiber`` rows.
+
+    Parameters
+    ----------
+    fibers : `pandas.DataFrame`
+        Rows of ``fiberProfilesQaFibers``: `IMAGE_KEYS`, ``calibVisit0``, ``calibRun`` and the columns of
+        `PROFILE_FIBER` (and ``run`` when ``processingId`` is a mapping). One image's rows per
+        calibration: the same fiber of the same calibration given twice is written twice.
+    processingId : `int` or mapping [`str`, `int`]
+        As for `imageRows`.
+    collection : `str`
+        The collection the images were loaded from.
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        `PROFILE_FIBER_COLUMNS`, in order, as Python scalars with `None` where there is no value. A
+        calibration read without its first visit or its RUN has -1 or an empty string there, not a null:
+        both are part of the key.
+    """
+    rows = {
+        "collection_name": [collection] * len(fibers),
+        "camera_name": [
+            cameraName(arm, spectrograph)
+            for arm, spectrograph in zip(fibers["arm"], fibers["spectrograph"], strict=True)
+        ],
+        "calib_visit0": [-1 if value is None else value for value in _column(fibers, "calibVisit0", "int")],
+        "calib_run": [value or "" for value in _column(fibers, "calibRun", "str")],
+        "fiber_id": _column(fibers, "fiberId", "int"),
+        "processing_id": _processingIds(fibers, processingId),
+        "pfs_visit_id": _column(fibers, "visit", "int"),
+    }
+    for column, dtype in PROFILE_FIBER.items():
+        if column != "fiberId":
+            rows[snakeCase(column)] = _column(fibers, column, dtype)
+    return pd.DataFrame(rows, columns=list(PROFILE_FIBER_COLUMNS), dtype=object)
+
+
+def profileFiberFrame(rows: pd.DataFrame) -> pd.DataFrame:
+    """Return ``fiber_profiles_qa_fiber`` rows as ``fiberProfilesQaFibers`` columns.
+
+    Parameters
+    ----------
+    rows : `pandas.DataFrame`
+        Rows of the table (`PROFILE_FIBER_COLUMNS`).
+
+    Returns
+    -------
+    `pandas.DataFrame`
+        ``arm``, ``spectrograph``, ``calibVisit0``, ``calibRun``, ``visit`` (the image the rows were
+        last loaded from), then the columns of `PROFILE_FIBER`, with floats and booleans as such: what
+        `pfs.drp.qa.plotting.fiberProfiles.plotWingExcess` draws.
+    """
+    camera = rows["camera_name"].astype(str)
+    frame = pd.DataFrame(
+        {
+            "arm": camera.str[0],
+            "spectrograph": camera.str[1:].astype("int64"),
+            "calibVisit0": rows["calib_visit0"].astype("int64"),
+            "calibRun": rows["calib_run"].astype(str),
+            "visit": rows["pfs_visit_id"].astype("int64"),
+        }
+    )
+    for column, dtype in PROFILE_FIBER.items():
+        values = rows[snakeCase(column)]
+        if dtype == "float":
+            values = pd.to_numeric(values, errors="coerce").astype("float64")
+        elif dtype == "int":
+            # The fiber is part of the key; a count the table lacks stays missing.
+            values = values.astype("int64") if column == "fiberId" else pd.to_numeric(values).astype("Int64")
+        elif dtype == "bool":
+            # A null is a fiber whose flag was not stored: not a copy, not a placeholder.
+            values = values.map(lambda value: False if pd.isna(value) else bool(value)).astype(bool)
+        frame[column] = values.to_numpy()
+    return frame.reset_index(drop=True)

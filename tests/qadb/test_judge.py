@@ -87,10 +87,11 @@ def testTheFramesAsLoaded(loaded):
 
 
 class TestStoredNumbers:
-    def testTheGatesThreeTables(self, loaded):
+    def testTheGatesFourTables(self, loaded):
         numbers = storedNumbers(loaded, COLLECTION, [(101, 108)])
-        assert set(numbers) == {"iq", "lines", "twilight"}
+        assert set(numbers) == {"iq", "lines", "twilight", "profiles"}
         assert len(numbers["iq"]) == 16 and len(numbers["lines"]) == 32 and numbers["twilight"].empty
+        assert numbers["profiles"].empty  # these frames were loaded without the calibration's metrics
         assert all(PROCESSING_ID in table for table in numbers.values())
         assert set(gate(**numbers)["qaStatus"]) == {"PASS"}
 

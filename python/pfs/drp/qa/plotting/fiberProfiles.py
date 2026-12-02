@@ -30,7 +30,7 @@ def plotWingExcess(
     previous: pd.DataFrame | None = None,
     *,
     limit: float = WING_EXCESS_LIMIT,
-    title: str = "Wing light above the neighbouring fibers",
+    title: str = "Wing light above the neighboring fibers",
     previousLabel: str = "in force",
 ) -> Figure:
     """Return each fiber's wing excess against its fiber number, one panel per arm.
@@ -54,7 +54,8 @@ def plotWingExcess(
     -------
     `matplotlib.figure.Figure`
         A panel per arm the calibration holds, sharing both axes. Fibers under the limit are small
-        grey points; over it, a measured profile is a filled circle and a copy a diamond.
+        gray points; over it, a measured profile is a filled circle and a copy a diamond. Every mark
+        is named in the legend.
     """
     arms = [arm for arm in _ARMS if not fibers.empty and arm in set(fibers["arm"].astype(str))]
     fig = Figure(figsize=(12, 2.4 * max(len(arms), 1) + 1.0))
@@ -70,7 +71,13 @@ def plotWingExcess(
         over = sub["wingExcess"] > limit
         copy = sub["replaced"].astype(bool)
         ax.scatter(
-            sub["fiberId"][~over], sub["wingExcess"][~over], s=5, color=_UNDER, linewidths=0, rasterized=True
+            sub["fiberId"][~over],
+            sub["wingExcess"][~over],
+            s=5,
+            color=_UNDER,
+            linewidths=0,
+            rasterized=True,
+            label="under the limit",
         )
         if previous is not None and not previous.empty:
             old = previous[(previous["arm"].astype(str) == arm) & (previous["wingExcess"] > limit)]
@@ -131,7 +138,7 @@ def plotWingExcess(
             color="#8a8982",
             fontsize=9,
         )
-    axes[len(axes) // 2].set_ylabel("wing fraction above the neighbouring fibers")
+    axes[len(axes) // 2].set_ylabel("wing fraction above the neighboring fibers")
     axes[-1].set_xlabel("fiber number, in order along the slits")
     handles, labels = axes[0].get_legend_handles_labels()
     for ax in axes[1:]:

@@ -219,7 +219,7 @@ def main(argv=None) -> int:
         figure = plotWingExcess(
             fibers,
             before,
-            title=f"{label}: wing light above the neighbouring fibers",
+            title=f"{label}: wing light above the neighboring fibers",
             previousLabel=args.previous or "in force",
         )
         figure.savefig(path, dpi=130, bbox_inches="tight")

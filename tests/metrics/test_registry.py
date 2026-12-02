@@ -8,6 +8,7 @@ from pfs.drp.qa.metrics.registry import (
     BIAS,
     CHECKS,
     DARK,
+    DIFFERENCE,
     DITHERED,
     DOME_FLAT,
     DOT_ROACH,
@@ -48,6 +49,9 @@ PAIRS = {
     "twilightLevel": (FIXED, 2.0, 3.0),
     "twilightScatter": (FIXED, 1.5, 2.5),
     "twilightPatch": (FIXED, 2.5, 4.0),
+    "profileWingExcess": (FIXED, 0.01, 0.05),
+    "profileWidth": (RELATIVE, 2.0, 4.0),
+    "profileWingFraction": (DIFFERENCE, 0.008, 0.015),
     "width": (RELATIVE, 3.0, 5.0),
     "scatterX": (RELATIVE, 20.0, 50.0),
     "scatterY": (RELATIVE, 50.0, 150.0),
@@ -56,9 +60,22 @@ PAIRS = {
 }
 
 
-def testFourteenPairs():
+def testSeventeenPairs():
     assert {name: (check.kind, check.warn, check.fail) for name, check in CHECKS.items()} == PAIRS
-    assert len(CHECKS) == 14
+    assert len(CHECKS) == 17
+
+
+def testTheCalibrationReportListsByTheWingExcessWarn():
+    """The limit ``drpQa.py calib profiles`` lists a fiber by is the check's WARN: one number, in the registry."""
+    from pfs.drp.qa.metrics.fiberProfiles import WING_EXCESS_LIMIT
+
+    assert WING_EXCESS_LIMIT == CHECKS["profileWingExcess"].warn == 0.01
+    # The calibration is judged on every quartz, however it is lit; its width per camera.
+    # The wing excess needs no normal value: it is judged on every quartz, however it is lit. The width and the
+    # wing fraction are judged on the full-slit quartz, whose normal values they are compared with, per camera.
+    assert CHECKS["profileWingExcess"].frames == ("quartz", "iisQuartz")
+    assert CHECKS["profileWidth"].frames == CHECKS["profileWingFraction"].frames == ("quartz",)
+    assert CHECKS["profileWidth"].by == CHECKS["profileWingFraction"].by == ("camera",)
 
 
 def testChecksAreWellFormed():
@@ -67,8 +84,9 @@ def testChecksAreWellFormed():
         assert 0 < check.warn < check.fail
         assert check.frames and set(check.frames) <= set(FRAME_TYPES)
         assert check.metrics and all(metric in METRIC_SPECS for metric in check.metrics)
-        # A relative check says what its normal value is kept per; a fixed one has none.
-        assert bool(check.by) == (check.kind == RELATIVE)
+        # A check against a normal value says what the value is kept per; a fixed one has none.
+        assert check.kind in (FIXED, RELATIVE, DIFFERENCE)
+        assert bool(check.by) == (check.kind != FIXED)
         if check.by:
             assert check.by[0] in ("camera", "arm")
 
@@ -84,10 +102,10 @@ def testScienceFramesHaveOnlyTheFixedChecks():
 
 
 def testOneRelativeCheckPerMetricAndFrameType():
-    """A normal value is keyed by metric and frame type: two relative checks may not share one."""
+    """A normal value is keyed by metric and frame type: two checks against one may not share it."""
     seen = set()
     for check in CHECKS.values():
-        if check.kind != RELATIVE:
+        if check.kind == FIXED:
             continue
         for metric in check.metrics:
             for frame in check.frames:
@@ -362,6 +380,11 @@ def testLimits():
     assert (warn, fail) == pytest.approx((60.0, 40.0))
     # Negative control: the direction matters.
     assert CHECKS["linesPerFiberArc"].limits(normal=80.0, higherIsWorse=True)[0] != pytest.approx(60.0)
+    # A difference check's limits are the normal value plus them, in the metric's units: near zero too.
+    assert CHECKS["profileWingFraction"].limits(normal=0.0660) == pytest.approx((0.0740, 0.0810))
+    assert CHECKS["profileWingFraction"].limits(normal=0.0005) == pytest.approx((0.0085, 0.0155))
+    # Negative control: it is not a percentage of the normal value.
+    assert CHECKS["profileWingFraction"].limits(normal=0.0660)[0] != pytest.approx(0.0660 * 1.00008)
 
 
 def testSpecs():

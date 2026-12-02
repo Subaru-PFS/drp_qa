@@ -42,6 +42,67 @@ made, and earlier sections to the weekly tag alone.
 - **`drpQa.py redo`: the plan's table counts each row's own images** (PIPE2D-2019) — gated and unvalidated
   visits of one sequence type and cadence each showed the images of both. The total under the table was right.
 
+## [0.22.0] - 2026-12-01
+
+### Added
+
+- **`fiberProfilesQa` runs after each quartz, and its numbers are loaded into qadb** (PIPE2D-2039) — the task
+  joins `pipelines/drpQA.yaml`, so the QA actor measures the `fiberProfiles` calibration in force on each quartz;
+  any other visit is skipped at its raw header. `drpQa.py load` stores `fiberProfilesQaMetrics` per image in
+  `fiber_profiles_qa`, with the calibration it is of, and `fiberProfilesQaFibers` in `fiber_profiles_qa_fiber`,
+  keyed by the collection, the camera, the calibration (`calib_visit0`, `calib_run`) and the fiber: each load
+  reads the rows for one image per calibration and replaces the calibration's in its collection, so a collection
+  keeps them once however many quartzes measured it, and a redo of the same calibration keeps its own.
+  `qadb.reader.readFiberProfiles` and `readProfileFibers` read them back. Needs the `spt_qa_database` revision
+  `26b384a2aeac`. A redo's measure pass runs the task too (`comparison.reduction.MEASURE_LABELS`), and the
+  task's files count towards `drpQaVersion` again.
+- **Two checks judge the `fiberProfiles` calibration in force, on each quartz** (PIPE2D-2039) —
+  `profileWingExcess`, fixed: the measured profile with the most wing light above its slit neighbors
+  (`maxWingExcess`), WARN at 0.01 and FAIL at 0.05, on a quartz however it is lit. Of the 16 detectors of every
+  calibration from Run24 to Run31, 8 to 10 read over 0.01. Over 0.05 read 7 of Run31's (0.056 to 0.27) and 6 of
+  Run24's, none of Run30's (0.047 at most), and one each of Run25's, Run28's and Run29's (0.060, 0.110 and 0.053,
+  one fiber each). `profileWidth`, relative: the median profile width (`medProfileFwhm`) against the camera's
+  normal value, WARN at +2 % and FAIL at +4 %, on the full-slit quartz; a camera's moved by 1.3 % at most
+  between the Run25 to Run31 calibrations. They judge the calibration: a quartz reduced with it carries the same
+  verdict of them as the next until the calibration is rebuilt, so a visit's verdict on a quartz can now be a
+  `WARN` or `FAIL` of the calibration. One that passes says nothing of the frame and does not make an image
+  `PASS`: a quartz with nothing of its own judged stays `UNKNOWN`.
+  `gate`, `measurements`, `normalValues.candidates` and `qadb.judge.storedNumbers` take the calibration's
+  metrics (`profiles`); `drpQa.py values` makes the width's normal values, and does not leave a quartz out of the
+  others because its calibration fails. The Run31 fault is in `tests/metrics/test_knownFaults.py`, on the stored
+  metrics of the Run30 and Run31 calibrations. `EXCLUSIONS` names the calibration's other statistics.
+  `drpQa.py judge` and `values` need the `spt_qa_database` revision too.
+- **A third kind of check, `DIFFERENCE`, and `profileWingFraction`** (PIPE2D-2039) — a difference check compares
+  a number with the camera's normal value, as a relative check does, with its limits in the metric's own units
+  and not in per cent: for a number that sits near zero on some cameras. `profileWingFraction` judges the
+  calibration's median wing fraction (`medWingFrac`) so, on each full-slit quartz: WARN at +0.008 and FAIL at
+  +0.015 from the camera's normal value. Between the Run24 to Run31 calibrations a camera's rose by 0.005 at most from one
+  to the next, but b4's, by 0.017 to 0.020 in three of five; in per cent b4's steps (+26 %, +36 %) are smaller
+  than r4's, m4's and n3's, and n1's value is 0.0005. `drpQa.py values` makes the normal values, prints a
+  difference check's shift in the metric's units and refuses one beyond FAIL without a reason, so a camera whose
+  calibration stepped is looked at once, when the run's values are made: within a run every quartz equals the
+  run's own value, and in a redo, where the values in force are the same run's, the two normal-value checks show
+  nothing. b4's step from Run30 to Run31 is in `tests/metrics/test_knownFaults.py`.
+
+### Changed
+
+- **`metrics.fiberProfiles.WING_EXCESS_LIMIT` is the WARN of `profileWingExcess`** (PIPE2D-2039) — read from the
+  registry, which holds every limit; its value is unchanged.
+- **`plotWingExcess` names the fibers under the limit in its legend** (PIPE2D-2039) — the small gray points had no
+  entry. Its title and axis label, and `drpQa.py calib profiles`' figure title, read "neighboring".
+
+## [0.21.0] - 2026-12-01
+
+### Changed
+
+- **A bootstrap's arcs and traces are a cadence of their own** (PIPE2D-2044) — `comparison.classify` gives the
+  sequences named `Bootstrap` (`BOOTSTRAP_SEQUENCES`; with the lamp from Run30, `Bootstrap (Ne)`) the cadence
+  `bootstrap`, by what they are. They were `set`, `daily` or `single` by the number of visits in a sequence and
+  of nights their name recurred on: `set` through Run28, where a bootstrap sequence had two or three visits, so
+  the defaults of `drpQa.py calib inputs` and `calib validate` and the dashboard's set events took them for part
+  of the calibration set. They stay unvalidated, and count towards no set and no daily. `drpQa.py redo --cadence`
+  takes `bootstrap`.
+
 ## [0.20.0] - 2026-12-01
 
 ### Added
