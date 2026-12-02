@@ -185,8 +185,8 @@ def lampOf(cmdStr: str | None, sequenceType: str | None = None) -> str | None:
 
 
 def speciesOf(lamp: str | None) -> tuple[str, ...]:
-    """Return the species a lamp name from `lampOf` gives; empty if unknown."""
-    if not lamp:
+    """Return the species a lamp name from `lampOf` gives; empty if unknown, or no name (None, NaN)."""
+    if not isinstance(lamp, str) or not lamp:
         return ()
     return LAMP_SPECIES.get(lamp.replace(" (IIS)", "").strip().lower(), ())
 
@@ -511,9 +511,9 @@ def speciesTable(visits: pd.DataFrame, lineMetrics: pd.DataFrame) -> pd.DataFram
         visits[["visit", "iic_sequence_id", "k", "species"]].rename(columns={"species": "lampSpecies"}),
         on="visit",
     )
-    table = table[[s in lamp for s, lamp in zip(table["species"], table["lampSpecies"], strict=False)]].drop(
-        columns="lampSpecies"
-    )
+    ofLamp = [s in lamp for s, lamp in zip(table["species"], table["lampSpecies"], strict=False)]
+    # A Series, not the list: with no row left, an empty list would select no columns.
+    table = table[pd.Series(ofLamp, index=table.index, dtype=bool)].drop(columns="lampSpecies")
     best = table.groupby(["iic_sequence_id", "arm", "spectrograph", "species"])["nLines"].transform("max")
     table["linesRatio"] = table["nLines"] / best
     return table.reindex(columns=columns).sort_values([*_DETECTOR, "species"]).reset_index(drop=True)
