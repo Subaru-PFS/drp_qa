@@ -3,33 +3,27 @@
 Extraction weights every exposure by the calibration's profiles, so a profile
 that carries another fiber's light, or that is a copy of its neighbours and
 not a measurement, biases every spectrum of that fiber for the run. This task
-stores, per detector, one row per fiber of the calibration and the detector's
-metrics; the measurement is the stack-free `pfs.drp.qa.metrics.fiberProfiles`.
-It stores numbers only and judges nothing.
+stores, per detector, one row per fiber of the calibration, the detector's
+metrics, and drp_stella's own statistics of every swath of every fiber. The
+first two are the stack-free `pfs.drp.qa.metrics.fiberProfiles`; the third is
+``FiberProfile.calculateStatistics``, laid out as a table. It stores numbers
+only and judges nothing.
 
-The calibration measured is the one the collections resolve for the visit.
-``calibVisit0`` and ``calibRun`` in both tables say which calibration a row is of
-and where it was read from.
-
-It runs in two places:
-
-- In ``drpQA.yaml``, after each visit: a visit that is not a quartz (``obsType``
-  ``trace``) is skipped from its raw header before the calibration is read, so it
-  costs the header and the pfsConfig there, and on a quartz the calibration in
-  force is measured. ``drpQa.py load`` stores the detector metrics per image and
-  the per-fiber rows once per calibration (`pfs.drp.qa.qadb.loader`).
-- In a pipeline of its own, ``pipelines/fiberProfilesQa.yaml``, which
-  ``drpQa.py calib profiles`` runs on a candidate calibration before it is
-  certified: with the candidate's collection first in the inputs the calibration
-  resolved is the candidate. It sets ``anyFrameType``, which measures on a visit
-  of any type.
+A calibration is built once a run, and that is when it is measured: the task
+has a pipeline of its own, ``pipelines/fiberProfilesQa.yaml``, which
+``drpQa.py calib profiles`` runs on a candidate calibration before it is
+certified, and it is not in ``drpQA.yaml``. The calibration measured is the one
+the collections resolve for the visit, so with the candidate's collection first
+in the inputs it is the candidate. The visit may be of any type: it gives the
+date the calibration is resolved at, the fiber configuration and the detectors
+it exposed. ``calibVisit0`` and ``calibRun`` in every table say which
+calibration a row is of and where it was read from.
 """
 
 from typing import Any
 
 import numpy as np
 from lsst.daf.butler import DeferredDatasetHandle
-from lsst.pex.config import Field
 from lsst.pipe.base import (
     InputQuantizedConnection,
     NoWorkFound,
@@ -45,8 +39,13 @@ from lsst.pipe.base.connectionTypes import Output as OutputConnection
 from lsst.pipe.base.connectionTypes import PrerequisiteInput as PrerequisiteConnection
 
 from pfs.datamodel import TargetType
-from pfs.drp.qa.metrics.fiberProfiles import FIBER_TABLE_COLUMNS, METRICS, profileQa
-from pfs.drp.qa.metrics.lineResiduals import frameType
+from pfs.drp.qa.metrics.fiberProfiles import (
+    FIBER_TABLE_COLUMNS,
+    METRICS,
+    STELLA_STATISTICS,
+    profileQa,
+    stellaStatistics,
+)
 
 __all__ = ["FiberProfilesQaConfig", "FiberProfilesQaConnections", "FiberProfilesQaTask", "expectedFibers"]
 
@@ -59,7 +58,7 @@ class FiberProfilesQaConnections(
 
     rawMetadata = InputConnection(
         name="raw.metadata",
-        doc="The raw exposure's header: whether the visit is a quartz (W_SEQTYP, W_SEQNAM).",
+        doc="The raw exposure's header. Nothing of it is read: it gives a quantum to each detector exposed.",
         storageClass="PropertyList",
         dimensions=("instrument", "visit", "arm", "spectrograph"),
     )
@@ -77,8 +76,8 @@ class FiberProfilesQaConnections(
     fiberProfiles = PrerequisiteConnection(
         name="fiberProfiles",
         doc=(
-            "The calibration that is measured: the fiber profiles the collections resolve for the visit; read"
-            " only on a quartz. A quartz without one is skipped."
+            "The calibration that is measured: the fiber profiles the collections resolve for the visit. A"
+            " detector without one is skipped."
         ),
         storageClass="FiberProfileSet",
         dimensions=("instrument", "arm", "spectrograph"),
@@ -109,20 +108,22 @@ class FiberProfilesQaConnections(
         storageClass="DataFrame",
         dimensions=("instrument", "visit", "arm", "spectrograph"),
     )
+    fiberProfilesQaSwaths = OutputConnection(
+        name="fiberProfilesQaSwaths",
+        doc=(
+            "drp_stella's statistics of each swath of each fiber (``FiberProfile.calculateStatistics``):"
+            " ``visit``, ``arm``, ``spectrograph``, ``calibVisit0``, ``calibRun``, ``fiberId``, ``swath`` (its"
+            " place up the detector, from 0), ``row`` (the detector row at its middle), then "
+            + ", ".join(f"``{name}``" for name in STELLA_STATISTICS)
+            + "."
+        ),
+        storageClass="DataFrame",
+        dimensions=("instrument", "visit", "arm", "spectrograph"),
+    )
 
 
 class FiberProfilesQaConfig(PipelineTaskConfig, pipelineConnections=FiberProfilesQaConnections):
     """Configuration for FiberProfilesQaTask."""
-
-    anyFrameType = Field(
-        dtype=bool,
-        default=False,
-        doc=(
-            "Measure on every visit, whatever its header says: to measure the calibration a chosen visit"
-            " resolves (drpQa.py calib profiles sets it), or for raws without W_SEQTYP. With a data query that"
-            " selects the visits; never in a nightly run."
-        ),
-    )
 
 
 def expectedFibers(pfsConfig: Any, spectrograph: int) -> np.ndarray:
@@ -163,12 +164,9 @@ class FiberProfilesQaTask(PipelineTask):
         dataId = dict(**inputRefs.rawMetadata.dataId.mapping)
         inputs = butlerQC.get(inputRefs)
         pfsConfig = inputs.get("pfsConfig")
-        obsType = frameType(inputs["rawMetadata"], getattr(pfsConfig, "header", None))
-        if obsType != "trace" and not self.config.anyFrameType:
-            raise NoWorkFound(f"{dataId}: not a quartz ({obsType})")
         fiberProfiles = inputs.get("fiberProfiles")
         if fiberProfiles is None:
-            raise NoWorkFound(f"{dataId}: a quartz with no fiberProfiles calibration to measure")
+            raise NoWorkFound(f"{dataId}: no fiberProfiles calibration to measure")
         calibRun = getattr(inputRefs.fiberProfiles, "run", "") or ""
         try:
             outputs = self.run(
@@ -197,7 +195,7 @@ class FiberProfilesQaTask(PipelineTask):
 
         Returns
         -------
-        fiberProfilesQaFibers, fiberProfilesQaMetrics : `pandas.DataFrame`
+        fiberProfilesQaFibers, fiberProfilesQaMetrics, fiberProfilesQaSwaths : `pandas.DataFrame`
             See the connections.
 
         Raises
@@ -232,4 +230,10 @@ class FiberProfilesQaTask(PipelineTask):
             values["maxWingExcess"],
             values["maxWingExcessReplaced"],
         )
-        return Struct(fiberProfilesQaFibers=fibers, fiberProfilesQaMetrics=metrics)
+        calibration = {"calibVisit0": int(getattr(identity, "visit0", -1)), "calibRun": calibRun}
+        image = {key: dataId[key] for key in ("visit", "arm", "spectrograph")}
+        swaths = stellaStatistics(fiberProfiles)
+        swaths = swaths.assign(**image, **calibration)[[*image, *calibration, *swaths.columns]]
+        return Struct(
+            fiberProfilesQaFibers=fibers, fiberProfilesQaMetrics=metrics, fiberProfilesQaSwaths=swaths
+        )

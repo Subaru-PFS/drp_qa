@@ -26,7 +26,6 @@ from pfs.drp.qa.metrics.normalValues import accepted, candidates, compare, fixed
 from pfs.drp.qa.qadb.reader import (
     LAST_VISIT,
     PROCESSING_ID,
-    readFiberProfiles,
     readGate,
     readNormalValues,
     readQadb,
@@ -60,20 +59,12 @@ def storedNumbers(
     Returns
     -------
     `dict` [`str`, `pandas.DataFrame`]
-        ``iq``, ``lines``, ``twilight`` and ``profiles``, each with
+        ``iq``, ``lines`` and ``twilight``, each with
         `pfs.drp.qa.qadb.reader.PROCESSING_ID`.
     """
-    names = {
-        "iq": "iqQaMetrics",
-        "lines": "dmLineResidualMetrics",
-        "twilight": "twilightMetrics",
-        "profiles": "fiberProfilesQaMetrics",
-    }
+    names = {"iq": "iqQaMetrics", "lines": "dmLineResidualMetrics", "twilight": "twilightMetrics"}
     # One read per range: what lies between two ranges is not read.
     reads = [readQadb(qadb, collection, int(lo), int(hi)) for lo, hi in visitRanges]
-    # The fiberProfiles calibration's metrics are read on their own: readQadb's tables are the dashboard's too.
-    for read, (lo, hi) in zip(reads, visitRanges, strict=True):
-        read["fiberProfilesQaMetrics"] = readFiberProfiles(qadb, collection, int(lo), int(hi))
 
     def select(source: str) -> pd.DataFrame:
         # Concatenate only the non-empty reads: an empty range would otherwise drag the dtypes to
@@ -234,13 +225,12 @@ def makeValues(
     numbers = storedNumbers(qadb, collection, visitRanges, arms)
     inForce = readNormalValues(qadb, baseline or collection)
     # The calibration frames are first judged by the values in force: the start-of-run check. A frame that
-    # fails a fixed check is not a calibration frame to take a normal value from. The fiberProfiles calibration's
-    # check is left out of that: it judges the calibration, and a quartz is no worse a frame for it.
+    # fails a fixed check is not a calibration frame to take a normal value from.
     judged = judge(measurements(numbers["iq"], numbers["lines"]), inForce[inForce["validFrom"] < validFrom])
     failed = fixedFailures(judged)
     if len(failed):
         log(f"{len(failed)} images fail a fixed check and are left out of the normal values")
-    made = candidates(numbers["iq"], numbers["lines"], exclude=failed, profiles=numbers["profiles"])
+    made = candidates(numbers["iq"], numbers["lines"], exclude=failed)
     compared = compare(made, inForce, validFrom)
     stored, refused = accepted(compared, collection, validFrom, acceptedBy, reason=reason, when=now())
     if store and len(stored):

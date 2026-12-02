@@ -237,7 +237,10 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/plotting/calibInputs.py",
     "python/pfs/drp/qa/plotting/fiberProfiles.py",
     "python/pfs/drp/qa/plotting/masterNoise.py",
-    # drpQa.py calib profiles runs fiberProfilesQa from this pipeline of its own; a redo runs drpQA.yaml's.
+    # fiberProfilesQa is not in drpQA.yaml: drpQa.py calib profiles runs it from a pipeline of its own, on a
+    # calibration when it is built, and a redo runs none of it.
+    "python/pfs/drp/qa/fiberProfilesQa.py",
+    "python/pfs/drp/qa/metrics/fiberProfiles.py",
     "pipelines/fiberProfilesQa.yaml",
     # The tasks write numbers only: the limits and the judging cannot change them.
     "python/pfs/drp/qa/metrics/registry.py",

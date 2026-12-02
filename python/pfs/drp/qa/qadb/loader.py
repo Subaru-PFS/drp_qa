@@ -8,8 +8,7 @@ its images (from their ``pfsArm`` headers).
 
 The tasks store numbers only. The verdict is given here, once per image, by
 `pfs.drp.qa.metrics.gate.gate`, from the numbers just read and the collection's
-normal values in qadb, and written to ``qa_gate``. A quartz is also judged on
-the ``fiberProfiles`` calibration it is reduced with.
+normal values in qadb, and written to ``qa_gate``.
 
 A twilight exposure is judged against the other exposures of its sequence, so
 it has no numbers to judge until the sequence is complete. When a visit being
@@ -21,14 +20,16 @@ then, and without an opdb, a twilight image is ``UNKNOWN``; a twilight visit
 loaded again when its sequence cannot be measured (no opdb is given, say) is
 judged on the numbers ``twilight_qa`` already holds for it.
 
-``fiberProfilesQa`` measures the ``fiberProfiles`` calibration in force on each
-quartz. Its detector metrics are loaded per image (``fiber_profiles_qa``), with
-the calibration they are of; its per-fiber rows are the same on every quartz of
-the calibration, so each load reads them for one image per calibration and
-writes them under the collection and the calibration
-(``fiber_profiles_qa_fiber``, `calibrationFibers`): a later load of another
-quartz of the collection replaces the same rows, and they name the image they
-were last loaded from.
+``fiberProfilesQa`` measures a ``fiberProfiles`` calibration when it is built
+(``drpQa.py calib profiles``), into a collection of the candidate's own. A load
+of that collection stores its detector metrics per image
+(``fiber_profiles_qa``), with the calibration they are of, and no verdict: no
+image is judged on a calibration. Its per-fiber rows and its per-swath
+statistics are the calibration's, the same on every visit that measured it, so
+each load reads them for one image per calibration and writes them under the
+collection and the calibration (``fiber_profiles_qa_fiber``,
+``fiber_profiles_qa_swath``, `calibrationFibers`): a later load replaces the
+same rows, and they name the image they were last loaded from.
 """
 
 import time
@@ -53,12 +54,14 @@ from pfs.drp.qa.qadb.tables import (
     LINE_RESIDUAL,
     LINE_RESIDUAL_METRIC,
     PROFILE_FIBER_KEYS,
+    PROFILE_SWATH_KEYS,
     QA_GATE,
     TWILIGHT_QA,
     TableSpec,
     gateRows,
     imageRows,
     profileFiberRows,
+    profileSwathRows,
 )
 from pfs.drp.qa.qadb.writer import UNKNOWN_VERSION, deleteRows, ensureVisits, processingId, upsert
 from pfs.drp.qa.utils.provenance import commonPipeline
@@ -67,6 +70,8 @@ __all__ = [
     "MODES",
     "PROFILE_FIBERS",
     "PROFILE_FIBER_TABLE",
+    "PROFILE_SWATHS",
+    "PROFILE_SWATH_TABLE",
     "SPECS",
     "TABLES",
     "calibrationFibers",
@@ -101,6 +106,10 @@ SPECS: dict[str, TableSpec] = {
 #: The per-fiber table ``fiberProfilesQa`` stores, and the qadb table it is loaded into, once per calibration.
 PROFILE_FIBERS = "fiberProfilesQaFibers"
 PROFILE_FIBER_TABLE = "fiber_profiles_qa_fiber"
+
+#: The per-swath table it stores, and the qadb table that is loaded into, once per calibration too.
+PROFILE_SWATHS = "fiberProfilesQaSwaths"
+PROFILE_SWATH_TABLE = "fiber_profiles_qa_swath"
 
 #: What tells one detector's calibration from another in ``fiberProfilesQaMetrics``.
 _CALIBRATION = ("arm", "spectrograph", "calibVisit0", "calibRun")
@@ -236,12 +245,16 @@ def twilightMetrics(
 
 
 def calibrationFibers(
-    butler: Any, collection: str, profiles: pd.DataFrame, log: Callable[[str], None] = print
+    butler: Any,
+    collection: str,
+    profiles: pd.DataFrame,
+    log: Callable[[str], None] = print,
+    table: str = PROFILE_FIBERS,
 ) -> pd.DataFrame:
     """Read the per-fiber rows of each calibration among the images loaded, once per calibration.
 
-    Every quartz of a calibration stores the same rows, so of the images of one load they are read for
-    the first of each detector's calibration and no other: one visit for a night, a few for a run.
+    Every visit a calibration is measured on stores the same rows, so of the images of one load they
+    are read for the first of each detector's calibration and no other.
 
     Parameters
     ----------
@@ -254,11 +267,14 @@ def calibrationFibers(
         ``calibRun`` say which calibration each image measured.
     log : callable, optional
         Where progress goes.
+    table : `str`, optional
+        The table read: ``fiberProfilesQaFibers``, or ``fiberProfilesQaSwaths`` for the per-swath
+        statistics, which are the calibration's in the same way.
 
     Returns
     -------
     `pandas.DataFrame`
-        ``fiberProfilesQaFibers`` rows of one image per detector and calibration, with ``run``, the
+        The table's rows of one image per detector and calibration, with ``run``, the
         Butler RUN of that image's metrics. No rows when ``profiles`` has none, or the collection
         holds no per-fiber table for those images.
     """
@@ -268,11 +284,9 @@ def calibrationFibers(
     images = profiles[[*keys, "calibVisit0", "calibRun", "run"]].drop_duplicates(keys)
     first = images.sort_values("visit", kind="stable").drop_duplicates(list(_CALIBRATION))
     try:
-        fibers = readMetrics(
-            butler, sorted(set(first["visit"])), PROFILE_FIBERS, collections=[collection], log=log
-        )
+        fibers = readMetrics(butler, sorted(set(first["visit"])), table, collections=[collection], log=log)
     except LookupError:
-        log(f"{PROFILE_FIBERS}: none in {collection} for the {len(first)} calibration(s) measured")
+        log(f"{table}: none in {collection} for the {len(first)} calibration(s) measured")
         return pd.DataFrame(columns=[*keys, "run"])
     # The image says which calibration its rows are of: the first of each calibration, and no other image.
     return fibers.drop(columns=["calibVisit0", "calibRun"], errors="ignore").merge(
@@ -435,7 +449,7 @@ def loadCollection(
     sink = _DryRun(dryRun) if dryRun is not None else None
     iq, summary = tables["iqQaMetrics"], tables["dmLineResidualSummary"]
     reduction = tables["reductionStats"]  # detector health: standalone, not a long partner of a table
-    profiles = tables[FIBER_PROFILES.source]  # the calibration in force on a quartz: standalone too
+    profiles = tables[FIBER_PROFILES.source]  # a calibration measured when it was built: standalone too
 
     # A twilight is measured with its sequence, once that is complete.
     twilightVisits = sorted(set(iq.loc[iq["obsType"] == "twilight", "visit"])) if "obsType" in iq else []
@@ -532,14 +546,19 @@ def loadCollection(
         fiberRows = profileFiberRows(
             calibrationFibers(butler, collection, profiles, log=log), ids, collection
         )
+        swathRows = profileSwathRows(
+            calibrationFibers(butler, collection, profiles, log=log, table=PROFILE_SWATHS), ids, collection
+        )
         if sink is not None:
             write(FIBER_PROFILES.name, profileRows, list(FIBER_PROFILES.keys))
             write(PROFILE_FIBER_TABLE, fiberRows, list(PROFILE_FIBER_KEYS))
+            write(PROFILE_SWATH_TABLE, swathRows, list(PROFILE_SWATH_KEYS))
         else:
             with qadb.connection() as conn:
                 deleteRows(qadb, FIBER_PROFILES.name, profileRows[list(KEYS)].drop_duplicates(), conn=conn)
                 write(FIBER_PROFILES.name, profileRows, list(FIBER_PROFILES.keys), conn=conn)
                 write(PROFILE_FIBER_TABLE, fiberRows, list(PROFILE_FIBER_KEYS), conn=conn)
+                write(PROFILE_SWATH_TABLE, swathRows, list(PROFILE_SWATH_KEYS), conn=conn)
 
     # One verdict per image, from every number it has. The row takes the processing of the image's first
     # table loaded (imageQualityQa's, then dmLineResiduals', then the twilight's), so a later load replaces it.
@@ -556,11 +575,7 @@ def loadCollection(
             log(f"twilight: {held['visit'].nunique()} visit(s) judged on the metrics qadb holds for them")
             judgedTwilight = pd.concat([twilight, held], ignore_index=True)
     verdicts = gate(
-        iq=iq,
-        lines=tables["dmLineResidualMetrics"],
-        twilight=judgedTwilight,
-        normalValues=normalValues,
-        profiles=profiles,
+        iq=iq, lines=tables["dmLineResidualMetrics"], twilight=judgedTwilight, normalValues=normalValues
     )
     verdicts = verdicts.merge(imageRuns(iq, summary, twilight), on=list(IMAGE_KEYS), how="left")
     orphans = verdicts["run"].isna()

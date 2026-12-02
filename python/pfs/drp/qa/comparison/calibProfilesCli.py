@@ -1,19 +1,19 @@
 r"""``drpQa.py calib profiles``: measure candidate fiberProfiles calibrations before one is certified.
 
 ``run`` measures each candidate with ``fiberProfilesQa``, the candidate's collection first in the inputs
-so its ``fiberProfiles`` is the one resolved, into ``<prefix>/<label>``. A candidate with an empty
-collection is the inputs as they are: the calibration in force. With ``-o`` (the report's file) it then
-draws the candidate's figures into the directory ``<report>-<label>`` beside it (`drawFigures`): each
-detector's profile shapes and per-swath statistics, a mosaic of the statistics per arm, and the
-statistics as ``statistics.parquet``. ``report`` reads each candidate's
+so its ``fiberProfiles`` is the one resolved, into ``<prefix>/<label>``, and loads what it measured into
+qadb under that collection (`pfs.drp.qa.qadb.loader.loadCollection`): the detector metrics, the per-fiber
+rows and drp_stella's per-swath statistics, which the dashboard's report on a calibration is drawn from.
+``--no-load`` measures only. A candidate with an empty collection is the inputs as they are: the
+calibration in force. ``report`` reads each candidate's
 ``fiberProfilesQaFibers`` and ``fiberProfilesQaMetrics`` from the Butler and writes the Markdown report
 of `pfs.drp.qa.comparison.calibProfiles`, with a figure per candidate: what to do before certifying, the
 fibers whose wing light stands above their neighbours' (measured ones and copies apart), and each
-detector's numbers, with links to the figures ``run`` drew. With ``--previous`` the candidate is set against the calibration in force, which
+detector's numbers. With ``--previous`` the candidate is set against the calibration in force, which
 then gets no section of its own.
 
     drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
-        --candidate asis= --candidate new=u/wtg/run31/fiberProfilesGen -o profiles-run31.md
+        --candidate asis= --candidate new=u/wtg/run31/fiberProfilesGen
     drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate asis= --candidate new=u/wtg/run31/fiberProfilesGen --previous asis -o profiles-run31.md
 
@@ -36,19 +36,9 @@ import sys
 import time
 from pathlib import Path
 
-import pandas as pd
+from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources
 
-from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources, sampleFibers
-from pfs.drp.qa.metrics.fiberProfiles import WING_EXCESS_LIMIT, iterProfiles, stellaStatistics
-
-__all__ = ["candidateCommand", "candidates", "drawFigures", "figureDirectory", "main"]
-
-#: Fibers named in a detector's profile-shape figure, and fibers drawn swath by swath in it.
-NAMED_FIBERS = 6
-SAMPLE_FIBERS = 25
-
-#: Resolution of the figures.
-FIGURE_DPI = 110
+__all__ = ["candidateCommand", "candidates", "loadCandidate", "main"]
 
 #: A candidate's RUNs are told from the inputs after it by name: they are the collection or sit under it, as
 #: the RUNs of a pipetask output chain do.
@@ -84,7 +74,7 @@ def candidateCommand(args, label: str, collection: str) -> list[str]:
     """Return the ``pipetask`` command that measures one candidate.
 
     The candidate's collection goes first in the inputs so its ``fiberProfiles`` is the one resolved,
-    certified or not. ``anyFrameType`` lets the visit be of any type: it only anchors the quanta.
+    certified or not. The visit may be of any type: it only anchors the quanta.
     """
     inputs = ([collection] if collection else []) + list(args.inputs)
     data = f"instrument = 'PFS' AND visit IN ({', '.join(str(int(visit)) for visit in args.visit)})"
@@ -94,132 +84,36 @@ def candidateCommand(args, label: str, collection: str) -> list[str]:
     command = ["pipetask", "--long-log", "--log-level", "pfs=INFO", "run", "-j", str(args.jobs)]
     command += ["--register-dataset-types", "-b", args.butler, "-p", PIPELINE]
     command += ["-i", ",".join(inputs), "-o", f"{args.prefix}/{label}"]
-    command += ["-c", f"{LABEL}:anyFrameType=True", "-d", data]
+    command += ["-d", data]
     return command
 
 
-def figureDirectory(output: Path, label: str) -> Path:
-    """Return the directory of a candidate's figures: beside the report, named after it and the label."""
-    return output.with_name(f"{output.stem}-{label}")
-
-
-def drawFigures(
-    butler,
-    collection: str,
-    visits,
-    directory: Path,
-    label: str,
-    detectors=None,
-    echo=print,
-) -> list[Path]:
-    """Draw the figures of a measured candidate and store its per-swath statistics.
-
-    Parameters
-    ----------
-    butler : `lsst.daf.butler.Butler`
-        The Butler.
-    collection : `str`
-        The collection ``fiberProfilesQa`` measured the candidate into, ``<prefix>/<label>``.
-    visits : sequence of `int`
-        The visits it was measured on, in order of preference.
-    directory : `pathlib.Path`
-        Where the figures go; made if it is missing.
-    label : `str`
-        The candidate's label, for the titles.
-    detectors : collection of `str`, optional
-        Only these detectors (``r4``); every measured detector when `None`.
-    echo : callable
-        Called with each line of progress.
+def loadCandidate(args, label: str) -> dict[str, int]:
+    """Load what was measured of one candidate into qadb, under its output collection.
 
     Returns
     -------
-    `list` [`pathlib.Path`]
-        What was written: ``profiles-<detector>.png`` and ``statistics-<detector>.png`` for each
-        detector, ``mosaic-<arm>.png`` for each arm and ``statistics.parquet``, the per-swath
-        statistics of drp_stella's ``calculateStatistics`` of every detector. Empty when the
-        collection holds nothing measured.
+    `dict` [`str`, `int`]
+        Rows written, by table.
     """
-    from pfs.drp.qa.comparison.butlerQueries import findFiberProfiles, readProfileQa
-    from pfs.drp.qa.plotting.fiberProfiles import (
-        plotProfileShapes,
-        plotStatistics,
-        plotStatisticsMosaic,
-        statisticRanges,
+    from lsst.daf.butler import Butler
+
+    from pfs.drp.qa.qadb.loader import loadCollection
+    from pfs.utils.database.qadb import QaDB
+
+    collection = f"{args.prefix}/{label}"
+    qadb = QaDB(host=args.qadb_host, port=args.qadb_port, user=args.qadb_user, dbname=args.qadb_dbname)
+    print(f"loading {collection} into qadb at {args.qadb_host}:{args.qadb_port}", flush=True)
+    counts = loadCollection(
+        Butler(args.butler, writeable=False),
+        qadb,
+        collection,
+        visits=list(args.visit),
+        log=lambda line: print(line, flush=True),
     )
-
-    found = findFiberProfiles(butler, collection, visits)
-    if detectors:
-        found = [row for row in found if f"{row['arm']}{row['spectrograph']}" in set(detectors)]
-    if not found:
-        echo(f"{label}: {collection} holds no measured detector for these visits: no figures")
-        return []
-    fibers, _ = readProfileQa(butler, collection, list(visits))
-    over = fibers[fibers["wingExcess"] > WING_EXCESS_LIMIT] if not fibers.empty else fibers
-    directory.mkdir(parents=True, exist_ok=True)
-    total = 2 * len(found) + len({row["arm"] for row in found})
-    echo(f"{label}: drawing {total} figures of {len(found)} detectors into {directory}")
-    started = time.time()
-    written: list[Path] = []
-
-    def save(figure, name: str):
-        path = directory / name
-        figure.savefig(path, dpi=FIGURE_DPI)
-        written.append(path)
-        elapsed = time.time() - started
-        left = elapsed / len(written) * (total - len(written))
-        echo(
-            f"{label}: {name}; {len(written)} of {total} done, {elapsed:.0f} s elapsed, about {left:.0f} s left"
-        )
-
-    tables = []
-    flaggedByArm: dict[str, set[int]] = {}
-    for row in found:
-        arm, spectrograph = row["arm"], row["spectrograph"]
-        detector = f"{arm}{spectrograph}"
-        profiles = butler.get(row["ref"])
-        worst = over[(over["arm"].astype(str) == arm) & (over["spectrograph"].astype(int) == spectrograph)]
-        worst = worst.sort_values("wingExcess", ascending=False).drop_duplicates("fiberId")
-        flagged = [int(fiberId) for fiberId in worst["fiberId"]]
-        flaggedByArm.setdefault(arm, set()).update(flagged)
-        named = {
-            int(each.fiberId): f"fiber {int(each.fiberId)} (wing excess {each.wingExcess:.3f})"
-            for each in worst.head(NAMED_FIBERS).itertuples()
-        }
-        shapes = plotProfileShapes(
-            iterProfiles(profiles),
-            sample=sampleFibers(profiles.fiberId, flagged, SAMPLE_FIBERS),
-            named=named,
-            flagged=flagged,
-            title=f"{label} {detector}: profile shapes",
-        )
-        save(shapes, f"profiles-{detector}.png")
-        tables.append(
-            stellaStatistics(profiles).assign(arm=arm, spectrograph=spectrograph, visit=row["visit"])
-        )
-    swaths = pd.concat(tables, ignore_index=True)
-    for arm in dict.fromkeys(row["arm"] for row in found):
-        ofArm = swaths[swaths["arm"] == arm]
-        ranges = statisticRanges(ofArm)
-        flagged = flaggedByArm.get(arm, set())
-        for spectrograph in sorted(ofArm["spectrograph"].unique()):
-            page = plotStatistics(
-                ofArm[ofArm["spectrograph"] == spectrograph],
-                ranges=ranges,
-                flagged=flagged,
-                title=f"{label} {arm}{spectrograph}: statistics of each swath (drp_stella's calculateStatistics)",
-            )
-            save(page, f"statistics-{arm}{spectrograph}.png")
-        mosaic = plotStatisticsMosaic(
-            ofArm,
-            arm=arm,
-            flagged=flagged,
-            title=f"{label}, arm {arm}: statistics of each swath (drp_stella's calculateStatistics)",
-        )
-        save(mosaic, f"mosaic-{arm}.png")
-    path = directory / "statistics.parquet"
-    swaths.to_parquet(path)
-    written.append(path)
-    return written
+    for table, count in counts.items():
+        print(f"{table}: {count}", flush=True)
+    return counts
 
 
 def main(argv=None) -> int:
@@ -258,15 +152,12 @@ def main(argv=None) -> int:
     )
     parser.add_argument("-j", "--jobs", type=int, default=8)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument(
-        "-o",
-        "--output",
-        default=None,
-        help=(
-            "the report's Markdown file. report writes it; run draws each candidate's figures into the"
-            " directory <file without .md>-<label> beside it, and draws none without it"
-        ),
-    )
+    parser.add_argument("--no-load", action="store_true", help="run: measure only, load nothing into qadb")
+    parser.add_argument("--qadb-host", default="pfsa-db", help="run: qadb host")
+    parser.add_argument("--qadb-port", type=int, default=5436, help="run: qadb port")
+    parser.add_argument("--qadb-user", default="pfs", help="run: qadb user; must be allowed to write")
+    parser.add_argument("--qadb-dbname", default="qadb", help="run: qadb database name")
+    parser.add_argument("-o", "--output", default=None, help="report: the Markdown file")
     parser.add_argument(
         "--previous",
         default=None,
@@ -287,15 +178,10 @@ def main(argv=None) -> int:
     if args.command == "run":
         failed = []
         started = time.time()
-        butler = None
-        if not args.output:
-            print("no -o: the figures are not drawn", flush=True)
         for number, (label, collection) in enumerate(cands.items(), start=1):
             command = candidateCommand(args, label, collection)
             print(f"\n# {label} ({number} of {len(cands)})\n{shlex.join(command)}", flush=True)
             if args.dry_run:
-                if args.output:
-                    print(f"figures: into {figureDirectory(Path(args.output), label)}", flush=True)
                 continue
             workDir = Path(args.work_dir).expanduser()
             workDir.mkdir(parents=True, exist_ok=True)
@@ -311,20 +197,8 @@ def main(argv=None) -> int:
             if result.returncode:
                 failed.append(label)
                 continue
-            if args.output:
-                if butler is None:
-                    from lsst.daf.butler import Butler
-
-                    butler = Butler(args.butler, writeable=False)
-                drawFigures(
-                    butler,
-                    f"{args.prefix}/{label}",
-                    args.visit,
-                    figureDirectory(Path(args.output), label),
-                    label,
-                    detectors=args.detectors,
-                    echo=lambda line: print(line, flush=True),
-                )
+            if not args.no_load:
+                loadCandidate(args, label)
         if failed:
             print(f"failed: {', '.join(failed)}", file=sys.stderr, flush=True)
             return 1
@@ -389,14 +263,6 @@ def main(argv=None) -> int:
         )
         figure.savefig(path, dpi=130, bbox_inches="tight")
         figures[label] = path.name
-    drawn = {}
-    for label in tables:
-        directory = figureDirectory(out, label)
-        names = sorted(path.name for path in directory.glob("*.png")) if directory.is_dir() else []
-        if names:
-            drawn[label] = [f"{directory.name}/{name}" for name in names]
-        else:
-            print(f"{label}: no figures in {directory}; run with -o {out} draws them", flush=True)
     report = buildProfileReport(
         tables,
         shown,
@@ -405,7 +271,6 @@ def main(argv=None) -> int:
         note=f"Resolved for visits {visits}.",
         collections=cands,
         figures=figures,
-        drawn=drawn,
     )
     out.write_text(report)
     for label, (fibers, _) in tables.items():

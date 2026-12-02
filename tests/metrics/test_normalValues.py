@@ -295,27 +295,6 @@ class TestCompare:
         row = compare(made, inForce, 300).set_index("metric").loc["mArmOffsetX"]
         assert row["status"] == "PASS" and row["shift"] == pytest.approx(-0.21)
 
-    def testADifferenceChecksShiftIsInTheMetricsUnits(self):
-        """The fiber profiles' wing fraction is set beside the value in force in its own units, and judged so."""
-        quartz = iqRows([np.nan] * 3, obsType="trace", seqType="scienceTrace", seqName="Trace")
-        keys = quartz[["visit", "arm", "spectrograph"]]
-
-        def made(fraction):
-            profiles = keys.assign(metric="medWingFrac", value=fraction)
-            table = candidates(quartz, profiles=profiles)
-            return table[table["metric"] == "medWingFrac"]
-
-        camera = made(0.0823)["camera"].item()
-        inForce = self.inForce(0.0660, "medWingFrac", camera, "").assign(frameType="quartz")
-        row = compare(made(0.0823), inForce, 200).iloc[0]
-        assert row["status"] == "FAIL" and row["shift"] == pytest.approx(0.0163)
-        assert "+0.0163 " in formatComparison(compare(made(0.0823), inForce, 200))
-        assert compare(made(0.0745), inForce, 200)["status"].item() == "WARN"
-        # Negative control: +7.6 %, which would fail the width, is a rise of 0.005 here and passes.
-        assert compare(made(0.0710), inForce, 200)["status"].item() == "PASS"
-        refused = accepted(compare(made(0.0823), inForce, 200), "u/test", 200, "test")[1]
-        assert len(refused) == 1
-
     def testFormat(self):
         compared = compare(candidates(iqRows([2.2] * 3)), self.inForce(), 200)
         text = formatComparison(compared)

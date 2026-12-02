@@ -12,5 +12,3 @@ tasks:
     class: pfs.drp.qa.twilightFluxQa.TwilightFluxQaTask
   reductionStats:
     class: pfs.drp.qa.reductionStats.ReductionStatsTask
-  fiberProfilesQa:
-    class: pfs.drp.qa.fiberProfilesQa.FiberProfilesQaTask

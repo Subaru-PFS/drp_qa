@@ -10,20 +10,38 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Changed
+
+- **The `fiberProfiles` calibration is measured and judged when it is built, not on each quartz** (PIPE2D-2050)
+  — a run has one calibration, so every quartz measured the same thing and stored the same verdict.
+  `fiberProfilesQa` leaves `pipelines/drpQA.yaml` and the redo's measure pass, and measures on a visit of any
+  type (its `anyFrameType` option is gone). The checks `profileWingExcess`, `profileWidth` and
+  `profileWingFraction` leave `CHECKS` (14 again), the gate, the normal values and `drpQa.py values`/`judge`,
+  and the `difference` kind of check goes with them. Their limits are `registry.PROFILE_LIMITS`, applied by
+  `drpQa.py calib profiles report`: a detector whose median wing fraction rose by 0.008 from the calibration in
+  force, or its median width by 2 %, is named, and beyond 0.015 or 4 % the report says not to certify it as
+  built. A fall is no longer named. `qa_gate` rows already stored with a profile verdict stay until their
+  images are judged again.
+- **`drpQa.py calib profiles run` loads each measured candidate into qadb** (PIPE2D-2050) — under the
+  candidate's output collection, `<prefix>/<label>` (`--qadb-host`, `--qadb-port`, `--qadb-user`,
+  `--qadb-dbname`; `--no-load` measures only). `fiber_profiles_qa` and `fiber_profiles_qa_fiber` now hold
+  calibrations as measured at the build.
+
 ### Added
 
-- **`drpQa.py calib profiles run -o` draws each candidate's figures** (PIPE2D-2050) — into `<report>-<label>/`
-  beside the report: per detector the profile shapes (`profiles-<detector>.png`: every fiber overlaid with the
-  median and the six fibers with the most wing excess named, and 25 fibers swath by swath) and drp_stella's
-  eight per-swath statistics (`statistics-<detector>.png`: a histogram and a map with one cell per fiber and
-  swath for each), a mosaic of the statistics per arm (`mosaic-<arm>.png`), and the statistics themselves
-  (`statistics.parquet`). `report` shows the mosaics and links the rest. They take the place of the figures of
-  `examples/check_fiberProfiles.ipynb`, drawn anew: the notebook's maps were hexbins that averaged about six
-  fibers into a cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random
-  ones. New: `metrics.fiberProfiles.stellaStatistics` and `STELLA_STATISTICS`,
-  `plotting.fiberProfiles.plotStatistics`, `plotStatisticsMosaic`, `plotProfileShapes` and `statisticRanges`,
-  `comparison.calibProfiles.sampleFibers` and `figureLines`, `comparison.butlerQueries.findFiberProfiles`, and
-  `calibProfilesCli.drawFigures`. Without `-o`, `run` measures as before and draws nothing.
+- **`fiberProfilesQa` stores drp_stella's statistics of each swath** (PIPE2D-2050) — a third table,
+  `fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics` (centroid, width, min, max, skew, r90, wingFrac,
+  variation) for every fiber and swath (`metrics.fiberProfiles.stellaStatistics`, `STELLA_STATISTICS`).
+  `drpQa.py load` stores it once per collection and calibration in `fiber_profiles_qa_swath`, and
+  `qadb.reader.readProfileSwaths` reads it back. Needs the `spt_qa_database` revision that adds the table.
+- **Figures of a calibration, for the dashboard's report** (PIPE2D-2050) —
+  `plotting.fiberProfiles.plotStatistics` (one detector: each statistic as a histogram and a map with one cell
+  per fiber and swath), `plotStatisticsMosaic` (one arm: its spectrographs side by side on one range per
+  statistic, `statisticRanges`) and `plotProfileShapes` (every fiber's profile overlaid with the worst named,
+  and a sample swath by swath, chosen by `comparison.calibProfiles.sampleFibers`).
+  `comparison.butlerQueries.findFiberProfiles` finds the calibration measured for each detector. They redraw
+  what `examples/check_fiberProfiles.ipynb` draws: its maps were hexbins that averaged about six fibers into a
+  cell, its histograms left out the values beyond a fixed range, and its 25 fibers were random ones.
 
 ## [0.22.0] - 2026-12-01
 

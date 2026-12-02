@@ -8,7 +8,9 @@ calibration in force. Stack-free: DataFrames in, text out.
 
 A profile is **over the limit** when its wing fraction is more than
 `pfs.drp.qa.metrics.fiberProfiles.WING_EXCESS_LIMIT` above the measured fibers beside it on the
-slit. A profile is either **measured** or a **copy** (the build filled it in with the mean of nearby
+slit. A detector is named when its median width or wing fraction rose from the calibration in force
+by more than the limits of `pfs.drp.qa.metrics.registry.PROFILE_LIMITS`: these are the limits on a
+calibration, applied here, when it is built, and nowhere per image. A profile is either **measured** or a **copy** (the build filled it in with the mean of nearby
 fibers' profiles): the two are reported apart. A profile that goes below
 `pfs.drp.qa.metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT` of its peak in any swath is listed too
 (`negativeProfiles`): the build had nothing to fit there, and what is stored is not a shape.
@@ -20,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from pfs.drp.qa.metrics.fiberProfiles import PROFILE_MINIMUM_LIMIT, WING_EXCESS_LIMIT
+from pfs.drp.qa.metrics.registry import PROFILE_LIMITS
 
 __all__ = [
     "DETECTOR_COLUMNS",
@@ -27,7 +30,6 @@ __all__ = [
     "calibrationSources",
     "detectorTable",
     "fibersOverLimit",
-    "figureLines",
     "negativeProfiles",
     "overLimit",
     "sampleFibers",
@@ -315,8 +317,8 @@ def whatToDo(
     previous : `str`, optional
         Label of the calibration in force, when the candidate was set against one.
     limit : `float`
-        Wing excess above which a profile is over the limit; a detector whose median wing fraction
-        moved by more is named too.
+        Wing excess above which a profile is over the limit. A detector whose median wing fraction
+        or width rose by more than `pfs.drp.qa.metrics.registry.PROFILE_LIMITS` allows is named too.
     uncompared : `list` [`str`], optional
         The detectors the calibration in force was not read for, so that the candidate has nothing
         to be set against there.
@@ -388,27 +390,30 @@ def whatToDo(
             "region of the detector for one, and what it stored there is not a shape. Look at the detector at "
             "those fibers before certifying."
         )
-    for row in detectors[detectors["wingFracChange"].abs() > limit].itertuples():
-        items.append(
-            f"**{row.detector}: the whole detector's median wing fraction changed by {row.wingFracChange:+.3f}** "
-            f"(to {row.medWingFrac:.3f}). Every fiber moves together, so no fiber stands out against its "
-            "neighbours for it."
-        )
+    wings, width = PROFILE_LIMITS["wingFractionChange"], PROFILE_LIMITS["widthChange"]
+    for row in detectors.itertuples():
+        # Limits on a rise from the calibration in force; a value at a limit has crossed it.
+        if pd.notna(row.wingFracChange) and row.wingFracChange >= wings.warn:
+            stop = "Do not certify as built: " if row.wingFracChange >= wings.fail else ""
+            items.append(
+                f"**{stop}{row.detector}: the whole detector's median wing fraction rose by "
+                f"{row.wingFracChange:+.3f}** (to {row.medWingFrac:.3f}; limits {wings.warn:g} and {wings.fail:g}). "
+                "Every fiber moves together, so no fiber stands out against its neighbours for it."
+            )
+        before = row.medProfileFwhm - row.fwhmChange
+        rise = 100.0 * row.fwhmChange / before if pd.notna(before) and before > 0 else float("nan")
+        if pd.notna(rise) and rise >= width.warn:
+            stop = "Do not certify as built: " if rise >= width.fail else ""
+            items.append(
+                f"**{stop}{row.detector}: the detector's median profile width rose by {rise:.1f} %** "
+                f"(to {row.medProfileFwhm:.3f} px; limits {width.warn:g} % and {width.fail:g} %)."
+            )
     if not items:
         items.append(
             "Nothing here stands against certifying: no measured fiber is over the limit, none is missing or "
             "unmeasured, no profile goes far below zero, and every detector's calibration is the candidate's."
         )
     return items
-
-
-#: What the figures of a candidate are, said once above them.
-_FIGURES_NOTE = (
-    "The statistics are drp_stella's own (`FiberProfile.calculateStatistics`), one value per fiber and swath: "
-    "its width is a second moment and its wings start 3 px from the center, so they are not the FWHM and wing "
-    "fraction of the tables above. Each arm's panels share one range per statistic. An arrow marks a fiber over "
-    "the limit."
-)
 
 
 def _number(value: float, spec: str) -> str:
@@ -460,47 +465,6 @@ def _detectorLines(detectors: pd.DataFrame, withChange: bool) -> list[str]:
     return lines
 
 
-def figureLines(paths: Iterable[str]) -> list[str]:
-    """Return the Markdown that shows a candidate's figures: the mosaics, and a link per detector.
-
-    Parameters
-    ----------
-    paths : iterable of `str`
-        The figures ``drpQa.py calib profiles run`` drew, relative to the report: ``mosaic-<arm>.png``,
-        ``statistics-<detector>.png`` and ``profiles-<detector>.png``. Any other file is left out.
-
-    Returns
-    -------
-    `list` [`str`]
-        The mosaic of each arm as an image, then a table with a row per detector linking its
-        statistics and its profile shapes, arms in the order b, r, n, m.
-    """
-    mosaics: dict[str, str] = {}
-    detectors: dict[str, dict[str, str]] = {}
-    for path in paths:
-        kind, _, name = path.rsplit("/", 1)[-1].removesuffix(".png").partition("-")
-        if kind == "mosaic" and name:
-            mosaics[name] = path
-        elif kind in ("statistics", "profiles") and name:
-            detectors.setdefault(name, {})[kind] = path
-
-    def order(name: str):
-        return (_ARMS.find(name[0]), name)
-
-    lines = []
-    for arm in sorted(mosaics, key=order):
-        lines += ["", f"![Statistics of each swath, arm {arm}]({mosaics[arm]})"]
-    if detectors:
-        lines += ["", "| detector | statistics of each swath | profile shapes |", "|---|---|---|"]
-        for name in sorted(detectors, key=order):
-            cells = [
-                f"[{kind}]({detectors[name][kind]})" if kind in detectors[name] else ""
-                for kind in ("statistics", "profiles")
-            ]
-            lines.append(f"| {name} | " + " | ".join(cells) + " |")
-    return lines
-
-
 def buildProfileReport(
     tables: Mapping[str, tuple[pd.DataFrame, pd.DataFrame]],
     candidates: Mapping[str, str],
@@ -511,7 +475,6 @@ def buildProfileReport(
     collections: Mapping[str, str] | None = None,
     figures: Mapping[str, str] | None = None,
     minimumLimit: float = PROFILE_MINIMUM_LIMIT,
-    drawn: Mapping[str, Iterable[str]] | None = None,
 ) -> str:
     """Return the Markdown report on candidate ``fiberProfiles`` calibrations.
 
@@ -537,16 +500,12 @@ def buildProfileReport(
         A figure file for a candidate, by label (`pfs.drp.qa.plotting.fiberProfiles.plotWingExcess`).
     minimumLimit : `float`
         Lowest value, as a fraction of its peak, below which a profile is listed (`negativeProfiles`).
-    drawn : mapping of `str` to iterable of `str`, optional
-        The figures ``drpQa.py calib profiles run`` drew of a candidate or of the calibration in
-        force, by label, relative to the report (`figureLines`).
 
     Returns
     -------
     `str`
         The report: for each candidate, what to do, the figure, the fibers over the limit, the
-        profiles that go far below zero (when there are any), the detectors and the figures drawn
-        of it; then the figures of the calibration in force.
+        profiles that go far below zero (when there are any) and the detectors.
     """
     out = [f"# {title}", ""]
     if note:
@@ -618,10 +577,4 @@ def buildProfileReport(
         if sources:
             out += ["", "Calibration read from:", ""]
             out += [f"- `{run}`: {' '.join(dets)}" for run, dets in sources.items()]
-        if drawn and label in drawn:
-            out += ["", f"## {label}: figures", "", _FIGURES_NOTE]
-            out += figureLines(drawn[label])
-    if drawn and previous in drawn and previous in tables:
-        out += ["", f"## {previous} (in force): figures", "", _FIGURES_NOTE]
-        out += figureLines(drawn[previous])
     return "\n".join(out) + "\n"

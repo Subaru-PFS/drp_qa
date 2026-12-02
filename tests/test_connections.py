@@ -219,9 +219,8 @@ def connections():
 
 def testPipelineModulesExist():
     paths = pipelineModules()
-    assert len(paths) == 7, (
-        "extractionQa, extractionQaCombined, imageQualityQa, dmLineResiduals, twilightFluxQa, reductionStats,"
-        " fiberProfilesQa"
+    assert len(paths) == 6, (
+        "extractionQa, extractionQaCombined, imageQualityQa, dmLineResiduals, twilightFluxQa, reductionStats"
     )
     for path in paths:
         assert path.exists(), f"{PIPELINE.name} registers a task whose module is missing: {path}"

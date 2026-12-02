@@ -33,7 +33,7 @@ holds another. Before a limit enters the code it is shown on stored numbers: wha
 known-good frames measure, what the known faults measure, and that the limit separates
 them.
 
-A check is one of three kinds:
+A check is one of two kinds:
 
 - **Fixed**: limits in the metric's units, for a number that means the same on every
   camera (an offset from the calibration, a sky-line residual in km/s).
@@ -43,10 +43,6 @@ A check is one of three kinds:
   judges; without one it gives no verdict. Normal values are made from a run's calibration
   frames and accepted by a person (`drpQa.py values`). They are rows of qadb's
   `qa_normal_value`, each with who accepted it, when and why; they are not code.
-- **Difference**: limits in the metric's units from the camera's normal value, for a number
-  on which cameras differ and which sits near zero on some of them, so that a percentage
-  means nothing (the wing fraction of the fiber profiles: 0.0005 on n1, 0.08 on b4). It
-  needs normal values as a relative check does.
 
 Whatever is measured and stored but not judged is one entry of `EXCLUSIONS`, with its
 reason. Nothing is left unjudged without being named.
@@ -96,7 +92,7 @@ camera or arm, frame type and lamp or species for this reason.
    it is loaded into qadb. A check is added only for a number that is already stored.
 2. **Look at it on stored runs**, per camera, frame type and lamp or species (R7): the
    known-good frames, and the known faults.
-3. **Choose fixed, relative or difference** (R2). For a check against a normal value, confirm that normal values can
+3. **Choose fixed or relative** (R2). For a relative check, confirm that normal values can
    be made: `pfs.drp.qa.metrics.normalValues.candidates` gives one per camera or arm,
    frame type and lamp or species from the calibration frames, each resting on at least
    3 frames.
@@ -119,7 +115,7 @@ FAIL is refused unless it is accepted with a reason.
 State in the PR that adds or changes a metric or a check:
 
 1. The external reference the metric is measured against (R1).
-2. The entry of `CHECKS`: fixed, relative or difference, its limits, and the stored numbers they were
+2. The entry of `CHECKS`: fixed or relative, its limits, and the stored numbers they were
    set from (R2). For a relative check, the normal values it needs, and that they can be
    made.
 3. The existing columns the metric does not duplicate (R4).

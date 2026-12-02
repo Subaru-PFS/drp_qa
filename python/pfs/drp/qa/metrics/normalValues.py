@@ -2,7 +2,7 @@
 
 A normal value is the median of one metric on one camera (or arm), for one
 frame type and lamp or species, over the frames a run's calibrations are built
-from. The relative and difference checks of `pfs.drp.qa.metrics.registry.CHECKS` judge a frame
+from. The relative checks of `pfs.drp.qa.metrics.registry.CHECKS` judge a frame
 by the latest accepted value at or before it (`pfs.drp.qa.metrics.gate`), so
 the previous run's values stay in force until the new ones are accepted.
 
@@ -87,28 +87,19 @@ def visitRanges(visits: Iterable[int]) -> str:
     return ",".join(ranges)
 
 
-def _normalChecks() -> dict[tuple[str, str], str]:
-    """Return the check that compares each (metric, frame type) with a normal value: relative or difference."""
+def _relativeChecks() -> dict[tuple[str, str], str]:
+    """Return the relative check of each (metric, frame type)."""
     return {
         (metric, frame): check.name
         for check in CHECKS.values()
-        if check.kind != FIXED
+        if check.kind == RELATIVE
         for metric in check.metrics
         for frame in check.frames
     }
 
 
-def _inPercent(metric: str, frameType: str) -> bool:
-    """Say whether a normal value's shift is in per cent: its check is a relative one."""
-    name = _normalChecks().get((metric, frameType))
-    return name is not None and CHECKS[name].kind == RELATIVE
-
-
 def candidates(
-    iq: pd.DataFrame | None = None,
-    lines: pd.DataFrame | None = None,
-    exclude: pd.DataFrame | None = None,
-    profiles: pd.DataFrame | None = None,
+    iq: pd.DataFrame | None = None, lines: pd.DataFrame | None = None, exclude: pd.DataFrame | None = None
 ) -> pd.DataFrame:
     """Make candidate normal values from calibration frames' numbers.
 
@@ -120,10 +111,6 @@ def candidates(
     exclude : `pandas.DataFrame`, optional
         Images (``visit``, ``arm``, ``spectrograph``) to leave out: those
         that failed a fixed check.
-    profiles : `pandas.DataFrame`, optional
-        ``fiberProfilesQaMetrics`` rows of those frames: the width and the
-        wing fraction of the ``fiberProfiles`` calibration they are reduced
-        with.
 
     Returns
     -------
@@ -136,7 +123,7 @@ def candidates(
         (`pfs.drp.qa.metrics.registry.M_ARM_OFFSETS`) have an empty frame
         type, and count the visits of the mode with fewer.
     """
-    measured = measurements(iq, lines, profiles=profiles)
+    measured = measurements(iq, lines)
     if exclude is not None and len(exclude):
         keys = list(IMAGE_KEYS)
         dropped = exclude[keys].astype({"visit": "int64", "spectrograph": "int64"}).drop_duplicates()
@@ -144,8 +131,8 @@ def candidates(
         measured = measured[measured["_drop"].isna()].drop(columns="_drop")
     keys = list(NORMAL_KEYS)
     rows = []
-    normalChecks = [name for name, check in CHECKS.items() if check.kind != FIXED]
-    relative = measured[measured["check"].isin(normalChecks) & np.isfinite(measured["value"])]
+    relativeChecks = [name for name, check in CHECKS.items() if check.kind == RELATIVE]
+    relative = measured[measured["check"].isin(relativeChecks) & np.isfinite(measured["value"])]
     for key, group in relative.groupby(keys, sort=True):
         rows.append(
             dict(zip(keys, key, strict=True))
@@ -218,8 +205,7 @@ def compare(made: pd.DataFrame, normalValues: pd.DataFrame | None, validFrom: in
             when there is none.
         ``shift``
             The candidate less ``previous``: in per cent of it for a relative
-            check's metric, in the metric's units for a difference check's and
-            for an m-arm offset.
+            check's metric, in the metric's units for an m-arm offset.
         ``status``
             ``NEW`` without a previous value; ``TOO_FEW`` for a candidate
             resting on fewer than
@@ -231,11 +217,11 @@ def compare(made: pd.DataFrame, normalValues: pd.DataFrame | None, validFrom: in
     compared = made.reset_index(drop=True).copy()
     previous = _inForce(compared.assign(visit=int(validFrom) - 1), normalValues)["normal"]
     compared["previous"] = previous.to_numpy()
-    checks = _normalChecks()
+    checks = _relativeChecks()
     shift, status = [], []
     for row in compared.itertuples():
         name = checks.get((row.metric, row.frameType))
-        if name is None or CHECKS[name].kind != RELATIVE:
+        if name is None:
             change = row.value - row.previous
         else:
             change = (row.value / row.previous - 1) * 100 if row.previous else np.nan
@@ -317,14 +303,8 @@ def formatComparison(compared: pd.DataFrame, onlyShifted: bool = False) -> str:
         f"{'metric':<16} {'camera':<6} {'frames':<10} {'lamp/species':<12} {'n':>4} {'value':>9} {'in force':>9} {'shift':>9}  status"
     ]
     for row in rows.itertuples():
-        unit = " %" if _inPercent(row.metric, row.frameType) else ""
-        # A difference check's shift is in the metric's units, shown with the metric's own digits.
-        digits = (
-            "+" + specFor(row.metric).valueFormat.lstrip("+")
-            if (row.metric, row.frameType) in _normalChecks() and not unit
-            else "+.2f"
-        )
-        shift = f"{format(row.shift, digits)}{unit}" if np.isfinite(row.shift) else "-"
+        unit = "" if (row.metric, row.frameType) not in _relativeChecks() else " %"
+        shift = f"{row.shift:+.2f}{unit}" if np.isfinite(row.shift) else "-"
         previous = f"{row.previous:.4g}" if np.isfinite(row.previous) else "-"
         lines.append(
             f"{row.metric:<16} {row.camera:<6} {row.frameType or '-':<10} {row.selector or '-':<12} "

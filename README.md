@@ -12,10 +12,10 @@ on the output of the DRP pipeline to assess the quality of the data products.
 
 QA is four steps:
 
-1. **Tasks measure.** `imageQualityQa`, `dmLineResiduals`, `twilightFluxQa` and `fiberProfilesQa` write numbers
-   per image (visit × detector) to the Butler: widths, offsets, scatter, line counts, sky-line residuals, and on
-   a quartz the fiber profiles it is reduced with. No task holds a limit or gives a verdict.
-2. **One file holds the limits.** `pfs.drp.qa.metrics.registry.CHECKS` holds 17 checks, each a WARN and a FAIL
+1. **Tasks measure.** `imageQualityQa`, `dmLineResiduals` and `twilightFluxQa` write numbers per image
+   (visit × detector) to the Butler: widths, offsets, scatter, line counts, sky-line residuals. No task holds a
+   limit or gives a verdict.
+2. **One file holds the limits.** `pfs.drp.qa.metrics.registry.CHECKS` holds 14 checks, each a WARN and a FAIL
    limit and the frame types it applies to. Nothing else in the package holds a limit.
 3. **One table holds each camera's normal values.** qadb's `qa_normal_value`, made once per run from the run's
    calibration frames (see [Normal values](#normal-values)).
@@ -37,13 +37,12 @@ stores one verdict per image in `qa_gate`; see [Loading QA results into qadb](#l
 
 ### The checks
 
-A check is *fixed*, *relative* or a *difference*. A fixed check has its limits in the metric's units and needs
-only the number measured. A relative check has its limits in per cent from the camera's normal value for the frame
-type and lamp or species, in the metric's bad direction; without a normal value it gives no verdict. A difference
-check is compared with the normal value too, with its limits in the metric's own units: for a number that sits
-near zero on some cameras, where a percentage means nothing. A value at a limit has crossed it.
+A check is *fixed* or *relative*. A fixed check has its limits in the metric's units and needs only the number
+measured. A relative check has its limits in per cent from the camera's normal value for the frame type and lamp
+or species, in the metric's bad direction; without a normal value it gives no verdict. A value at a limit has
+crossed it.
 
-The 17 checks, as `CHECKS` holds them:
+The 14 checks, as `CHECKS` holds them:
 
 | Check | Judges | Metric | Frames | Arms | WARN | FAIL | Compared with |
 |---|---|---|---|---|---|---|---|
@@ -56,9 +55,6 @@ The 17 checks, as `CHECKS` holds them:
 | `twilightLevel` | twilight level offset | `twilightLevelOffset` | twilights | b, r, m | 2 % | 3 % | fixed limit |
 | `twilightScatter` | twilight residual scatter | `twilightResidRms` | twilights | b, r, m | 1.5 % | 2.5 % | fixed limit |
 | `twilightPatch` | twilight patch | `twilightPatch` | twilights | b, r, m | 2.5 % | 4 % | fixed limit |
-| `profileWingExcess` | wing light of the fiber profiles in use | `maxWingExcess` | quartz, engineering-fiber quartz | all | 0.01 | 0.05 | fixed limit |
-| `profileWidth` | width of the fiber profiles in use | `medProfileFwhm` | quartz | all | +2 % | +4 % | normal value per camera |
-| `profileWingFraction` | wing fraction of the fiber profiles in use | `medWingFrac` | quartz | all | +0.008 | +0.015 | normal value per camera, difference |
 | `width` | line and trace width | `medFwhm` | arcs, quartz, engineering-fiber arcs and quartz | all | +3 % | +5 % | normal value per camera and lamp |
 | `scatterX` | line scatter in x | `robustRmsDeltaX` | arcs, quartz | all | +20 % | +50 % | normal value per camera and species |
 | `scatterY` | line scatter in y | `robustRmsDeltaY` | arcs | all | +50 % | +150 % | normal value per camera and species |
@@ -106,26 +102,6 @@ What each check reads (`gate.measurements`):
 - `width`, `linesPerFiberArc`, `linesPerFiberQuartz`, `traceCentreOffset`: `iqQaMetrics` columns.
 - `twilightLevel`, `twilightScatter`, `twilightPatch`: the twilight metrics, each exposure measured against the
   other exposures of its sequence (see [Twilights](#twilights)).
-- `profileWingExcess`, `profileWidth`, `profileWingFraction`: `fiberProfilesQaMetrics`, the `fiberProfiles`
-  calibration the quartz is reduced with: the measured profile with the most wing light above its slit neighbors
-  (`maxWingExcess`), and the median width and wing fraction of the measured profiles (`medProfileFwhm`,
-  `medWingFrac`). The wing fraction is 0.0005 on n1 and 0.08 on b4, so its limits are a rise in its own units
-  from the camera's normal value: a camera's rose by 0.005 at most from one calibration to the next between
-  Run24 and Run31, but b4's, by 0.017 to 0.020. They judge the calibration, not the frame:
-  - A quartz reduced with it has the same verdict of them as the next, until the calibration is rebuilt.
-  - They can make an image `WARN` or `FAIL`, never `PASS`: a quartz with nothing of its own judged stays
-    `UNKNOWN`.
-  - The wing excess is judged on a quartz however it is lit. The width and the wing fraction are judged on the
-    full-slit quartz, whose normal values they are compared with.
-  - A run's own quartzes give the width's and the wing fraction's normal values, so within a run every quartz
-    equals them. A step from the run before shows when the run's values are made (`drpQa.py values` sets them
-    beside those in force, and refuses one beyond FAIL without a reason) and, until they are accepted, on the
-    run's quartzes. In a redo, where the values in force are the same run's, they show nothing.
-  - WARN of the wing excess is the limit `drpQa.py calib profiles` lists a fiber by: 8 to 10 of the 16 detectors
-    of every calibration from Run24 to Run31 read over it. Over its FAIL read 7 detectors of the Run31
-    calibration (0.056 to 0.27) and 6 of Run24's; none of Run30's (0.047 at most); and one each of Run25's,
-    Run28's and Run29's (0.060, 0.110 and 0.053, one fiber each).
-  - Only a quartz with an `iqQaMetrics` row, which says what the frame is, is judged on them.
 
 Only `iqQaMetrics` records a frame's illumination. An arc or quartz with line residuals and no `iqQaMetrics` row
 is not judged on them.
@@ -145,20 +121,15 @@ but not judged, each with its reason:
   lines for a median: this covers b-arm Argon.
 - Line residuals on frames lit through the engineering fibers. No normal values are kept for them. Their width
   and lines per lit fiber are judged, against their own.
-- A relative or difference check whose normal value rests on fewer than 3 exposures, or that has none. A median of one or two
+- A relative check whose normal value rests on fewer than 3 exposures, or that has none. A median of one or two
   exposures is not a normal value, however many detectors each gave.
 - Flagged-line rate (`pctFlagged`). It is a property of the line list and the fit's flags, not of the frame.
 - Saturation (`nSaturatedLines`, `pctSaturatedPixels`) and line flux. Stored for cross-visit comparison; no limit
   has been set.
-- The other statistics of the `fiberProfiles` calibration (`fiberProfilesQa`): its median swath-to-swath
-  variation, its counts of profiles, copies, placeholders and missing or unmeasured profiles, the wing light
-  of the copies, and the largest width difference and lowest value of a profile. Stored for the dashboard and for
-  comparison across runs; no check reads them. A copy's wing light is its donors', which the check on the
-  measured profiles judges. `drpQa.py calib profiles` lists the fibers for the person certifying a calibration,
-  by the wing-excess WARN and `metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT`.
-- The width and wing fraction of the fiber profiles on a quartz lit through the engineering fibers. They are the
-  calibration's, not the frame's: judged on the full-slit quartzes, whose normal values they are compared with.
-  The wing-excess check needs no normal value and applies to both.
+- The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). A calibration is built once a run, so
+  it is measured and judged once, before it is certified (`drpQa.py calib profiles`, by
+  `registry.PROFILE_LIMITS`), and loaded into qadb for the dashboard's report on it. No image is judged on it:
+  every exposure of the run would repeat the calibration's verdict.
 - The noise a master bias or dark adds to every exposure (`metrics.masterNoise`). Measured before a master is
   certified and listed for the person certifying it (`drpQa.py calib masters`): per master, not stored per image
   or loaded into qadb.
@@ -590,8 +561,8 @@ Raws without those cards (before 2025-11) need `assumeTwilight` and a data query
 #### `fiberProfilesQa`
 
 Per detector, measures the `fiberProfiles` calibration the collections resolve for a visit
-(`pfs.drp.qa.metrics.fiberProfiles`) and stores numbers only. In `drpQA.yaml` it measures, on each quartz, the
-calibration in force: every exposure of the run is extracted with those profiles. It also has a pipeline of its
+(`pfs.drp.qa.metrics.fiberProfiles`) and stores numbers only. A calibration is built once a run, and that is
+when it is measured: the task is not in `drpQA.yaml`, and no image is judged on it. It has a pipeline of its
 own, `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs on a candidate calibration before it
 is certified (see
 [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified)).
@@ -607,12 +578,17 @@ is certified (see
   fibers apart), `nPlaceholder`, `nReplaced`, `nUnmeasured`, `medProfileFwhm`, `medWingFrac`, `medVariation`, `maxWingExcess`
   and `maxAbsFwhmExcess` over the measured profiles, `maxWingExcessReplaced` over the copies, and
   `minProfileValue`.
+- `fiberProfilesQaSwaths`, one row per swath of each fiber: drp_stella's own statistics
+  (`FiberProfile.calculateStatistics`: `centroid`, `width`, `min`, `max`, `skew`, `r90`, `wingFrac`,
+  `variation`), with the swath's place up the detector (`swath`) and the detector row at its middle (`row`).
+  They are drp_stella's definitions, kept because the people who certify a calibration read them: its width is
+  a second moment and its wings start 3 px from the center, so they are not the `fwhm` and `wingFrac` of the
+  per-fiber table.
 
 With a candidate calibration's collection first in the inputs, it is the candidate that is measured.
-`calibVisit0` in both tables says which calibration a row is of, and `calibRun` the Butler RUN it was read from.
-The task measures on a quartz, and skips any other visit from the raw header before the calibration is read, so
-in the nightly pipeline it costs the header and the pfsConfig on every other visit;
-`fiberProfilesQa:anyFrameType=True`, which `drpQa.py calib profiles` sets, measures on a visit of any type.
+`calibVisit0` in every table says which calibration a row is of, and `calibRun` the Butler RUN it was read from.
+The visit may be of any type: it gives the date the calibration is resolved at, the fiber configuration and the
+detectors it exposed.
 
 #### `fiberNormsQa`
 
@@ -911,26 +887,9 @@ each gives the fiber configuration, the date the calibration in force is resolve
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
 
-Given `-o` (the report's file), `run` then draws each candidate's figures into a directory beside it,
-`<report>-<label>/`, from the calibration it measured:
-
-- `profiles-<detector>.png`: the shapes. Every fiber's profile (the mean of its swaths, as a fraction of its
-  peak) overlaid, with their median and the six fibers with the most wing excess named; and 25 fibers swath by
-  swath, a panel each, the swaths colored by detector row: up to 12 of the fibers over the limit, worst first,
-  and the rest spread along the slit (`comparison.calibProfiles.sampleFibers`). The value axis is linear near
-  zero, so a profile at or below zero is drawn.
-- `statistics-<detector>.png`: drp_stella's own per-swath statistics (`FiberProfile.calculateStatistics`:
-  centroid, width, min, max, skew, r90, wingFrac, variation), each as a histogram and as a map with one cell per
-  fiber and swath. The histogram's end bins hold the values outside the range, and say how many.
-- `mosaic-<arm>.png`: the same maps for the arm's spectrographs, a statistic per column, with the
-  spectrographs' histograms overlaid on top.
-- `statistics.parquet`: those statistics, one row per fiber and swath of every detector.
-
-An arm's panels share one range per statistic (`plotting.fiberProfiles.statisticRanges`: all but 0.5 % of the
-values at each end, centered on zero for a signed statistic), and an arrow at the edge of a map marks a fiber
-over the wing-excess limit. These are drp_stella's definitions, kept because the people who certify a
-calibration read them: its width is a second moment and its wings start 3 px from the center, so they are not
-the FWHM and wing fraction of the report's tables. Without `-o`, `run` measures and draws nothing.
+`run` then loads what it measured of each candidate into qadb, under the candidate's output collection
+(`--qadb-host` and its fellows say where; `--no-load` measures only): the detector metrics, the per-fiber rows
+and the per-swath statistics. The QA dashboard draws its report on a calibration from them.
 
 `report` writes a Markdown report (`pfs.drp.qa.comparison.calibProfiles`) with a figure of every fiber's wing
 light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candidate it gives:
@@ -938,15 +897,14 @@ light along the slits (`plotting.fiberProfiles.plotWingExcess`). For each candid
 - **What to do**: the measured fibers over the limit, which stand against certifying the calibration as built;
   those that the calibration in force already has; the copies over the limit, which clear when the fibers they
   are the mean of do; a detector whose calibration was not the candidate's own (its collection holds none, so
-  the inputs after it were measured instead); a whole detector whose median wing fraction moved; fibers
-  with no profile or none that could be measured; and the profiles that go far below zero.
+  the inputs after it were measured instead); a whole detector whose median wing fraction or width rose from
+  the calibration in force; fibers with no profile or none that could be measured; and the profiles that go
+  far below zero.
 - **Fibers over the limit**: one row per fiber, in order along the slit, an arm per column.
 - **Profiles far below zero**, when there are any: the profiles whose lowest value is below -0.1 of their peak
   (`metrics.fiberProfiles.PROFILE_MINIMUM_LIMIT`). A profile is a share of light; one that negative was fitted
   where the build had nothing usable, such as a masked region of the detector, and is not a shape there.
 - **Detectors**: each detector's numbers, with the change from the calibration in force.
-- **Figures**, when `run` drew them: the mosaic of each arm, and a link to each detector's statistics and
-  profile shapes. The figures of the calibration in force follow at the end.
 
 A candidate is `LABEL=COLLECTION`. The label is a name of your choosing: it names the candidate in the report
 and its output collection, `<prefix>/<label>`. That collection is defined with the candidate's collection first, so
@@ -969,7 +927,20 @@ A fiber is over the limit when its wing fraction is more than 0.01 (`metrics.fib
 above the median of the measured fibers beside it on the slit. It is a listing for the person about to certify,
 as the slit-offset outliers of `calib validate` are, not a verdict on an image. A whole detector that drifts,
 such as a floor of light under every profile, moves no fiber against its neighbours: it is named when its median
-wing fraction changed by more than the same limit.
+wing fraction or its median width rose from the calibration in force by more than the limits below, and the
+report says not to certify it as built beyond the second of each pair.
+
+The limits on a calibration are `registry.PROFILE_LIMITS`, applied here and by the dashboard's report, and by
+nothing per image:
+
+| | WARN | FAIL | set on the Run24 to Run31 calibrations |
+|---|---|---|---|
+| a measured profile's wing excess | 0.01 | 0.05 | 8 to 10 of the 16 detectors of every calibration have a profile over 0.01; over 0.05, 7 detectors of Run31's and 6 of Run24's, none of Run30's |
+| rise of a detector's median width | 2 % | 4 % | a camera's moved by 1.3 % at most from Run25 to Run31; Run24's was up to 5 % wider |
+| rise of a detector's median wing fraction | 0.008 | 0.015 | a camera's rose by 0.005 at most from one calibration to the next, but b4's, by 0.017 to 0.020 |
+
+The wing fraction's limits are in its own units: it is 0.0005 on n1 and 0.08 on b4, so a percentage means
+nothing.
 
 ### Checking a master bias or dark before it is certified
 
@@ -1053,17 +1024,17 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
   columns in snake_case (`pfs.drp.qa.qadb.tables`), keyed by the processing, the visit and the camera (`b1`). A
   Butler column reaches qadb once both the schema and the table's spec name it; the fiber arrays and the
   per-flag percentages of `iqQaMetrics` stay in the Butler. No numbers table holds a verdict.
-- **Fiber profiles.** `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the detector metrics of the calibration in
-  force on each quartz image, with the calibration they are of (`calib_visit0`, `calib_run`).
-  `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber`, keyed by the collection, the camera, the calibration and
-  the fiber, not by the image: every quartz of a run measures the same calibration, so each load reads its rows
-  from the Butler for one image per calibration and writes them under the collection and the calibration. A
-  later load of another quartz of the collection replaces the same rows, which name the image they were last
-  loaded from. Another collection that measures the same calibration, a redo with a newer drp_qa, keeps its
-  own. `pfs.drp.qa.qadb.reader.readFiberProfiles` reads the
-  metrics back and `readProfileFibers` the fibers of the calibrations they name.
 - **Twilights.** `twilight_qa` holds the twilight metrics per image. The loader measures them from
   `twilightFiberFlux` once the sequence is complete; see [Twilights](#twilights).
+- **Fiber profiles.** A calibration is measured when it is built, into a collection of the candidate's own, and
+  `drpQa.py calib profiles run` loads that collection. `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the
+  calibration's detector metrics per image it was measured on, with the calibration they are of (`calib_visit0`,
+  `calib_run`). `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber` and `fiberProfilesQaSwaths` →
+  `fiber_profiles_qa_swath`, keyed by the collection, the camera, the calibration and the fiber (and the swath),
+  not by the image: every visit a calibration is measured on stores the same rows, so each load reads them from
+  the Butler for one image per calibration. A later load replaces the same rows, which name the image they were
+  last loaded from. `pfs.drp.qa.qadb.reader.readFiberProfiles` reads the metrics back, and `readProfileFibers`
+  and `readProfileSwaths` the fibers and swaths of the calibrations they name. No verdict is stored for them.
 - **Processing.** Each Butler RUN found is a `data_processing_pipe2d` row (collection and RUN name), with the drp_qa
   that wrote it (the RUN's `packages` dataset) and the pipeline that reduced its images (`datamodel`,
   `obs_pfs` and `drp_stella`, from their `pfsArm` headers; null when the RUN holds reductions of more than one

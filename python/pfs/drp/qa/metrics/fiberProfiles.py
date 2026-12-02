@@ -67,7 +67,7 @@ import pandas as pd
 from numpy.typing import ArrayLike
 
 from pfs.drp.qa.crossDispersion import profileFwhm
-from pfs.drp.qa.metrics.registry import CHECKS
+from pfs.drp.qa.metrics.registry import PROFILE_LIMITS
 
 __all__ = [
     "CORE_RADIUS",
@@ -182,10 +182,8 @@ REPLACE_CLOSER = 0.1
 NEIGHBOUR_HALF_WINDOW = 5
 
 #: The ``wingExcess`` above which the calibration report (``drpQa.py calib profiles``) lists a profile: the WARN
-#: of the gate's check on a detector's worst measured profile, held in the registry as every limit is. Chosen on
-#: the Run24 to Run31 calibrations, b4 left out: it lists 19 to 31 fibers in an ordinary run, 62 in Run31 and 195
-#: in Run24.
-WING_EXCESS_LIMIT = CHECKS["profileWingExcess"].warn
+#: of the registry's limit on a calibration's measured profiles, held there as every limit is.
+WING_EXCESS_LIMIT = PROFILE_LIMITS["wingExcess"].warn
 
 #: The lowest value of a profile, as a fraction of its peak, below which the calibration report lists it. A
 #: profile is a share of a fiber's light, so it is not negative beyond its noise: measured profiles of the Run24
@@ -358,11 +356,11 @@ def stellaStatistics(fiberProfiles: Any) -> pd.DataFrame:
     Returns
     -------
     `pandas.DataFrame`
-        One row per fiber and swath: ``fiberId``, ``row`` (the detector row at the middle of the
-        swath) and the columns `STELLA_STATISTICS`, as ``FiberProfile.calculateStatistics`` gives
-        them; a masked value is NaN.
+        One row per fiber and swath: ``fiberId``, ``swath`` (its place up the detector, from 0),
+        ``row`` (the detector row at its middle) and the columns `STELLA_STATISTICS`, as
+        ``FiberProfile.calculateStatistics`` gives them; a masked value is NaN.
     """
-    columns = ["fiberId", "row", *STELLA_STATISTICS]
+    columns = ["fiberId", "swath", "row", *STELLA_STATISTICS]
     frames = []
     for fiberId in fiberProfiles.fiberId:
         profile = fiberProfiles[fiberId]
@@ -374,7 +372,9 @@ def stellaStatistics(fiberProfiles: Any) -> pd.DataFrame:
             name: np.ma.filled(np.ma.asarray(getattr(stats, name), dtype=np.float64), np.nan)
             for name in STELLA_STATISTICS
         }
-        frames.append(pd.DataFrame({"fiberId": int(fiberId), "row": rows, **values}))
+        frames.append(
+            pd.DataFrame({"fiberId": int(fiberId), "swath": np.arange(len(rows)), "row": rows, **values})
+        )
     if not frames:
         return pd.DataFrame(columns=columns)
     return pd.concat(frames, ignore_index=True)[columns]
