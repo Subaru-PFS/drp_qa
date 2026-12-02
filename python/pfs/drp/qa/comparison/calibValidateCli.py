@@ -292,8 +292,11 @@ def main(argv=None) -> int:
     previousConfirmed = None
     if args.previous:
         previousConfirmed = crossArmConfirmed(slitOffsetHealth(readSlitOffsets(butler, args.previous)))
+    # A candidate's output collection holds its inputs too, with every run's calibrations: the one its
+    # reductions read is the one in force for a visit of theirs, the candidate's own where it holds one.
+    lastVisit = int(visits["pfs_visit_id"].max())
     for label in cands:
-        flagged = slitOffsetHealth(readSlitOffsets(butler, f"{args.prefix}/{label}"))
+        flagged = slitOffsetHealth(readSlitOffsets(butler, f"{args.prefix}/{label}", visit=lastVisit))
         if flagged.empty:
             continue
         flagged.to_parquet(out.with_name(f"{out.stem}-{label}.slitoffsets.parquet"))

@@ -484,8 +484,8 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
         # 999 is no visit of the period, and b2 was not asked for: neither is compared.
         return _metrics(offset, 0.10, visits=(10, 11, 200, 999))
 
-    def readSlitOffsets(butler, collection):
-        offsetsRead.append(collection)
+    def readSlitOffsets(butler, collection, visit=None):
+        offsetsRead.append((collection, visit))
         return _run(bad=None if collection == "PFS/previous" else 27)
 
     monkeypatch.setattr(readers, "readMetrics", readMetrics)
@@ -512,7 +512,13 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
         world.directory / "validate-b2.png"
     ).exists()
     # Each candidate's slit offsets, read from its own collection, against the previous run's.
-    assert offsetsRead == ["PFS/previous", "u/me/validate/inForce", "u/me/validate/candidate"]
+    # The output collections hold their inputs too: there the calibration is the one in force for the
+    # last visit reduced, not the first found. The previous run's collection is read as it is.
+    assert offsetsRead == [
+        ("PFS/previous", None),
+        ("u/me/validate/inForce", 202),
+        ("u/me/validate/candidate", 202),
+    ]
     for label in ("inForce", "candidate"):
         flagged = pd.read_parquet(world.directory / f"validate-{label}.slitoffsets.parquet")
         assert set(flagged.loc[flagged["outlier"], "fiberId"]) == {27}
@@ -526,7 +532,9 @@ def testReportComparesTheCandidatesOnTheChosenVisits(world, services, monkeypatc
 def testReportSaysWhenTheCandidateWasNotWhatWasReduced(world, monkeypatch, capsys):
     """The collection named for the report is not the one first in the inputs when it was reduced."""
     monkeypatch.setattr(readers, "readMetrics", lambda *a, **k: _metrics(0.1, 0.10, visits=(10, 11, 200)))
-    monkeypatch.setattr(butlerQueries, "readSlitOffsets", lambda butler, collection: _run(bad=None))
+    monkeypatch.setattr(
+        butlerQueries, "readSlitOffsets", lambda butler, collection, visit=None: _run(bad=None)
+    )
     out = world.directory / "validate.md"
     argv = ["report", *world.arguments, "--detectors", "b1", "b2", "-o", str(out)]
     world.readBy["b2"] = ("other-map", "PFS/calib/detectorMap/3")
