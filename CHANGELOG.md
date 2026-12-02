@@ -33,6 +33,13 @@ made, and earlier sections to the weekly tag alone.
 - **`drpQa.py fiberNorms`: the columns of `quartzPercentiles_*.csv` are named `p<percentile>`** (`p0.5`, `p1`,
   `p99.5`, ...), no longer `p005`/`p01`/`p995`, and only the configured percentiles are written.
 
+### Fixed
+
+- **`drpQa.py fiberNorms`: the footnote of the per-visit figure is as wide as the figure above it** — it starts at
+  the left edge of what is drawn and wraps to its width, instead of sitting at a fixed offset from the last panel,
+  which pushed it out to the left and left a wide blank margin. Without `-r`, it also gives the noise subtracted as
+  `sqrt(1/pfsArm.variance)`, as computed.
+
 ## [0.25.0] - 2026-12-02
 
 ### Changed

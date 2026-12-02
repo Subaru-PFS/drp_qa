@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 import pytz
 from lsst.daf.butler import Butler, DatasetRef
+from matplotlib.font_manager import FontProperties
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.signal import medfilt
 
@@ -2109,8 +2110,10 @@ class FiberNormsQa:
             fontsize=self.config.fontsize_large,
         )
 
+        # A ratio of two spectra carries the noise of both.
+        num_spectra = 1 if self.ref_visit is None else 2
         sub_text = (
-            ", where sqrt(2/pfsArm.variance) is subtracted in quadrature."
+            f", where sqrt({num_spectra}/pfsArm.variance) is subtracted in quadrature."
             if self.config.subtract_error
             else "."
         )
@@ -2118,41 +2121,39 @@ class FiberNormsQa:
             intro = (
                 "fiberNormsQA is to monitor fiber throughput variation. "
                 "We took quartz flux ratios for some of the figures "
-                "to investigate how much quartz flux\n varies with time, "
+                "to investigate how much quartz flux varies with time, "
                 "i.e., quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target)"
-                "/(pfsArm.flux/pfsArm.norm)(visit_reference).\n"
-                " The reference quartz is given in the command line (see visit number above).\n"
+                "/(pfsArm.flux/pfsArm.norm)(visit_reference). "
+                "The reference quartz is given in the command line (see visit number above)."
             )
         else:
             intro = (
                 "fiberNormsQA is to monitor fiber throughput variation. "
                 "No reference quartz is given, so the target quartz is looked at by itself: "
-                "quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target),\n"
-                " normalized as configured. It shows what pfsArm.norm, "
-                "which fiberNorms_calib is folded into, leaves in the quartz.\n"
+                "quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target), normalized as configured. "
+                "It shows what pfsArm.norm, which fiberNorms_calib is folded into, leaves in the quartz."
             )
-        footnote: str = (
-            intro
-            + f"Sigma is measured from 0.741*(Q75-Q25){sub_text}\n"
-            "Descriptions for each sub-fig component are as follows.\n"
+        paragraphs: list[str] = [
+            intro,
+            f"Sigma is measured from 0.741*(Q75-Q25){sub_text}",
+            "Descriptions for each sub-fig component are as follows.",
             "[1] PFI image of quartz ratios. "
             "2 sigma per fiber and median flux ratio per fiber are represented "
-            "in the upper left and in the upper right figure, \n respectively. "
-            "We also represent median flux ratios at two different wavelength point via PFI images.\n"
-            "[2] 2D spectrum of quartz ratio. If measure sigma of a fiber is larger than "
-            f"{self.sigma_flag_entire}, red closs marks fiber Id in the left side.\n"
+            "in the upper left and in the upper right figure, respectively. "
+            "We also represent median flux ratios at two different wavelength points via PFI images.",
+            "[2] 2D spectrum of quartz ratio. If the measured sigma of a fiber is larger than "
+            f"{self.sigma_flag_entire}, a red cross marks its fiberId on the left side.",
             "[3] pfsArm.flux/pfsArm.norm of target quartz, not normalized. "
-            "Plotting bounds are 2.5$\\sigma$\n"
+            "Plotting bounds are 2.5$\\sigma$.",
             "[4] Measured sigma for each fiber. "
             f"Each fiber is coloured by its spectrograph: {self._get_sm_colour_caption()}. "
-            "Every MTP group is \n shown, so a group none of whose fibers is used "
+            "Every MTP group is shown, so a group none of whose fibers is used "
             "appears as an empty column. "
-            "The median values in all MTP groups represent in blue dashed line \n"
-            "and 4 sigma represent in red dashed line. "
-            "This figure is to check flux variation with MTP unit. "
-            "MTP groups above the red dashed line, \n "
-            "indicating that the MTP group has a large flux variation. \n"
-        )
+            "The median values in all MTP groups are represented by the blue dashed line "
+            "and 4 sigma by the red dashed line. "
+            "This figure is to check flux variation with MTP unit: "
+            "an MTP group above the red dashed line has a large flux variation.",
+        ]
 
         if is_dirty:
             quartz_ratio = (
@@ -2160,36 +2161,70 @@ class FiberNormsQa:
                 if self.ref_visit is not None
                 else "pfsArm.flux(target)/pfsArm.norm(target)"
             )
-            footnote += (
-                f"[5] Spectra of FIBER with large sigma with a maximum of {ncols_odd * nrows_odd}. "
-                "Blue plots represent normalized spectra obtained by quartz ratio \n "
+            paragraphs += [
+                f"[5] Spectra of fibers with large sigma, with a maximum of {ncols_odd * nrows_odd}. "
+                "Blue plots represent normalized spectra obtained by quartz ratio "
                 f"(i.e. {quartz_ratio}) "
-                "and light green plots represent median filtered \n spectra.\n"
-                "FiberId are shown in upper left. "
-                "Mesured sigma per fiber are shown in upper right. "
-                "Red dashed lines represent 2sigma lines of median filtered spectra.\n"
-                "[6] pfsArm.flux/pfsArm.norm of target quartz, not normalized, for the same fibers as [5]"
-                " and in the same \n"
-                " order, so each panel sits below its counterpart"
-            )
-
-        if is_dirty:
-            plt.annotate(
-                footnote,
-                (-5.5, -2.5),
-                fontsize=self.config.fontsize_large,
-                xycoords="axes fraction",
-            )
-        else:
-            plt.annotate(
-                footnote,
-                (-95, -1.5),
-                fontsize=self.config.fontsize_large,
-                xycoords="axes fraction",
-            )
+                "and light green plots represent median filtered spectra. "
+                "FiberIds are shown in the upper left. "
+                "Measured sigma per fiber is shown in the lower left. "
+                "Red dashed lines represent 2sigma lines of median filtered spectra.",
+                "[6] pfsArm.flux/pfsArm.norm of target quartz, not normalized, for the same fibers as [5] "
+                "and in the same order, so each panel sits below its counterpart.",
+            ]
 
         fig.tight_layout()
+        self._add_footnote(fig, paragraphs)
         return fig
+
+    def _add_footnote(self, fig: plt.Figure, paragraphs: list[str]) -> None:
+        """Add a footnote below everything drawn, as wide as it.
+
+        The footnote starts at the left edge of what is drawn so far, and each
+        paragraph is wrapped so that no line is wider than that. Call this
+        after the layout is final.
+
+        Parameters
+        ----------
+        fig : `plt.Figure`
+            Figure.
+        paragraphs : `list` [`str`]
+            Paragraphs of the footnote. Each starts on a new line.
+        """
+        renderer = fig.canvas.get_renderer()
+        drawn = fig.get_tightbbox(renderer)  # in inches
+        fig_width, fig_height = fig.get_size_inches()
+        max_width = drawn.width * fig.dpi  # in pixels, as the renderer measures
+
+        prop = FontProperties(size=self.config.fontsize_large)
+
+        def width_of(line: str) -> float:
+            width, _height, _descent = renderer.get_text_width_height_descent(
+                line, prop, ismath="$" in line
+            )
+            return width
+
+        lines: list[str] = []
+        for paragraph in paragraphs:
+            line = ""
+            for word in paragraph.split():
+                candidate = f"{line} {word}" if line else word
+                if line and width_of(candidate) > max_width:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = candidate
+            lines.append(line)
+
+        fig.text(
+            drawn.x0 / fig_width,
+            # A little below the lowest of what is drawn.
+            (drawn.y0 - 0.3) / fig_height,
+            "\n".join(lines),
+            fontsize=self.config.fontsize_large,
+            ha="left",
+            va="top",
+        )
 
     def _get_sm_colour_caption(self) -> str:
         """Describe the colour given to each spectrograph, for the caption.
