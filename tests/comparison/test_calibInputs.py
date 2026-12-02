@@ -428,6 +428,27 @@ def testSpeciesWithNoUsableExposureIsFlagged(visits, setNormals):
     assert coverage(blind, species).set_index(["detector", "species"]).loc[("n2", "NeI"), "usable"] == 3
 
 
+def testASetWithNoLinesMeasuredHasAnEmptySpeciesTable(visits):
+    """A collection read whole, as the dashboard reads qadb, can hold lines for other visits only."""
+    _, dm, _ = _metrics(visits)
+    elsewhere = dm.assign(visit=dm["visit"] + 5000)
+    table = speciesTable(visits, elsewhere)
+    assert table.empty and {"visit", "species", "nLines", "linesRatio"} <= set(table.columns)
+    # The set's rows are there, but none counts its lines against the visit's own fit.
+    againstCalib = dm[dm["reference"] == "calib"]
+    assert speciesTable(visits, againstCalib).empty
+    # Negative control: with the set's own lines the table has its rows.
+    assert not speciesTable(visits, dm).empty
+
+
+def testALampWithNoNameHasNoSpecies():
+    from pfs.drp.qa.comparison.calibInputs import speciesOf
+
+    assert speciesOf(None) == () and speciesOf(float("nan")) == () and speciesOf("") == ()
+    # Negative control: a named lamp has its species, through the engineering fibers too.
+    assert speciesOf("neon") == ("NeI",) and speciesOf("neon (IIS)") == ("NeI",)
+
+
 def testMissingVisitIsReported(visits):
     iq, dm, reduction = _metrics(visits[visits["visit"] != 100])
     judged = judge(detectorTable(visits, iq, dm, reduction))

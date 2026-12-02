@@ -54,7 +54,7 @@ made, and earlier sections to the weekly tag alone.
 ### Removed
 
 - **`examples/check_fiberProfiles.ipynb`** (PIPE2D-2050) — the QA dashboard's report on a calibration
-  (`/profiles`, pfs_qa_dashboard 0.21.0) draws its figures from qadb and the Butler: per detector the profile
+  (`/profiles`, pfs_qa_dashboard 0.22.0) draws its figures from qadb and the Butler: per detector the profile
   shapes and each of drp_stella's eight statistics as a histogram and a map, and a mosaic per arm. PNG only; the
   notebook's PDF copies and its header images have no counterpart.
 ### Fixed
@@ -63,6 +63,14 @@ made, and earlier sections to the weekly tag alone.
   collections called the calibration in force a candidate when it was measured alone, and a `--previous`
   collection "in force". The command's three names now read `candidate`, `inForce (in force)` and
   `previous (set against)`.
+## [0.24.1] - 2026-12-02
+
+### Fixed
+
+- **`calibInputs.speciesTable` returns an empty table when no line of the set was measured** (PIPE2D-2053) — it
+  raised a `KeyError` when the line metrics it was given held no usable row for the set's visits, as when the
+  dashboard reads a whole collection from qadb and the set is not measured yet: the run report then dropped its
+  calibration-set section. `speciesOf` takes a lamp with no name (NaN) for unknown, as it did `None`.
 
 ## [0.24.0] - 2026-12-02
 
