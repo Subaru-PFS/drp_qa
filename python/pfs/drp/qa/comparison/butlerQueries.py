@@ -381,13 +381,17 @@ def _mtpGroups(fiberId) -> list[str]:
     return groups
 
 
-def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str = "PFS") -> pd.DataFrame:
+def readSlitOffsets(
+    butler, collection: "str | Sequence[str]", instrument: str = "PFS", visit: int | None = None
+) -> pd.DataFrame:
     """Return each detector's per-fiber slit offsets from ``detectorMap_calib``.
 
-    One ``detectorMap_calib`` per ``(spectrograph, arm)`` is read (the first, when a CALIBRATION
-    collection holds several validity ranges), and its spatial and spectral slit offsets taken with
-    the fibers' MTP ferrule. The numbers feed `pfs.drp.qa.metrics.slitOffsets`; this is the only
-    Butler-touching step.
+    One ``detectorMap_calib`` per ``(spectrograph, arm)`` is read, and its spatial and spectral slit
+    offsets taken with the fibers' MTP ferrule. With a ``visit`` it is the calibration in force when
+    the visit was taken, as a reduction of that visit finds it. Without, it is the first found,
+    whatever its validity range: right for a collection that holds one calibration (a candidate, a
+    rebuild), and wrong for the inputs of a reduction, which hold every run's. The numbers feed
+    `pfs.drp.qa.metrics.slitOffsets`; this is the only Butler-touching step.
 
     Parameters
     ----------
@@ -398,6 +402,8 @@ def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str =
         calibration or a rebuild, or the input chain of a reduction).
     instrument : `str`, optional
         Instrument name. Default is ``PFS``.
+    visit : `int`, optional
+        Read the calibration in force for this visit. A visit the Butler does not know finds none.
 
     Returns
     -------
@@ -409,10 +415,21 @@ def readSlitOffsets(butler, collection: "str | Sequence[str]", instrument: str =
     """
     columns = ["arm", "spectrograph", "fiberId", "spatial", "spectral", "group", "collection"]
     collections = [collection] if isinstance(collection, str) else list(collection)
-    refs = list(butler.registry.queryDatasets("detectorMap_calib", collections=collections))
     chosen: dict[tuple, object] = {}
-    for ref in refs:
-        chosen.setdefault((int(ref.dataId["spectrograph"]), str(ref.dataId["arm"])), ref)
+    if visit is not None:
+        # A calibration is found through the time it is asked for, not through a visit in the data ID.
+        timespan = visitTimespan(butler, visit, instrument)
+        for spectrograph in (1, 2, 3, 4) if timespan is not None else ():
+            for arm in "brmn":
+                dataId = {"instrument": instrument, "arm": arm, "spectrograph": spectrograph}
+                ref = butler.find_dataset(
+                    "detectorMap_calib", dataId, collections=collections, timespan=timespan
+                )
+                if ref is not None:
+                    chosen[(spectrograph, arm)] = ref
+    else:
+        for ref in butler.registry.queryDatasets("detectorMap_calib", collections=collections):
+            chosen.setdefault((int(ref.dataId["spectrograph"]), str(ref.dataId["arm"])), ref)
     frames = []
     for (spectrograph, arm), ref in sorted(chosen.items()):
         detectorMap = butler.get(ref)

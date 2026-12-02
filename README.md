@@ -779,7 +779,8 @@ opdb, the Butler and qadb are all reachable, and writes no parquet and no report
   frames, engineering arcs, flats, fiber profiles, focus sweeps, windowed readouts, and the engineering
   sequences taken as an arc or trace: bootstraps, IIS `ImageQuality` frames, health checks, line checks and
   detectorMap tests, by sequence name) is *unvalidated*, in its own pass: a result out of the ordinary there
-  may be what an engineering test expected. Biases and darks are not measured; test exposures are listed only.
+  may be what an engineering test expected. Biases and darks are listed only, unless `--biases-darks` asks for
+  them; test exposures are always listed only.
 - **Daily arcs and traces are told from sets.** A calibration *set* is 3 exposures per arc lamp and 10
   traces; one-visit sequences of its sequence group (`group_id`) belong to it. Another one-visit sequence is *daily* when
   its name recurs on 4 or more nights (from Run28, a neon arc and a trace, and IIS frames, each day, for drift), and
@@ -803,7 +804,9 @@ The stages are `process` (reduce then measure), `load`, `values` and `judge`; `-
 after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`, `bootstrap`;
 repeatable) processes only the arcs and traces of those cadences; `--arm b r m` and `--spectrograph 1 2`
 process only some detectors (e.g. `--arm b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
-(`pipetask qgraph`) and writes nothing.
+(`pipetask qgraph`) and writes nothing. `--biases-darks` also reduces and measures the biases and darks, off by
+default: no check judges them, so each gets its detector-health numbers and a row saying it is not judged, at the
+cost of many more images, most of them on the `n` arm.
 
 By default redo reduces every frame afresh with the current pipeline, into
 `u/$USER/redo/<run>/<version>/<pipeline>`: the pipeline from drp_stella's `getPfsVersions` (each product's
@@ -819,7 +822,8 @@ another does (the whole reduction again, where a measure pass was meant); `--new
 The reduction is drp_stella's `reduceExposure` (less `mergeArms`) with drpActor's per-sequence-type
 configuration and cosmic-ray grouping; the measurement is `imageQualityQa`, `dmLineResiduals` and
 `reductionStats`, a separate `pipetask` command that reads the reductions from the output chain. Passes are
-`calibration`, `sky` and `unvalidated-calibration`, gated first, each split by sequence: a sequence with a frame
+`calibration`, `sky` and `unvalidated-calibration` (and, with `--biases-darks`, `unvalidated-darks` and
+`unvalidated-masterDarks`, which drpActor reduces with settings of their own), gated first, each split by sequence: a sequence with a frame
 to reduce is reduced whole (so `cosmicray` combines it) and then measured, and one already reduced is measured
 alone (a `-judge` pass). A failed quantum fails its pass but not the others; redo lists the failures at the end
 and exits 1. Images whose quanta failed before (read from the run's `pipetask` logs) are not rescheduled, since
@@ -828,8 +832,11 @@ are reported, not scheduled.
 
 Once the frames are loaded, redo makes the run's normal values from its calibration set and prints each beside
 the value in force in the previous pipeline's collection (`--previous-collection`, default `qaActor/reductions`),
-with its shift; `--accept NAME` stores them for the redo collection and judges every frame against them (a shift
-beyond FAIL needs `--reason`; without `--accept` nothing is stored and the relative checks stay `UNKNOWN`).
+with its shift; `--accept NAME` stores them for the redo collection, valid from the run's first visit, and judges
+every frame against them (a shift beyond FAIL needs `--reason`; without `--accept` nothing is stored and the
+relative checks stay `UNKNOWN`). The collection holds that run alone, so the values judge all of it, the
+calibration frames included; where values are carried from run to run (`drpQa.py values`) they start after the
+calibration frames instead.
 `--calib-visits FIRST LAST` names the calibration frames; the default is the run's set-cadence arcs and traces.
 The run report is the dashboard's: redo prints the `qaDashboard.py report --collection <redo collection> …`
 command (`pfs_qa_dashboard` reads qadb and renders a stand-alone page; see [Loading QA results into
