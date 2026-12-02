@@ -7,6 +7,9 @@ numbers into qadb, makes the collection's normal values from its own calibration
 each beside the same run's value under the previous pipeline, judges every frame, and points at the
 dashboard for the run report.
 
+Biases and darks are listed only, unless ``--biases-darks`` asks for them: no check judges them, so
+they add only their detector-health numbers and a row each saying so.
+
 The reductions and QA go to ``<prefix>/<run>/<drp_qa version>/<pipeline>`` (the pipeline from
 drp_stella's ``getPfsVersions``, so a different stack starts a fresh collection); with
 ``--reductions`` the reductions are reused and the collection is ``<prefix>/<run>/<drp_qa version>``.
@@ -37,6 +40,7 @@ from pfs.drp.qa.comparison.plan import (
     STATUS_ORDER,
     coverage,
     failedQuanta,
+    measureBiasesDarks,
     outputCollection,
     passes,
     pipetaskCommand,
@@ -110,7 +114,11 @@ def _designNames(frames: dict[str, pd.DataFrame]) -> pd.Series:
 
 
 def fetchSummary(
-    frames: dict[str, pd.DataFrame], readUntil: str, period: Period, periods: dict[str, Period]
+    frames: dict[str, pd.DataFrame],
+    readUntil: str,
+    period: Period,
+    periods: dict[str, Period],
+    biasesDarks: bool = False,
 ) -> str:
     """Return what a fetch read, in a few lines.
 
@@ -124,6 +132,9 @@ def fetchSummary(
         The period fetched.
     periods : `dict` [`str`, `Period`]
         Every period, to classify against.
+    biasesDarks : `bool`, optional
+        Whether the biases and darks are measured too
+        (`pfs.drp.qa.comparison.plan.measureBiasesDarks`).
 
     Returns
     -------
@@ -140,6 +151,8 @@ def fetchSummary(
         _designNames(frames),
     )
     visits = visits[visits["period"] == period.name]
+    if biasesDarks:
+        visits = measureBiasesDarks(visits)
     # Shaka exposures (one fiber group lit) are measured like full arcs and traces but reported apart.
     visits["shakaTag"] = shakaColumn(visits)
     lines = [
@@ -309,8 +322,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     opdb = _opdb(args)
     frames, readUntil = fetch(opdb, period)
-    visits = selectCadences(classifiedVisits(frames, period, periods), args.cadence)
-    say(fetchSummary(frames, readUntil, period, periods))
+    visits = classifiedVisits(frames, period, periods)
+    if args.biases_darks:
+        visits = measureBiasesDarks(visits)
+    visits = selectCadences(visits, args.cadence)
+    say(fetchSummary(frames, readUntil, period, periods, biasesDarks=args.biases_darks))
 
     # Redo reduces afresh with the current pipeline unless given an already-reduced collection.
     fresh = not args.reductions
@@ -406,15 +422,17 @@ def _load(args, output: str, visits: pd.DataFrame, opdb, qadb, period: Period) -
     )
     for table, count in counts.items():
         say(f"{table}: {count}")
-    _loadSlitOffsets(args, output, period, qadb)
+    if judged:
+        _loadSlitOffsets(args, output, period, qadb, judged[-1])
 
 
-def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
+def _loadSlitOffsets(args, output: str, period: Period, qadb, visit: int) -> None:
     """Record the run's cross-arm slit-offset outliers in qadb's ``slit_offset_confirmed``.
 
-    Read per-fiber from the run's ``detectorMap_calib`` (through the reduction's chain), flagged
-    within each MTP ferrule and kept where confirmed in two or more arms. Keyed by the run, so a
-    reprocessing replaces its rows; the run-to-run trajectory is read back from the table.
+    Read per-fiber from the ``detectorMap_calib`` in force for ``visit``, the run's last measured one
+    (the reduction's chain holds every run's calibrations), flagged within each MTP ferrule and kept
+    where confirmed in two or more arms. Keyed by the run, so a reprocessing replaces its rows; the
+    run-to-run trajectory is read back from the table.
     """
     from lsst.daf.butler import Butler
 
@@ -423,9 +441,9 @@ def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
     from pfs.drp.qa.metrics.slitOffsets import crossArmConfirmed
     from pfs.drp.qa.qadb.writer import writeSlitOffsetConfirmed
 
-    offsets = readSlitOffsets(Butler(args.butler, writeable=False), output)
+    offsets = readSlitOffsets(Butler(args.butler, writeable=False), output, visit=visit)
     if offsets.empty:
-        say("\nno detectorMap_calib found through the collection; no slit-offset outliers recorded")
+        say(f"\nno detectorMap_calib in force for visit {visit}; no slit-offset outliers recorded")
         return
     confirmed = crossArmConfirmed(slitOffsetHealth(offsets))
     provenance = str(offsets["collection"].mode().iloc[0]) if "collection" in offsets else output
@@ -438,7 +456,10 @@ def _loadSlitOffsets(args, output: str, period: Period, qadb) -> None:
             f"\nslit offsets: could not record for {period.run} (is slit_offset_confirmed migrated?): {error}"
         )
         return
-    say(f"\nslit offsets: {written} cross-arm outliers recorded for {period.run} (from {provenance})")
+    say(
+        f"\nslit offsets: {written} cross-arm outliers recorded for {period.run}"
+        f" (from {provenance}, in force for visit {visit})"
+    )
 
 
 def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
@@ -450,6 +471,10 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
     if not ranges:
         say("\nno calibration set in the run; no normal values made")
         return
+    # The collection holds this run alone, so its values judge the run from its first visit: every frame,
+    # the calibration frames included. (Where values are carried from run to run they start after the
+    # calibration frames, which the previous run's values judge.)
+    validFrom = int(visits["pfs_visit_id"].min())
     say(f"\nnormal values from the calibration set, each beside its value in {args.previous_collection}")
     for configuration in _withoutSet(args, visits):
         say(f"no {configuration} calibration set in the run: no normal values are made from one")
@@ -457,6 +482,7 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
         qadb,
         output,
         ranges,
+        validFrom=validFrom,
         baseline=args.previous_collection,
         arms=args.arm or None,
         store=args.accept is not None,
@@ -471,7 +497,9 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
     if args.accept is None:
         say(f"nothing stored: {len(stored)} values would be, with --accept")
     else:
-        say(f"{len(stored)} values stored for {output}, accepted by {args.accept}")
+        say(
+            f"{len(stored)} values stored for {output}, valid from visit {validFrom}, accepted by {args.accept}"
+        )
 
 
 def _judge(args, output: str, visits: pd.DataFrame, qadb) -> None:
@@ -919,6 +947,11 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         choices=[1, 2, 3, 4],
         help="process only these spectrographs (default: every spectrograph)",
+    )
+    parser.add_argument(
+        "--biases-darks",
+        action="store_true",
+        help="also reduce and measure the biases and darks, for their detector-health numbers; nothing judges them",
     )
     parser.add_argument("--retry-failed", action="store_true", help="retry images whose quanta failed before")
     parser.add_argument(

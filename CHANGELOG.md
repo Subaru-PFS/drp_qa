@@ -10,7 +10,7 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
-## [0.23.0] - 2026-12-01
+## [0.24.0] - 2026-12-02
 
 ### Changed
 
@@ -57,6 +57,40 @@ made, and earlier sections to the weekly tag alone.
   candidate's whole pass. `run` and `report` now leave it out and name it, from the Butler
   (`butlerQueries.visitsWithoutPfsConfig`); the earlier filter read a parquet table that is no longer written.
   A visit with no raw image stays in the list: it makes no quanta.
+
+## [0.23.0] - 2026-12-02
+
+### Added
+
+- **`drpQa.py redo --biases-darks`: biases and darks are reduced and measured too** (PIPE2D-2019) — off by
+  default, they are listed only, as before. With it the `biases`, `darks`, `masterBiases` and `masterDarks`
+  sequences are reduced with drpActor's settings and measured like the other unvalidated frames, so each image
+  gets its `detector_health_qa` rows (the n arm's pixel counts, r3's dark scale, read noise and gain per
+  amplifier) and a `qa_gate` row saying it is not judged; no check applies to them. Darks and master darks have
+  passes of their own (`unvalidated-darks`, `unvalidated-masterDarks`), biases go with the other calibrations.
+  Test exposures stay unmeasured.
+
+- **`scienceObject_binned` is an engineering frame** (PIPE2D-2019) — the sequence type was missing from
+  `registry.SEQUENCE_TYPES`, so its images (Run31's 155914 to 155934) had no frame type and read `UNKNOWN: no frame
+  type for sequence type scienceObject_binned`. It is named `engineering`, like `arcs_binned` and `flats_binned`,
+  and not judged. Stored images take the name when they are judged again.
+
+### Fixed
+
+- **`drpQa.py redo`: a run's normal values judge the whole run** (PIPE2D-2019) — they were stored valid from the
+  visit after the run's last calibration-set exposure, as `drpQa.py values` does where values are carried from
+  run to run. A redo's collection holds one run and no earlier values, so every arc and quartz before that visit
+  had no normal value, and its width, scatter and lines-per-fiber checks gave no verdict: all of them in a run
+  whose last set is at its end. They are now valid from the run's first visit. The value each is printed beside
+  is still the previous pipeline's just after the calibration frames (`makeValues` reads a `baseline` there,
+  whatever `validFrom` is). Science frames are judged by fixed limits and were not affected.
+- **`drpQa.py redo`: the slit offsets recorded for a run are that run's** (PIPE2D-2019) — they were read from
+  the first `detectorMap_calib` found through the redo collection, whose inputs hold every run's calibrations:
+  a redo of Run30 recorded a Run18 calibration's outliers under `run30`. They are now read from the calibration
+  in force for the run's last measured visit (`butlerQueries.readSlitOffsets(..., visit=)`), and the log names
+  it. `drpQa.py calib validate` reads candidates' own collections and is unchanged.
+- **`drpQa.py redo`: the plan's table counts each row's own images** (PIPE2D-2019) — gated and unvalidated
+  visits of one sequence type and cadence each showed the images of both. The total under the table was right.
 
 ## [0.22.0] - 2026-12-01
 

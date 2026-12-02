@@ -14,8 +14,9 @@ off-nominal on purpose, so a result out of the ordinary there may be what the te
 the engineering sequences taken as those types (`ENGINEERING_SEQUENCES`, by sequence name): a bootstrap, an IIS
 ``ImageQuality`` frame or a health check lights a handful of fibers, and its trace centroids scatter
 twice a trace set's; a ``LineCheck`` or ``DetectorMap test`` arc is taken off the calibration recipe,
-and its lamp lines scatter like a fault's. `NOT_MEASURED_TYPES` have
-nothing to measure. Every visit is listed, so a run's coverage is complete and a new sequence
+and its lamp lines scatter like a fault's. `NOT_MEASURED_TYPES`, the biases
+and darks, have no arc lines or traces and are not measured unless asked
+(`pfs.drp.qa.comparison.plan.measureBiasesDarks`). Every visit is listed, so a run's coverage is complete and a new sequence
 type shows up rather than disappearing.
 
 Arcs and traces are taken two ways: as *sets* (several exposures of a lamp: 3 per arc lamp and 10
@@ -94,7 +95,7 @@ ENGINEERING_SEQUENCES = (
     "detectormap test",
 )
 
-#: Sequence types with no arc lines or traces to measure.
+#: Sequence types with no arc lines or traces to measure: listed only, unless asked for.
 NOT_MEASURED_TYPES = ("biases", "darks", "masterBiases", "masterDarks")
 
 #: Sequence types taken on sky, whose design says whether they are science.

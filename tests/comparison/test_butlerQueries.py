@@ -284,3 +284,52 @@ def testRebaseOutputChain():
     assert redefined == {"u/me/comparison/run31/v1": children}
     # Negative control: a chain among the inputs is never a child itself.
     assert "drpActor/reductions" not in children and "PFS/defaults" not in children
+
+
+def testSlitOffsetsOfTheCalibrationInForce(monkeypatch):
+    """A reduction's inputs hold every run's detectorMap_calib: a visit says which one is meant."""
+    from pfs.drp.qa.comparison import butlerQueries
+
+    def detectorMap(spatial):
+        return SimpleNamespace(
+            fiberId=[1, 2],
+            getSpatialOffsets=lambda: [spatial, spatial],
+            getSpectralOffsets=lambda: [0.0, 0.0],
+        )
+
+    def ref(run, arm, spectrograph, spatial):
+        dataId = {"arm": arm, "spectrograph": spectrograph}
+        return SimpleNamespace(run=run, dataId=dataId, detectorMap=detectorMap(spatial))
+
+    # Two runs' calibrations of b1 and r1 in one CALIBRATION collection, the older first.
+    old = [ref("calib/run18", arm, 1, 0.1) for arm in "br"]
+    new = [ref("calib/run30", arm, 1, 0.3) for arm in "br"]
+    asked = []
+
+    def find_dataset(name, dataId, collections=None, timespan=None, **kwargs):
+        assert name == "detectorMap_calib" and "visit" not in dataId
+        asked.append((dataId["arm"], dataId["spectrograph"], tuple(collections), timespan))
+        if timespan != ("when", 148769):
+            return None
+        return next((r for r in new if r.dataId == {k: dataId[k] for k in ("arm", "spectrograph")}), None)
+
+    butler = SimpleNamespace(
+        registry=SimpleNamespace(queryDatasets=lambda name, collections: [*old, *new]),
+        query_dimension_records=lambda element, where, bind, explain=True: (
+            [] if bind["visitId"] == 99999 else [SimpleNamespace(timespan=("when", bind["visitId"]))]
+        ),
+        find_dataset=find_dataset,
+        get=lambda found: found.detectorMap,
+    )
+    monkeypatch.setattr(butlerQueries, "_mtpGroups", lambda fiberId: ["A"] * len(fiberId))
+
+    inForce = butlerQueries.readSlitOffsets(butler, "u/me/redo/run30/v1", visit=148769)
+    assert set(inForce["collection"]) == {"calib/run30"} and set(inForce["spatial"]) == {0.3}
+    assert sorted(set(zip(inForce["arm"], inForce["spectrograph"], strict=True))) == [("b", 1), ("r", 1)]
+    # Every camera is asked for, in the collection given, at the visit's time.
+    assert len(asked) == 16 and {a[2:] for a in asked} == {(("u/me/redo/run30/v1",), ("when", 148769))}
+    # Negative control: without a visit the first found is read, here another run's.
+    first = butlerQueries.readSlitOffsets(butler, "u/me/redo/run30/v1")
+    assert set(first["collection"]) == {"calib/run18"} and set(first["spatial"]) == {0.1}
+    # A visit the Butler does not know finds no calibration.
+    assert butlerQueries.readSlitOffsets(butler, "u/me/redo/run30/v1", visit=99999).empty

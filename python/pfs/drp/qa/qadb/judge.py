@@ -207,7 +207,9 @@ def makeValues(
         which pre-judges the calibration frames; default ``collection``. A redo
         passes the previous pipeline's collection, so the shift printed is
         against the same run under the previous pipeline. The values are still
-        stored for, and judged on, ``collection``.
+        stored for, and judged on, ``collection``. Another collection's values
+        in force are those just after the calibration frames, whatever
+        ``validFrom`` is: its values have their own first visits.
     log : callable, optional
         Where progress goes.
     now : callable, optional
@@ -226,7 +228,11 @@ def makeValues(
     """
     if store and not acceptedBy:
         raise ValueError("Storing normal values needs the name of who accepts them")
-    validFrom = max(hi for _, hi in visitRanges) + 1 if validFrom is None else int(validFrom)
+    afterCalibration = max(hi for _, hi in visitRanges) + 1
+    validFrom = afterCalibration if validFrom is None else int(validFrom)
+    # The collection's own values in force are those before ``validFrom``. A baseline is another
+    # collection, whose values start where its own run's did: read it just after the calibration frames.
+    inForceAt = afterCalibration if baseline and baseline != collection else validFrom
     log(
         f"reading the calibration frames of {collection}: visits "
         + ", ".join(f"{lo} to {hi}" for lo, hi in visitRanges)
@@ -236,12 +242,12 @@ def makeValues(
     # The calibration frames are first judged by the values in force: the start-of-run check. A frame that
     # fails a fixed check is not a calibration frame to take a normal value from. The fiberProfiles calibration's
     # check is left out of that: it judges the calibration, and a quartz is no worse a frame for it.
-    judged = judge(measurements(numbers["iq"], numbers["lines"]), inForce[inForce["validFrom"] < validFrom])
+    judged = judge(measurements(numbers["iq"], numbers["lines"]), inForce[inForce["validFrom"] < inForceAt])
     failed = fixedFailures(judged)
     if len(failed):
         log(f"{len(failed)} images fail a fixed check and are left out of the normal values")
     made = candidates(numbers["iq"], numbers["lines"], exclude=failed, profiles=numbers["profiles"])
-    compared = compare(made, inForce, validFrom)
+    compared = compare(made, inForce, inForceAt)
     stored, refused = accepted(compared, collection, validFrom, acceptedBy, reason=reason, when=now())
     if store and len(stored):
         upsert(qadb, "qa_normal_value", normalValueRows(stored), list(NORMAL_VALUE_KEYS))
