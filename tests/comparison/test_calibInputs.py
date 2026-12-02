@@ -826,8 +826,9 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
     it: a dark (130), a Neon behind the black dots (140), a bootstrap's arc (141), engineering-fiber
     arcs (180 to 182) and HgCd taken again in a later group (190 to 192). Only the n arm is measured.
     Returns ``main``'s arguments (report ``inputs.md`` in ``directory``, judged against the set's own
-    normal values), the Butler reads made and the line residuals to answer ``dmLineResidualData``
-    with (none unless a test fills ``residuals``).
+    normal values), the Butler reads made, the line residuals to answer ``dmLineResidualData``
+    with (none unless a test fills ``residuals``) and ``lacking``: the tables the collection is to
+    hold nothing of (none unless a test names some).
     """
 
     def sequence(first, count, minute, lamp, number, kind="scienceArc", **more):
@@ -859,10 +860,14 @@ def world(tmp_path, periods, visit, listing, services, monkeypatch):
     tables = dict(
         zip(calibInputsCli.TABLES, _metrics(chosen, bad={(111, 3)}), strict=True)
     )  # TABLES is in _metrics' order
-    state = SimpleNamespace(read=[], residuals=None, directory=tmp_path)
+    state = SimpleNamespace(read=[], residuals=None, directory=tmp_path, lacking=set())
 
     def readMetrics(butler, visits, datasetType, collections, progress=False):
         state.read.append((datasetType, tuple(collections), tuple(visits)))
+        if datasetType in state.lacking:  # as pfs.drp.qa.metrics.readers.readMetrics does
+            raise LookupError(
+                f"No {datasetType} datasets for {len(visits)} visits in collections {collections!r}"
+            )
         return state.residuals if datasetType == "dmLineResidualData" else tables[datasetType]
 
     monkeypatch.setattr(readers, "readMetrics", readMetrics)
@@ -913,6 +918,24 @@ def testWithoutNormalValuesMainJudgesOnTheSequenceRules(world, capsys):
     # Negative control: with the normal values the gate judges every image.
     assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
     assert set(measured(world.directory)["gateStatus"]) == {"PASS", "FAIL"}
+
+
+def testACollectionWithoutReductionStatsIsStillJudged(world, capsys):
+    """A set measured before reductionStats existed, as Run31's is in the live collection."""
+    world.lacking.add("reductionStats")
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    assert "reductionStats" in capsys.readouterr().out
+    judged = measured(world.directory)
+    assert judged["reservedRms"].isna().all()
+    out = judged[judged["verdict"] == Verdict.OUT]
+    assert list(zip(out["visit"], out["detector"], strict=True)) == [(111, "n3")]  # on its width and lines
+    # Negative control: with the table the reserved RMS is read, and a table the judging needs is still an error.
+    world.lacking.clear()
+    assert calibInputsCli.main([*world.arguments, "--no-plots"]) == 0
+    assert measured(world.directory)["reservedRms"].notna().any()
+    world.lacking.add("iqQaMetrics")
+    with pytest.raises(LookupError, match="iqQaMetrics"):
+        calibInputsCli.main([*world.arguments, "--no-plots"])
 
 
 def testMainDrawsTheGridAndTheNoGoDetector(world):

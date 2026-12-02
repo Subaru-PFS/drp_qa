@@ -41,6 +41,9 @@ made, and earlier sections to the weekly tag alone.
 
 ### Fixed
 
+- **`drpQa.py calib inputs` judges a set its collection holds no `reductionStats` for** (PIPE2D-2028) — it
+  stopped with a `LookupError`, as on Run31's set in `qaActor/reductions`, which was measured before the task
+  existed. It now says so and leaves the reserved-line RMS unjudged, as the report already allowed for.
 - **`drpQa.py calib validate` leaves out a visit with no `pfsConfig` again** (PIPE2D-2028) — a chosen visit the
   Butler holds a raw image of the detectors for, but no `pfsConfig`, stopped `pipetask` from building a
   candidate's whole pass. `run` and `report` now leave it out and name it, from the Butler

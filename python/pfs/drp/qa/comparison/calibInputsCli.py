@@ -89,16 +89,31 @@ def chooseSet(classified: pd.DataFrame, ranges: list[list[int]] | None) -> pd.Da
 
 
 def readTables(args, visits: list[int]) -> dict[str, pd.DataFrame]:
-    """Read the per-detector tables (`TABLES`) for ``visits`` from the Butler collection."""
+    """Read the per-detector tables (`TABLES`) for ``visits`` from the Butler collection.
+
+    ``reductionStats`` is `None` when the collection holds none for the visits (it was measured
+    before the task existed, or on reductions without it): the reserved-line RMS is then not judged.
+    """
     from lsst.daf.butler import Butler
 
     from pfs.drp.qa.metrics.readers import readMetrics
 
     butler = Butler(args.butler, writeable=False)
-    return {
-        name: readMetrics(butler, visits, datasetType=name, collections=[args.collection], progress=True)
-        for name in TABLES
-    }
+    tables = {}
+    for name in TABLES:
+        try:
+            tables[name] = readMetrics(
+                butler, visits, datasetType=name, collections=[args.collection], progress=True
+            )
+        except LookupError:
+            if name != "reductionStats":
+                raise
+            print(
+                f"no reductionStats for these visits in {args.collection}: the reserved-line RMS is not judged",
+                flush=True,
+            )
+            tables[name] = None
+    return tables
 
 
 def readResiduals(args, images: pd.DataFrame) -> pd.DataFrame | None:
