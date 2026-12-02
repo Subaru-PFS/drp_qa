@@ -163,20 +163,42 @@ def testArmAndSpectrographSelection():
         _parser().parse_args(["run31", "--arm", "x"])
 
 
-def testCalibRangesAreTheSetCadenceGatedVisits():
+def testCalibRangesAreTheCalibrationSets(periods, visit, listing):
+    from pfs.drp.qa.comparison.classify import classifyVisits
     from pfs.drp.qa.comparison.redo import _calibRanges
 
-    visits = pd.DataFrame(
-        {
-            "pfs_visit_id": [10, 11, 12, 20, 30],
-            "validated": [True, True, True, True, False],
-            "cadence": ["set", "set", "set", "daily", "set"],
-        }
-    )
-    # The set-cadence gated visits, as contiguous ranges; the daily and the unvalidated are left out.
-    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 12)]
-    # --calib-visits overrides.
-    assert _calibRanges(SimpleNamespace(calib_visits=[5, 9]), visits) == [(5, 9)]
+    lamps = ("halogen", "argon", "xenon", "krypton", "hgcd", "neon")
+
+    def take(first, group, design=1, cameras="b1,r1,n1", when="2026-01-03 03"):
+        """Two exposures of each lamp of the full-slit recipe, a sequence per lamp."""
+        rows = []
+        for k, lamp in enumerate(lamps):
+            kind = "scienceTrace" if lamp == "halogen" else "scienceArc"
+            for i in range(2):
+                number = first + 2 * k + i
+                row = visit(
+                    number, f"{when}:{2 * k + i:02d}", kind, sequence=first + k, group=group, design=design
+                )
+                rows.append(row | {"cmd_str": f"iic {kind} {lamp}=5", "cameras": cameras})
+        return rows
+
+    rows = [
+        *take(10, group=1),  # the set
+        visit(22, "2026-01-03 03:30", "darks", sequence=22),
+        *take(30, group=2, design=2, when="2026-01-03 04"),  # the recipe behind the black dots
+        *take(50, group=3, when="2026-01-04 03"),  # the recipe taken again
+    ]
+    names = pd.Series({1: "cobraHome"})
+    visits = classifyVisits(listing(*rows), periods.values(), designNames=names)
+    # The first complete take of the recipe, as contiguous ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=None), visits) == [(10, 21)]
+    # Negative control: every one of these is a gated arc or trace taken as a set, which is what the
+    # normal values were made from before.
+    wasTaken = visits.loc[visits["validated"] & (visits["cadence"] == "set"), "pfs_visit_id"]
+    assert set(wasTaken) == {*range(10, 22), *range(30, 42), *range(50, 62)}
+    # --calib-visits overrides, and takes several ranges.
+    assert _calibRanges(SimpleNamespace(calib_visits=[[5, 9]]), visits) == [(5, 9)]
+    assert _calibRanges(SimpleNamespace(calib_visits=[[10, 21], [50, 61]]), visits) == [(10, 21), (50, 61)]
 
 
 def testQgraphFromRun():

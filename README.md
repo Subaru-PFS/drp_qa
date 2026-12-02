@@ -830,7 +830,8 @@ Once the frames are loaded, redo makes the run's normal values from its calibrat
 the value in force in the previous pipeline's collection (`--previous-collection`, default `qaActor/reductions`),
 with its shift; `--accept NAME` stores them for the redo collection and judges every frame against them (a shift
 beyond FAIL needs `--reason`; without `--accept` nothing is stored and the relative checks stay `UNKNOWN`).
-`--calib-visits FIRST LAST` names the calibration frames; the default is the run's set-cadence arcs and traces.
+`--calib-visits FIRST LAST` names the calibration frames, and can be repeated; the default is the run's
+calibration set, its first complete take of the recipe (see [Calibration inputs](#calibration-inputs)).
 The run report is the dashboard's: redo prints the `qaDashboard.py report --collection <redo collection> …`
 command (`pfs_qa_dashboard` reads qadb and renders a stand-alone page; see [Loading QA results into
 qadb](#loading-qa-results-into-qadb) and the dashboard's own README).

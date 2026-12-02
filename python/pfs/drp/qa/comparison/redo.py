@@ -448,7 +448,7 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
 
     ranges = _calibRanges(args, visits)
     if not ranges:
-        say("\nno calibration-set arcs or traces in the run; no normal values made")
+        say("\nno calibration set in the run; no normal values made")
         return
     say(f"\nnormal values from the calibration set, each beside its value in {args.previous_collection}")
     compared, stored, refused = makeValues(
@@ -485,11 +485,18 @@ def _judge(args, output: str, visits: pd.DataFrame, qadb) -> None:
 
 
 def _calibRanges(args, visits: pd.DataFrame) -> list[tuple[int, int]]:
-    """Return the run's calibration-frame visit ranges: ``--calib-visits``, or its set arcs and traces."""
+    """Return the visit ranges of the frames the normal values are made from.
+
+    The ``--calib-visits`` ranges, or the run's calibration set
+    (`pfs.drp.qa.comparison.calibInputs.calibrationSet`): its first complete take of the recipe, and
+    not every arc and trace taken as a set, which include exposures behind the black dots, with one
+    fiber group lit, and the sets taken later in the run.
+    """
     if args.calib_visits:
-        return [tuple(args.calib_visits)]
-    calib = visits.loc[visits["validated"] & (visits["cadence"] == "set"), "pfs_visit_id"]
-    return _ranges(int(v) for v in calib)
+        return [(int(first), int(last)) for first, last in args.calib_visits]
+    from pfs.drp.qa.comparison.calibInputs import calibrationSet
+
+    return _ranges(int(v) for v in calibrationSet(visits)["pfs_visit_id"])
 
 
 def _ranges(values) -> list[tuple[int, int]]:
@@ -924,8 +931,10 @@ def _parser() -> argparse.ArgumentParser:
         "--calib-visits",
         type=int,
         nargs=2,
+        action="append",
         metavar=("FIRST", "LAST"),
-        help="the calibration frames for the normal values (default: the run's set-cadence arcs and traces)",
+        help="a visit range of the calibration frames for the normal values, repeatable (default: the run's"
+        " calibration set, its first complete take of the recipe)",
     )
     parser.add_argument(
         "--accept",

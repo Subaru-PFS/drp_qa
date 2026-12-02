@@ -23,7 +23,9 @@ made, and earlier sections to the weekly tag alone.
   152677 and 152684 to 152705). The report says where the set is short of the recipe's ten traces and three
   exposures per lamp (`recipeCounts`), which configuration has no set, and which recipe exposures were taken
   after it. `--visits FIRST LAST` can be repeated, to add exposures taken again; in `calib inputs` the ranges
-  take recipe exposures only. `calib validate` reduces the set and the daily arcs and traces.
+  take recipe exposures only. `calib validate` reduces the set and the daily arcs and traces, and
+  `drpQa.py redo` makes its normal values from the set (it took the same set-cadence arcs and traces);
+  `--calib-visits` can be repeated.
   `queries.readDesignNames` also returns the home design's name, and `classifyVisits` has a `homeDesign` column.
 - **`drpQa.py calib validate` and `calib profiles` take one candidate, with no label, and measure the
   calibration in force by default** (PIPE2D-2028) — candidates were `--candidate LABEL=COLLECTION`, any number
