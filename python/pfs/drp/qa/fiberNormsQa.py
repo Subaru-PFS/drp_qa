@@ -79,6 +79,7 @@ SM_COLOR_NAMES: dict[int, str] = {
 }
 """Name of the colour of each spectrograph, as written in the caption."""
 
+
 def percentile_column(q: float) -> str:
     """Get the name of the column that holds the ``q``-th percentile.
 
@@ -109,6 +110,7 @@ def over_suffix(ref_visit: int | None) -> str:
         ``"_over_{ref_visit}"``, or ``""`` if there is no reference.
     """
     return "" if ref_visit is None else f"_over_{ref_visit}"
+
 
 QUARTZ_RATIO_KINDS: dict[str, str] = {
     "flux": "ratio",
@@ -233,7 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
-        config.trend_band_pairs
+        _ = config.trend_band_pairs  # Only to validate --config-trend-bands.
     except ValueError as e:
         parser.error(f"--config-trend-bands: {e}")
 
@@ -525,14 +527,27 @@ def make_percentile_trend_figure(
             ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(major_locator))
             ax.xaxis.set_minor_locator(mdates.AutoDateLocator(minticks=10, maxticks=40))
         ax.tick_params(
-            axis="both", which="major", direction="in",
-            top=True, bottom=True, left=True, right=True,
-            length=8.0, width=1.0, labelsize=12
+            axis="both",
+            which="major",
+            direction="in",
+            top=True,
+            bottom=True,
+            left=True,
+            right=True,
+            length=8.0,
+            width=1.0,
+            labelsize=12,
         )
         ax.tick_params(
-            axis="both", which="minor", direction="in",
-            top=True, bottom=True, left=True, right=True,
-            length=4.0, width=0.7
+            axis="both",
+            which="minor",
+            direction="in",
+            top=True,
+            bottom=True,
+            left=True,
+            right=True,
+            length=4.0,
+            width=0.7,
         )
         if i == 0:
             ax.legend(loc="upper left", fontsize=10)
@@ -579,7 +594,7 @@ class _ThreadProcStatus(enum.Enum):
 
 
 class _ThreadProcResult(typing.NamedTuple):
-    """Return value of ``_main_threadproc()``
+    """Return value of ``_main_threadproc()``.
 
     Attributes
     ----------
@@ -814,14 +829,16 @@ def add_dataclass_to_argparser(
             argtypes = typing.get_args(fieldtype)
             if len(argtypes) == 2 and argtypes[1] is Ellipsis and argtypes[0] in (str, int, float):
                 elemtype = argtypes[0]
+                default = ",".join(
+                    f"{x:g}" if isinstance(x, float) else str(x) for x in getattr(dataclass, field.name)
+                )
                 parser.add_argument(
                     optionname,
                     metavar=f"{elemtype.__name__.upper()},...",
                     type=argtype_comma_separated(elemtype, nargs="+", restype=tuple),
                     action=store_in_dataclass,
                     help=f"""
-                    {doc} (default: {",".join(f"{x:g}" if isinstance(x, float) else str(x)
-                                              for x in getattr(dataclass, field.name))})
+                    {doc} (default: {default})
                     """,
                 )
                 continue
@@ -902,9 +919,11 @@ def unordered_parallel_map(
         if processes is not None and processes <= 1:
             yield from map(func, arglist)
         else:
-            with install_centralized_logger():
-                with multiprocessing.Pool(processes, initializer=_poolworker_ignore_signal) as pool:
-                    yield from pool.imap_unordered(func, arglist)
+            with (
+                install_centralized_logger(),
+                multiprocessing.Pool(processes, initializer=_poolworker_ignore_signal) as pool,
+            ):
+                yield from pool.imap_unordered(func, arglist)
 
     # `pool` variable in _generator() is closed only if the return value of
     # _generator() is iterated thoroughly or is closed. If it were not for
@@ -1044,11 +1063,10 @@ def get_datasets(
         raise RuntimeError(f'no dataset group matching the query ("{where}") is found.')
 
     for dataset_type, multiplicity in dataset_types:
-        if multiplicity == Multiplicity.SIMPLE:
-            if any(len(group[dataset_type]) > 1 for group in groups):
-                raise RuntimeError(
-                    f"multiple '{dataset_type}' are found (maybe database or program is broken hopelessly)."
-                )
+        if multiplicity == Multiplicity.SIMPLE and any(len(group[dataset_type]) > 1 for group in groups):
+            raise RuntimeError(
+                f"multiple '{dataset_type}' are found (maybe database or program is broken hopelessly)."
+            )
 
     multiplicities = dict(dataset_types)
 
@@ -1579,9 +1597,13 @@ class FiberNormsQa:
         output: str,
         input: FiberNormsQaInput,
         *,
-        config=FiberNormsQaConfig(),
+        config: FiberNormsQaConfig | None = None,
         log: logging.Logger | None = None,
     ) -> None:
+        # Constructed per call rather than in the signature: a default built at
+        # import time would be shared by every instance.
+        if config is None:
+            config = FiberNormsQaConfig()
         if log is not None:
             self.log = log.getChild(type(self).__qualname__)
         else:
@@ -1914,9 +1936,8 @@ class FiberNormsQa:
         ):
             raise RuntimeError("visits of input datasets are not unique.")
 
-        if (
-            any(arm != ref.dataId["arm"] for ref in input["pfsArm"])
-            or any(arm != ref.dataId["arm"] for ref in refArm)
+        if any(arm != ref.dataId["arm"] for ref in input["pfsArm"]) or any(
+            arm != ref.dataId["arm"] for ref in refArm
         ):
             raise RuntimeError("arms of input datasets are not unique.")
 
@@ -2029,9 +2050,7 @@ class FiberNormsQa:
         self._make_plot_quartz_ratio_by_position_at_pixel(ax8, pixel_index=3500)
 
         # [3] PFI IMAGES (flux/norm of the target, not normalized)
-        fig.text(
-            0.15, 0.59, "[3] pfsArm.flux/pfsArm.norm of target quartz", fontsize=self.config.fontsize
-        )
+        fig.text(0.15, 0.59, "[3] pfsArm.flux/pfsArm.norm of target quartz", fontsize=self.config.fontsize)
         self._make_plot_flux_over_norm_by_position(ax9)
         self._make_plot_flux_over_norm_by_wavelength(ax10)
 
@@ -2143,8 +2162,7 @@ class FiberNormsQa:
             "We also represent median flux ratios at two different wavelength points via PFI images.",
             "[2] 2D spectrum of quartz ratio. If the measured sigma of a fiber is larger than "
             f"{self.sigma_flag_entire}, a red cross marks its fiberId on the left side.",
-            "[3] pfsArm.flux/pfsArm.norm of target quartz, not normalized. "
-            "Plotting bounds are 2.5$\\sigma$.",
+            "[3] pfsArm.flux/pfsArm.norm of target quartz, not normalized. Plotting bounds are 2.5$\\sigma$.",
             "[4] Measured sigma for each fiber. "
             f"Each fiber is coloured by its spectrograph: {self._get_sm_colour_caption()}. "
             "Every MTP group is shown, so a group none of whose fibers is used "
@@ -2199,9 +2217,7 @@ class FiberNormsQa:
         prop = FontProperties(size=self.config.fontsize_large)
 
         def width_of(line: str) -> float:
-            width, _height, _descent = renderer.get_text_width_height_descent(
-                line, prop, ismath="$" in line
-            )
+            width, _height, _descent = renderer.get_text_width_height_descent(line, prop, ismath="$" in line)
             return width
 
         lines: list[str] = []
@@ -2735,7 +2751,7 @@ class FiberNormsQa:
             rf"$\sigma$ ={std:.4f}",
             transform=ax.transAxes,
             fontsize=self.config.fontsize_small,
-            bbox=dict(facecolor="yellow", alpha=1.0),
+            bbox={"facecolor": "yellow", "alpha": 1.0},
         )
 
         n_sigma = 2
@@ -2857,8 +2873,7 @@ class PfsArmRatio:
     @functools.cached_property
     @ignore_numpy_warnings
     def flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
-        """Ratio of a pfsArm (divided by norm)
-        to another pfsArm (divided by norm).
+        """Ratio of a pfsArm to another pfsArm, each divided by norm.
 
         The return value is not a naive ratio but is:
 
@@ -2886,8 +2901,7 @@ class PfsArmRatio:
     @functools.cached_property
     @ignore_numpy_warnings
     def filtered_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
-        """Ratio of a pfsArm (divided by norm)
-        to another pfsArm (divided by norm).
+        """Ratio of a pfsArm to another pfsArm, each divided by norm.
 
         A median filter is applied.
 
@@ -2938,8 +2952,7 @@ class PfsArmRatio:
     @functools.cached_property
     @ignore_numpy_warnings
     def _naive_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
-        """Naive ratio of a pfsArm (divided by norm)
-        to another pfsArm (divided by norm).
+        """Naive ratio of a pfsArm to another pfsArm, each divided by norm.
 
         Returns
         -------
@@ -2975,9 +2988,7 @@ class PfsArmRatio:
         """
         if not self._normalize:
             return arr
-        return self._normalize_2d_array(
-            arr, self._normalize_over_fiber, self._normalize_over_wavelength
-        )
+        return self._normalize_2d_array(arr, self._normalize_over_fiber, self._normalize_over_wavelength)
 
     @staticmethod
     @ignore_numpy_warnings
