@@ -867,7 +867,7 @@ def buildMasterReport(
     exposureTime : `float`
         The exposure time darks are quoted for (s).
     halves, masters, frames, pairs, reference : `pandas.DataFrame`
-        The tables ``drpQa.py calib masters run`` stored; any may be empty, and its part of the
+        The tables ``drpQa.py calib masters measure`` stored; any may be empty, and its part of the
         report is then left out.
     inputs : `pandas.DataFrame`, optional
         The candidates' input frames: ``kind``, ``visit`` and ``expTime``.

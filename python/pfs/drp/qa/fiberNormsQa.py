@@ -33,6 +33,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.signal import medfilt
 
 from pfs.datamodel import FiberStatus, TargetType
+from pfs.drp.qa.cliOptions import addButler, addInput
 from pfs.drp.stella.datamodel import PfsArm, PfsConfig, PfsFiberNorms
 from pfs.utils.fiberids import FiberIds
 
@@ -112,25 +113,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     subparser = parser.add_argument_group("Input/output options")
-    subparser.add_argument(
-        "-b",
-        "--butler-config",
-        metavar="PATH",
-        required=True,
-        help="""
-        Path to a butler config file or its parent directory.
-        """,
-    )
-    subparser.add_argument(
-        "-i",
-        "--input",
-        metavar="COLLECTION[,...]",
-        required=True,
-        type=argtype_comma_separated(str, nargs="+"),
-        help="""
-        Input collections.
-        """,
-    )
+    addButler(subparser)
+    addInput(subparser, "Input collections.", required=True)
     subparser.add_argument(
         "-o",
         "--output",
@@ -201,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     log.info("Querying datasets...")
 
-    butler = Butler.from_config(args.butler_config, collections=args.input)
+    butler = Butler.from_config(args.butler, collections=args.inputs)
     dataset_groups = typing.cast(
         list[FiberNormsQaInput],
         get_datasets(

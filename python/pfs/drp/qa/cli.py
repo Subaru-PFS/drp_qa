@@ -4,23 +4,27 @@ Each subcommand is a function in the module that does the job, imported only
 when it is asked for, so those that read only qadb (``values``, ``judge``,
 ``summary``) run without the LSST stack.
 
-=================== ====================================================================================
-``redo``            Redo a run with an updated pipeline: reduce, measure, load, make its normal values,
-                    judge every frame, and point at the dashboard for the run report.
-``load``            Copy a collection's QA numbers from the Butler to qadb and judge them (qaActor, after
-                    each visit). A twilight sequence is measured and judged once it is complete.
-``values``          Make, compare and accept a run's normal values, then judge the frames they cover.
-``judge``           Judge stored numbers again, for a visit range of a collection.
-``summary``         Give the verdict of each visit of a collection, with an exit status.
-``calib inputs``    Choose a calibration set's exposures.
-``calib validate``  Validate candidate calibrations.
-``calib profiles``  Measure candidate fiberProfiles calibrations before one is certified.
-``calib masters``   Check a candidate master bias or dark before it is certified.
-``fiberNorms``      The fiber-norm QA.
-``agReport``        The end-of-run guider report.
-=================== ====================================================================================
+==================== =========================================================================================
+``redo``             Redo a run with an updated pipeline: reduce, measure, load, make its normal values,
+                     judge every frame, and point at the dashboard for the run report.
+``load``             Copy a collection's QA numbers from the Butler to qadb and judge them (qaActor, after
+                     each visit). A twilight sequence is measured and judged once it is complete.
+``values``           Make, compare and accept a run's normal values, then judge the frames they cover.
+``judge``            Judge stored numbers again, for a visit range of a collection.
+``markReduceFailed`` Record a visit's reduceExposure failure as a REDUCE FAILED verdict (qaActor).
+``summary``          Give the verdict of each visit of a collection, with an exit status.
+``calib inputs``     Choose a calibration set's exposures.
+``calib validate``   Validate candidate calibrations.
+``calib profiles``   Measure candidate fiberProfiles calibrations before one is certified.
+``calib masters``    Check a candidate master bias or dark before it is certified.
+``fiberNorms``       The fiber-norm QA.
+``agReport``         The end-of-run guider report.
+==================== =========================================================================================
 
 The QA tasks themselves run under ``pipetask``, from ``pipelines/drpQA.yaml``.
+
+An option that several subcommands take is spelled one way in all of them, and comes from
+`pfs.drp.qa.cliOptions`: ``AGENTS.md`` (*Command-line conventions*) lists the spellings.
 """
 
 import importlib

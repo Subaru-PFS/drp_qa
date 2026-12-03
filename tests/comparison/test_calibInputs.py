@@ -1034,21 +1034,23 @@ def testMainDrawsTheGridAndTheNoGoDetector(world):
 
 
 def testVisitRangesTakeTheirRecipeExposures(world, capsys):
-    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "100", "112"]) == 0
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visit-range", "100", "112"]) == 0
     assert world.read[0][2] == (100, 101, 102, 110, 111, 112)
     # Several ranges: the set's and what was taken again, which is in no set by itself.
     world.read.clear()
-    argv = [*world.arguments, "--no-plots", "--visits", "100", "102", "--visits", "190", "192"]
+    argv = [*world.arguments, "--no-plots", "--visit-range", "100", "102", "--visit-range", "190", "192"]
     assert calibInputsCli.main(argv) == 0
     assert world.read[0][2] == (100, 101, 102, 190, 191, 192)
     # An arc or trace in a range that is no recipe exposure is left out, and named.
     world.read.clear()
     capsys.readouterr()
-    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "121", "182"]) == 0
+    assert calibInputsCli.main([*world.arguments, "--no-plots", "--visit-range", "121", "182"]) == 0
     assert world.read[0][2] == (121, 150, 151, 152, 160, 161, 162, 170, 171, 172)
     assert "140–141, 180–182" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no recipe arcs or traces"):
-        calibInputsCli.main([*world.arguments, "--no-plots", "--visits", "130", "141"])  # none of the recipe
+        calibInputsCli.main(
+            [*world.arguments, "--no-plots", "--visit-range", "130", "141"]
+        )  # none of the recipe
     with pytest.raises(SystemExit, match="unknown period"):
         calibInputsCli.main(["--period", "run9", *world.arguments[2:]])
 

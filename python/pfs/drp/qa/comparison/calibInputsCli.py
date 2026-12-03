@@ -2,7 +2,7 @@ r"""``drpQa.py calib inputs``: report which exposures of a calibration set to bu
 
 Reads the period's visits from the opdb (``--opdb-host``), takes the run's calibration set (the first
 sequence group with every lamp of the recipe, in each configuration:
-`pfs.drp.qa.comparison.calibInputs.calibrationSet`) or the recipe exposures in the ``--visits`` ranges,
+`pfs.drp.qa.comparison.calibInputs.calibrationSet`) or the recipe exposures in the ``--visit-range`` ranges,
 reads what a redo (or any collection) measured on them (``iqQaMetrics``,
 ``dmLineResidualMetrics``, ``reductionStats``) from its Butler output collection, and writes the Markdown report of
 `pfs.drp.qa.comparison.calibInputs`: a go/no-go for every detector and visit, as a grid, a table and a
@@ -14,7 +14,7 @@ calibration frame is relative to a normal value, so without the table the gate g
 says so, the go/no-go rests on the sequence rules alone, and the figures show no gate limit.
 
     drpQa.py calib inputs --period run31 --opdb-host pfsa-db \\
-        --collection u/wtg/redo/run31/w.2026.35-259-g83ef4f3 -o calibInputs-run31.md
+        -c u/wtg/redo/run31/w.2026.35-259-g83ef4f3 -o calibInputs-run31.md
 """
 
 import argparse
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from pfs.drp.qa.cliOptions import addButler, addOpdb, addVisitRange
 from pfs.drp.qa.comparison.calibInputs import (
     SET_TYPES,
     Rule,
@@ -138,26 +139,31 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--period", required=True, help="e.g. run31")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
-    parser.add_argument(
-        "--visits",
-        type=int,
-        nargs=2,
-        action="append",
-        metavar=("FIRST", "LAST"),
-        help="a visit range whose recipe exposures to judge, in place of the run's calibration set; repeat it"
-        " for several, e.g. the set and exposures taken again",
+    addVisitRange(
+        parser,
+        "a visit range whose recipe exposures to judge, in place of the run's calibration set (e.g. the set"
+        " and exposures taken again)",
+        repeat=True,
     )
-    parser.add_argument("--collection", required=True, help="the Butler output collection to read")
-    parser.add_argument("--butler", default="/work/datastore", help="Butler repository")
-    parser.add_argument("--opdb-host", default="pfsa-db", help="opdb host, for the visit listing")
-    parser.add_argument("--opdb-port", type=int, default=5432, help="opdb port")
-    parser.add_argument("--opdb-dbname", default="opdb", help="opdb database name")
+    parser.add_argument("-c", "--collection", required=True, help="the Butler output collection to read")
+    addButler(parser)
+    addOpdb(parser, use="opdb host, for the visit listing")
     parser.add_argument("--title", default=None, help="report title (default: the period)")
-    parser.add_argument("--weak-lines", type=float, default=Thresholds.weakLines)
-    parser.add_argument("--fwhm-check", type=float, default=Thresholds.fwhmCheck)
-    parser.add_argument("--fwhm-out", type=float, default=Thresholds.fwhmOut)
-    parser.add_argument("--rms-check", type=float, default=Thresholds.rmsCheck)
-    parser.add_argument("--rms-out", type=float, default=Thresholds.rmsOut)
+    parser.add_argument(
+        "--weak-lines",
+        type=float,
+        default=Thresholds.weakLines,
+        help="a species with fewer lines than this fraction of the detector's best exposure of the sequence"
+        f" makes the image weak (default {Thresholds.weakLines})",
+    )
+    relative = "from the detector's median over the sequence"
+    for name, default, what in (
+        ("--fwhm-check", Thresholds.fwhmCheck, f"FWHM more than this factor {relative}, either way: check"),
+        ("--fwhm-out", Thresholds.fwhmOut, f"FWHM more than this factor {relative}, either way: out"),
+        ("--rms-check", Thresholds.rmsCheck, "reserved-line RMS more than this many times its median: check"),
+        ("--rms-out", Thresholds.rmsOut, "reserved-line RMS more than this many times its median: out"),
+    ):
+        parser.add_argument(name, type=float, default=default, help=f"{what} (default {default})")
     parser.add_argument(
         "-o",
         "--output",
@@ -184,9 +190,9 @@ def main(argv=None) -> int:
     period = periods[args.period]
     from pfs.utils.database.opdb import OpDB
 
-    opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
+    opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user=args.opdb_user)
     classified = readClassified(opdb, period, periods)
-    chosen = chooseSet(classified, args.visits)
+    chosen = chooseSet(classified, args.visit_range)
     visits = setVisits(chosen)
     if visits.empty:
         raise SystemExit("no recipe arcs or traces among the chosen visits")

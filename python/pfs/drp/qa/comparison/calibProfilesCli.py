@@ -1,6 +1,6 @@
 r"""``drpQa.py calib profiles``: measure candidate fiberProfiles calibrations before one is certified.
 
-``run`` measures the candidate (``--candidate``) with ``fiberProfilesQa``, its collection first in the
+``measure`` measures the candidate (``--candidate``) with ``fiberProfilesQa``, its collection first in the
 inputs so its ``fiberProfiles`` is the one resolved, into ``<prefix>/candidate``, and the calibration in
 force with the inputs as they are, into ``<prefix>/inForce`` (``--no-in-force`` leaves it out). It then
 loads what it measured of each into qadb under that output collection
@@ -14,15 +14,15 @@ detector's numbers. The candidate is set against the calibration in force, which
 its own; ``--previous`` names a collection to measure and set it against in place of the calibration in
 force, into ``<prefix>/previous``.
 
-    drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
+    drpQa.py calib profiles measure --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate u/wtg/run31/fiberProfilesGen
-    drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \\
+    drpQa.py calib profiles report --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate u/wtg/run31/fiberProfilesGen -o profiles-run31.md
 
 The output collections' names are fixed, and each is defined with its calibration's collection first, so
 a prefix holds one candidate: measure a rebuilt candidate under a new ``--prefix``.
 
-``--visit`` names visits of the run the candidates are for, of any frame type: each gives the task its
+``--visits`` names visits of the run the candidates are for, of any frame type: each gives the task its
 fiber configuration, the date a calibration in force is resolved at, and the detectors it exposed. The
 medium-resolution profiles are measured on a visit taken with the red arm in medium resolution, so name
 one of each kind to measure all four arms. Nothing of a visit is reduced.
@@ -36,6 +36,7 @@ import sys
 import time
 from pathlib import Path
 
+from pfs.drp.qa.cliOptions import addButler, addInput, addQadb
 from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources
 from pfs.drp.qa.comparison.candidates import IN_FORCE, PREVIOUS, candidates
 
@@ -56,7 +57,7 @@ def candidateCommand(args, label: str, collection: str) -> list[str]:
     certified or not. The visit may be of any type: it only anchors the quanta.
     """
     inputs = ([collection] if collection else []) + list(args.inputs)
-    data = f"instrument = 'PFS' AND visit IN ({', '.join(str(int(visit)) for visit in args.visit)})"
+    data = f"instrument = 'PFS' AND visit IN ({', '.join(str(int(visit)) for visit in args.visits)})"
     if args.detectors:
         where = " OR ".join(f"(arm = '{d[0]}' AND spectrograph = {int(d[1:])})" for d in args.detectors)
         data += f" AND ({where})"
@@ -87,7 +88,7 @@ def loadCandidate(args, label: str) -> dict[str, int]:
         Butler(args.butler, writeable=False),
         qadb,
         collection,
-        visits=list(args.visit),
+        visits=list(args.visits),
         log=lambda line: print(line, flush=True),
     )
     for table, count in counts.items():
@@ -97,12 +98,13 @@ def loadCandidate(args, label: str) -> dict[str, int]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["run", "report"])
+    parser.add_argument("command", choices=["measure", "report"], help="the step to run")
     parser.add_argument(
-        "--visit",
+        "--visits",
         type=int,
         nargs="+",
         required=True,
+        metavar="VISIT",
         help=(
             "visits of the run the candidates are for, of any frame type; each gives the detectors it exposed, so"
             " name one with the red arm in low resolution and one in medium to measure all four arms"
@@ -130,20 +132,17 @@ def main(argv=None) -> int:
         help="output collections go to <prefix>/candidate, <prefix>/inForce and <prefix>/previous",
     )
     parser.add_argument("--detectors", nargs="+", default=None, help="e.g. b1 r2; default every detector")
-    parser.add_argument("--butler", default="/work/datastore")
+    addButler(parser)
+    addInput(parser, "the inputs after the candidate")
     parser.add_argument(
-        "--inputs", nargs="+", default=["PFS/defaults"], help="the inputs after the candidate"
+        "--work-dir", default="~/.cache/drp_qa/profiles", help="measure: where the pipetask logs go"
     )
+    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
+    parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/profiles", help="run: where the pipetask logs go"
+        "--no-load", action="store_true", help="measure: measure only, load nothing into qadb"
     )
-    parser.add_argument("-j", "--jobs", type=int, default=8)
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--no-load", action="store_true", help="run: measure only, load nothing into qadb")
-    parser.add_argument("--qadb-host", default="pfsa-db", help="run: qadb host")
-    parser.add_argument("--qadb-port", type=int, default=5436, help="run: qadb port")
-    parser.add_argument("--qadb-user", default="pfs", help="run: qadb user; must be allowed to write")
-    parser.add_argument("--qadb-dbname", default="qadb", help="run: qadb database name")
+    addQadb(parser)
     parser.add_argument("-o", "--output", default=None, help="report: the Markdown file")
     parser.add_argument(
         "--previous",
@@ -165,10 +164,10 @@ def main(argv=None) -> int:
         label: f"`{coll}`" if coll else "the inputs as they are: " + ", ".join(f"`{i}`" for i in args.inputs)
         for label, coll in cands.items()
     }
-    visits = ", ".join(str(visit) for visit in args.visit)
+    visits = ", ".join(str(visit) for visit in args.visits)
     print(f"visits {visits}, candidates {', '.join(cands)}", flush=True)
 
-    if args.command == "run":
+    if args.command == "measure":
         failed = []
         started = time.time()
         for number, (label, collection) in enumerate(cands.items(), start=1):
@@ -178,7 +177,7 @@ def main(argv=None) -> int:
                 continue
             workDir = Path(args.work_dir).expanduser()
             workDir.mkdir(parents=True, exist_ok=True)
-            log = workDir / f"profiles-{args.visit[0]}-{label}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
+            log = workDir / f"profiles-{args.visits[0]}-{label}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
             print(f"running {label}; log: {log}", flush=True)
             with log.open("w") as stream:
                 result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
@@ -204,12 +203,12 @@ def main(argv=None) -> int:
     from pfs.drp.qa.comparison.butlerQueries import collectionExists, readProfileQa
 
     butler = Butler(args.butler, writeable=False)
-    named = {visit: place for place, visit in enumerate(args.visit)}
+    named = {visit: place for place, visit in enumerate(args.visits)}
     tables = {}
     for label in cands:
         if not collectionExists(butler, f"{args.prefix}/{label}"):
-            raise SystemExit(f"{args.prefix}/{label} does not exist: run first")
-        fibers, metrics = readProfileQa(butler, f"{args.prefix}/{label}", args.visit)
+            raise SystemExit(f"{args.prefix}/{label} does not exist: measure first")
+        fibers, metrics = readProfileQa(butler, f"{args.prefix}/{label}", args.visits)
         if not fibers.empty:
             # A detector exposed in several of the visits was measured once for each: keep the first named.
             fibers = fibers.sort_values("visit", key=lambda column: column.map(named), kind="stable")
@@ -218,7 +217,7 @@ def main(argv=None) -> int:
             metrics = metrics.drop_duplicates(["arm", "spectrograph", "metric"])
         if fibers.empty:
             raise SystemExit(
-                f"{args.prefix}/{label} holds no fiberProfilesQaFibers for visits {visits}: run first"
+                f"{args.prefix}/{label} holds no fiberProfilesQaFibers for visits {visits}: measure first"
             )
         if args.detectors:
             keep = set(args.detectors)

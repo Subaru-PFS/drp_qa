@@ -134,9 +134,11 @@ def testStageSelection():
 
     args = _parser().parse_args(["run31", "--only", "process", "--only", "load,judge"])
     assert _stages(args.only) == {"process", "load", "judge"}
+    assert _parser().parse_args(["run31", "--only", "load", "judge"]).only == ["load", "judge"]
     assert _stages([]) == set(STAGES)  # default: every stage
-    with pytest.raises(SystemExit, match="unknown stage"):
-        _stages(["bogus"])
+    # Negative control: a stage there is not is refused, not ignored.
+    with pytest.raises(SystemExit):
+        _parser().parse_args(["run31", "--only", "bogus"])
 
 
 def testRunIsPositionalAndPrefixDefaultsToRedo():
@@ -154,13 +156,14 @@ def testRunIsPositionalAndPrefixDefaultsToRedo():
 def testArmAndSpectrographSelection():
     from pfs.drp.qa.comparison.redo import _parser
 
-    args = _parser().parse_args(["run31", "--arm", "b", "r", "m", "--spectrograph", "1", "2"])
-    assert args.arm == ["b", "r", "m"]
-    assert args.spectrograph == [1, 2]
-    assert _parser().parse_args(["run31"]).arm is None  # every arm by default
+    args = _parser().parse_args(["run31", "--arms", "b", "r", "m", "--spectrographs", "1", "2"])
+    assert args.arms == ["b", "r", "m"]
+    assert args.spectrographs == [1, 2]
+    assert _parser().parse_args(["run31", "--arms", "brm"]).arms == ["b", "r", "m"]  # as `values` takes them
+    assert _parser().parse_args(["run31"]).arms is None  # every arm by default
     # Negative control: an unknown arm is refused, not silently processed.
     with pytest.raises(SystemExit):
-        _parser().parse_args(["run31", "--arm", "x"])
+        _parser().parse_args(["run31", "--arms", "x"])
 
 
 def testCalibRangesAreTheCalibrationSets(periods, visit, listing, monkeypatch, capsys):
@@ -222,7 +225,7 @@ def testCalibRangesAreTheCalibrationSets(periods, visit, listing, monkeypatch, c
         judge, "makeValues", lambda qadb, output, ranges, **more: calls.append(ranges) or (empty,) * 3
     )
     args = SimpleNamespace(
-        calib_visits=None, previous_collection="previous", arm=None, accept=None, reason="", all_values=False
+        calib_visits=None, previous_collection="previous", arms=None, accept=None, reason="", all_values=False
     )
     capsys.readouterr()
     redo._values(args, "u/me/redo/run1/v1", visits, "QADB")
@@ -256,7 +259,7 @@ def testValuesAreValidFromTheRunsFirstVisit(monkeypatch):
     args = SimpleNamespace(
         calib_visits=[[10, 12]],
         previous_collection="previous",
-        arm=None,
+        arms=None,
         accept="me",
         reason="",
         all_values=False,
@@ -502,7 +505,7 @@ def testProcessRestrictsToSelectedArms(planned, capsys):
 
     # Visits 1-3 each exposed b and r; the arcs are reduced, the trace is not.
     planned.holdings += [(visit, arm, 1, True, visit != 3, False) for visit in (1, 2, 3) for arm in "br"]
-    assert main([*planned.arguments, "--arm", "b"]) == 0
+    assert main([*planned.arguments, "--arms", "b"]) == 0
     printed = capsys.readouterr().out
     # The coverage itself is filtered to arm b: 3 b images (2 reduced, 1 not), not the 6 b+r images.
     assert "detector images: 0 judged, 2 to judge, 1 to reduce" in printed

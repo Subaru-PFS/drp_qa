@@ -169,7 +169,7 @@ def testHostDefaultsToPortForward():
     from pfs.drp.qa.guiders.runReport import _parser
 
     args = _parser().parse_args(["fetch", "--period", "run30"])
-    assert (args.host, args.port, args.user) == ("127.0.0.1", 5432, "public_user")
+    assert (args.opdb_host, args.opdb_port, args.opdb_user) == ("127.0.0.1", 5432, "public_user")
 
 
 def testLoadUnfetched(tmp_path):

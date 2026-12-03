@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from pfs.drp.qa.cliOptions import Words, addArms, addButler, addOpdb, addQadb
 from pfs.drp.qa.comparison.classify import SKY_TYPES, classifyVisits, designKinds, shakaColumn
 from pfs.drp.qa.comparison.plan import (
     STATUS_ORDER,
@@ -383,20 +384,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _stages(only: Sequence[str] | None) -> set[str]:
     """Return the stages to run: all of `STAGES`, or the ``--only`` subset."""
-    if not only:
-        return set(STAGES)
-    chosen = {stage.strip() for item in only for stage in item.split(",") if stage.strip()}
-    unknown = chosen - set(STAGES)
-    if unknown:
-        raise SystemExit(f"unknown stage(s) {', '.join(sorted(unknown))}; known: {', '.join(STAGES)}")
-    return chosen
+    return set(only or STAGES)
 
 
 def _opdb(args):
     """Return the read-only opdb."""
     from pfs.utils.database.opdb import OpDB
 
-    return OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
+    return OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user=args.opdb_user)
 
 
 def _qadb(args):
@@ -487,7 +482,7 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
         ranges,
         validFrom=validFrom,
         baseline=args.previous_collection,
-        arms=args.arm or None,
+        arms=args.arms or None,
         store=args.accept is not None,
         acceptedBy=args.accept or "",
         reason=args.reason,
@@ -666,13 +661,13 @@ def _plan(args, period: Period, visits: pd.DataFrame, output: str, workDir: Path
     )
     failed = None if args.retry_failed else _failedImages(workDir, period)
     detectors = coverage(visits, holdings, failed)
-    if args.arm:
-        detectors = detectors[detectors["arm"].isin(args.arm)]
-    if args.spectrograph:
-        detectors = detectors[detectors["spectrograph"].isin(args.spectrograph)]
-    if args.arm or args.spectrograph:
+    if args.arms:
+        detectors = detectors[detectors["arm"].isin(args.arms)]
+    if args.spectrographs:
+        detectors = detectors[detectors["spectrograph"].isin(args.spectrographs)]
+    if args.arms or args.spectrographs:
         detectors = detectors.reset_index(drop=True)
-        print(f"detectors restricted to arm {args.arm or 'any'}, spectrograph {args.spectrograph or 'any'}")
+        print(f"detectors restricted to arm {args.arms or 'any'}, spectrograph {args.spectrographs or 'any'}")
     summary = summarize(visits, detectors)
     with pd.option_context("display.width", 200, "display.max_rows", 200):
         print(summary.to_string(index=False))
@@ -731,8 +726,8 @@ def _plan(args, period: Period, visits: pd.DataFrame, output: str, workDir: Path
                 # The first command creates the output chain when it doesn't exist yet; every later one
                 # finds it, and must rebase in case drpActor added a reduction RUN meanwhile (daily).
                 rebase=outputExists or bool(commands),
-                arms=args.arm or None,
-                spectrographs=args.spectrograph or None,
+                arms=args.arms or None,
+                spectrographs=args.spectrographs or None,
             )
             if args.dry_run:
                 command = _qgraph(command)
@@ -896,10 +891,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
     parser.add_argument(
         "--only",
-        action="append",
+        action=Words,
+        allowed=STAGES,
+        extend=True,
         default=[],
-        metavar="STAGE[,STAGE]",
-        help=f"run only these stages ({', '.join(STAGES)}), to resume; repeatable (default: all)",
+        metavar="STAGE",
+        help=f"run only these stages ({', '.join(STAGES)}), to resume (default: all)",
     )
     parser.add_argument(
         "--reductions",
@@ -918,7 +915,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--new-pipeline", action="store_true", help=argparse.SUPPRESS)
     # Butler / collections.
-    parser.add_argument("--butler", default="/work/datastore", help="Butler repository")
+    addButler(parser)
     parser.add_argument(
         "--prefix",
         default=f"u/{os.environ.get('USER', 'unknown')}/redo",
@@ -938,17 +935,13 @@ def _parser() -> argparse.ArgumentParser:
         choices=["set", "daily", "single", "bootstrap"],
         help="process only the arcs and traces of this cadence, e.g. set for the calibration sets; repeatable",
     )
+    addArms(parser, "process only these arms, e.g. b r m to skip the slow n arm (default: every arm)")
     parser.add_argument(
-        "--arm",
-        nargs="+",
-        choices=["b", "r", "m", "n"],
-        help="process only these arms, e.g. b r m to skip the slow n arm (default: every arm)",
-    )
-    parser.add_argument(
-        "--spectrograph",
+        "--spectrographs",
         nargs="+",
         type=int,
         choices=[1, 2, 3, 4],
+        metavar="SPECTROGRAPH",
         help="process only these spectrographs (default: every spectrograph)",
     )
     parser.add_argument(
@@ -961,14 +954,9 @@ def _parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="process stage: build each pass's graph, write nothing"
     )
     # opdb (read-only).
-    parser.add_argument("--opdb-host", default="pfsa-db", help="opdb host")
-    parser.add_argument("--opdb-port", type=int, default=5432, help="opdb port")
-    parser.add_argument("--opdb-dbname", default="opdb", help="opdb database name")
+    addOpdb(parser, use="opdb host, for the run's visits")
     # qadb (writable), for load, values and judge.
-    parser.add_argument("--qadb-host", default="pfsa-db", help="qadb host")
-    parser.add_argument("--qadb-port", type=int, default=5436, help="qadb port")
-    parser.add_argument("--qadb-user", default="pfs", help="qadb user; must be allowed to write")
-    parser.add_argument("--qadb-dbname", default="qadb", help="qadb database name")
+    addQadb(parser)
     # Normal values (the values stage).
     parser.add_argument(
         "--previous-collection",

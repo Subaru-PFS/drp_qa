@@ -1,7 +1,7 @@
 """Report on a candidate ``fiberProfiles`` calibration before it is certified.
 
 Each candidate is a collection holding ``fiberProfiles`` (a build's output, or the inputs as they
-are). ``fiberProfilesQa`` measures each (``drpQa.py calib profiles run``), and this module turns the
+are). ``fiberProfilesQa`` measures each (``drpQa.py calib profiles measure``), and this module turns the
 stored tables into a report for the person about to certify: what to do, the fibers over the limit
 (one row per fiber, an arm per column) and each detector's numbers, with the change from the
 calibration in force. Stack-free: DataFrames in, text out.

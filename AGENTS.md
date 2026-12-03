@@ -182,7 +182,7 @@ the pipeline/config glue to run them.
   again and makes, compares and stores normal values (`qa_normal_value`), from qadb alone; `reader`
   reads numbers, verdicts and normal values back; `tables` and `writer` are the row shapes and the
   idempotent writes; `visitSummary` prints the verdicts per visit; `cli` holds `drpQa.py`'s `load`,
-  `values` and `judge`. Tested in `tests/qadb/` on SQLite; the schema there
+  `values`, `judge` and `markReduceFailed`. Tested in `tests/qadb/` on SQLite; the schema there
   (`tests/qadb/conftest.py`) and `spt_qa_database`'s change together.
 - **Support modules (`python/pfs/drp/qa/`)**:
   - `crossDispersion.py` — stack-free trace widths: the joint fit `imageQualityQa` runs on the calexp, and
@@ -192,8 +192,9 @@ the pipeline/config glue to run them.
     `provenance.py` reads which calibrations a dataset was made with from its Butler provenance)
 - **Command-line tools (`bin.src/`)** — run as `python bin.src/<name>.py`:
   - `drpQa.py` — one command with a subcommand for each job (`pfs.drp.qa.cli.COMMANDS`): `redo`, `load`,
-    `values`, `judge`, `summary`, `calib inputs`, `calib validate`, `calib profiles`, `calib masters`,
-    `fiberNorms`, `agReport`. A
+    `values`, `judge`, `markReduceFailed`, `summary`, `calib inputs`, `calib validate`, `calib profiles`,
+    `calib masters`, `fiberNorms`, `agReport`. Their options follow
+    [Command-line conventions](#command-line-conventions). A
     subcommand's module is imported only when it is asked for, so `values`, `judge` and `summary`,
     which read only qadb, run without the stack: keep them that way. Add a job as an entry of
     `COMMANDS`, not as a script. `summary`'s exit status is the worst visit verdict (0/1/2, 3 nothing
@@ -466,6 +467,46 @@ not crash the pipeline. Only write outputs when `run()` succeeds.
 
 - `getChi2`, `getWeightedRMS`, `gaussianFixedWidth`, `gaussian_func` — used across tasks;
   prefer these over reimplementing.
+
+### Command-line conventions
+
+`drpQa.py`'s subcommands spell an option one way. What several subcommands take is defined once, in
+`pfs.drp.qa.cliOptions` (`addButler`, `addQadb`, `addOpdb`, `addInput`, `addArms`, `addVisitRange`, and the
+`Words` action for an option that takes several words): take it from there, never with a subcommand's own
+`add_argument`. `tests/test_cliOptions.py` reads every subcommand's parser as source and fails on a spelling
+that is not one of these.
+
+| Meaning | Spelling |
+|---|---|
+| Butler repository | `-b/--butler PATH` (default `/work/datastore`) |
+| qadb | `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` |
+| opdb | `--opdb-host`, `--opdb-port`, `--opdb-user`, `--opdb-dbname` |
+| The collection the QA tasks wrote to, read or as loaded | `-c/--collection` |
+| Input collections | `-i/--input COLLECTION ...`, apart or joined by commas |
+| Where a subcommand's output collections go | `--prefix` |
+| Visits, listed | `--visits VISIT ...`; `--visit VISIT` only where a subcommand takes exactly one |
+| A range of visits, inclusive | `--visit-range FIRST LAST`, repeated where several are taken |
+| An observing run of the run table (`--runs`) | `--period NAME`; `redo`'s argument |
+| A Butler RUN | `--run` |
+| Detectors, arms, spectrographs | `--detectors b1 r2`, `--arms b r` (or `br`), `--spectrographs 1 2` |
+| Only some stages of a subcommand | `--only STAGE ...`, apart or joined by commas |
+| The file or directory written | `-o/--output`: never a collection |
+| Processes | `-j/--jobs` |
+| Write nothing to a database or a Butler | `--dry-run`, a flag |
+
+- **No bare database options.** `--host`, `--port`, `--user` and `--dbname` say which database in their name,
+  even in a subcommand that reads only one.
+- **A short option belongs to one long one** (`-b`, `-c`, `-i`, `-o`, `-j`), everywhere.
+- **Steps.** A subcommand done in steps takes the step as its first argument, a verb: `measure` then `report`
+  (`calib validate`, `calib profiles`, `calib masters`), `fetch` then `report` (`agReport`). Not `run`: it does
+  not say what is run, and a run is also an observing run and a Butler RUN.
+- **An option of one stage** of a subcommand that does several is named for what it applies to: `redo`'s
+  `--calib-visits` and `--all-values` are `values`' `--visit-range` and `--all`.
+- **Subcommand names** are one camelCase word (`markReduceFailed`, `agReport`); jobs that belong together sit
+  under a group word (`calib inputs`). Each has a row in the table of `cli.py`'s docstring and in `README.md`.
+- **No aliases.** A renamed option or step goes; the change is recorded in `CHANGELOG.md`, and `ics_qaActor`,
+  which runs `load` and `markReduceFailed`, changes with it.
+- Every option has `help`, with its default.
 
 ### Typing
 

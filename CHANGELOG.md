@@ -10,6 +10,35 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Changed
+
+- **`drpQa.py`'s subcommands spell an option one way** (PIPE2D-2052) — the options several subcommands take are
+  defined once (`pfs.drp.qa.cliOptions`) and listed in `AGENTS.md` (*Command-line conventions*) and `README.md`
+  (*Command-line tools*); `tests/test_cliOptions.py` reads every subcommand's parser for another spelling. **The
+  former spellings are gone, with no alias**: a command line that uses one stops with argparse's error.
+  `ics_qaActor` runs `load` and `markReduceFailed`, and must be updated with this release.
+
+  | Subcommand | Was | Is |
+  |---|---|---|
+  | `load`, `values`, `judge`, `markReduceFailed`, `summary` | `--host`, `--port`, `--user`, `--dbname` | `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` |
+  | `agReport` | `--host`, `--port`, `--user` | `--opdb-host`, `--opdb-port`, `--opdb-user` (and `--opdb-dbname`) |
+  | `agReport` | `--out` | `-o/--output` |
+  | `load` | `--dry-run DIR` | `--dry-run -o DIR` |
+  | `values` | `--visits FIRST-LAST ...` | `--visit-range FIRST LAST`, repeated |
+  | `values` | `--arms brn` | `--arms b r n` (`brn` still read) |
+  | `judge`, `calib inputs`, `calib validate` | `--visits FIRST LAST` | `--visit-range FIRST LAST` |
+  | `calib profiles` | `--visit` | `--visits` |
+  | `calib validate`, `calib profiles`, `calib masters` | the step `run` | `measure` |
+  | `calib validate`, `calib profiles`, `calib masters` | `--inputs` | `-i/--input` |
+  | `calib masters` | `--stage` | `--only` |
+  | `redo` | `--arm`, `--spectrograph` | `--arms`, `--spectrographs` |
+  | `fiberNorms` | `-b/--butler-config` (required) | `-b/--butler` (default `/work/datastore`) |
+
+  `-b` is now the Butler repository in every subcommand that takes one, and `-c` the collection in `calib inputs`;
+  `redo`, `calib inputs` and `calib validate` take `--opdb-user`; `--only` and `-i` take their words apart or
+  joined by commas; a `--visit-range` that ends before it starts is an argument error everywhere; and
+  `markReduceFailed` has its row in the table of subcommands.
+
 ## [0.25.0] - 2026-12-02
 
 ### Changed

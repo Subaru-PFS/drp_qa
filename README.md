@@ -182,15 +182,15 @@ why.
    force with its shift:
 
    ```bash
-   python bin.src/drpQa.py values -c qaActor/reductions --visits 152652-152705
+   python bin.src/drpQa.py values -c qaActor/reductions --visit-range 152652 152705
    ```
 
    Each candidate has a status: `NEW` (no value in force), `TOO_FEW` (fewer than 3 exposures), else `PASS`, `WARN`
    or `FAIL` by the limits of the check the value is for. Only the rows that are not `PASS` are listed; `--all`
-   lists every row. `--visits` takes several ranges, and `--arms brn` keeps only those arms. An image that fails
+   lists every row. `--visit-range` may be repeated for several ranges, and `--arms b r n` keeps only those arms. An image that fails
    a fixed check is left out of the medians.
 3. `--accept [NAME]` stores the values, accepted by `NAME` (default: the user running the command), valid from
-   the visit after the last of `--visits` (`--valid-from` names another), and judges again every frame of the
+   the visit after the last of the calibration frames (`--valid-from` names another), and judges again every frame of the
    collection from that visit on. A value shifted beyond its check's FAIL is refused, and the value in force
    stays, unless `--reason` says why it is accepted. A `TOO_FEW` value is left out. The command exits 1 when a
    value was refused for its shift.
@@ -206,7 +206,7 @@ stored numbers of a visit range again, with the limits and normal values as they
 `qa_gate`:
 
 ```bash
-python bin.src/drpQa.py judge -c qaActor/reductions --visits 152594 155519 [--dry-run]
+python bin.src/drpQa.py judge -c qaActor/reductions --visit-range 152594 155519 [--dry-run]
 ```
 
 `--dry-run` prints the counts and writes nothing. It reads and writes qadb only.
@@ -778,8 +778,8 @@ python bin.src/drpQa.py redo run31 --only load,values,judge --accept wtg
 
 The stages are `process` (reduce then measure), `load`, `values` and `judge`; `--only` runs a subset to resume
 after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`, `bootstrap`;
-repeatable) processes only the arcs and traces of those cadences; `--arm b r m` and `--spectrograph 1 2`
-process only some detectors (e.g. `--arm b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
+repeatable) processes only the arcs and traces of those cadences; `--arms b r m` and `--spectrographs 1 2`
+process only some detectors (e.g. `--arms b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
 (`pipetask qgraph`) and writes nothing. `--biases-darks` also reduces and measures the biases and darks, off by
 default: no check judges them, so each gets its detector-health numbers and a row saying it is not judged, at the
 cost of many more images, most of them on the `n` arm.
@@ -825,7 +825,7 @@ qadb](#loading-qa-results-into-qadb) and the dashboard's own README).
 whoever builds `detectorMap_calib` and the fiber profiles from it: which visits to use per detector,
 which to leave out and why. It finds the set in the period's visit listing (the opdb, `--opdb-host`), reads
 what was measured on it (`iqQaMetrics`, `dmLineResidualMetrics`) from a Butler collection (a redo's,
-`--collection`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
+`-c`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
 built from the set is used.
 
 The set is the run's first complete take of the calibration recipe (`calibInputs.calibrationSet`). The recipe
@@ -837,13 +837,13 @@ is the recipe exposures of the first sequence group that holds every lamp of its
 part way is passed over. A set with fewer exposures than the recipe takes is still the set, and the report
 says how many it has; so does a run with no b+m set. Recipe exposures taken after the set (a lamp taken again,
 a second set) are no part of it and are listed in the report: name them, with the set, as visit ranges
-(`--visits FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
+(`--visit-range FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
 other arc or trace there.
 
 ```bash
 python bin.src/drpQa.py redo run31 --cadence set                                # measure the set
 python bin.src/drpQa.py calib inputs --period run31 --opdb-host pfsa-db \
-    --collection u/wtg/redo/run31/<version> -o calibInputs-run31.md
+    -c u/wtg/redo/run31/<version> -o calibInputs-run31.md
 ```
 
 Each detector image is judged on its own detector against the other exposures of its sequence, with no outside
@@ -878,8 +878,8 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 ### Validating a built calibration
 
 `drpQa.py calib validate` is the verdict after the build: it compares a candidate calibration with the one in
-force on the same visits. `run` reduces the run's calibration set (as `calib inputs` finds it) and the period's
-daily arcs and traces, or the arcs and traces in the `--visits FIRST LAST` ranges —
+force on the same visits. `measure` reduces the run's calibration set (as `calib inputs` finds it) and the period's
+daily arcs and traces, or the arcs and traces in the `--visit-range FIRST LAST` ranges —
 `reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — twice: with the candidate's
 collection (`--candidate COLLECTION`) first in the inputs, so its `detectorMap_calib` is the one used, into
 `<prefix>/candidate`; and with the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
@@ -892,7 +892,7 @@ the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibVal
 `plotting.calibInputs.plotCalibrationComparison`).
 
 ```bash
-python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --detectors b1 r2 \
+python bin.src/drpQa.py calib validate measure --period run31 --opdb-host pfsa-db --detectors b1 r2 \
     --candidate u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
 python bin.src/drpQa.py calib validate report ... -o validate-run31.md
 ```
@@ -911,15 +911,15 @@ stack and inputs (read from its collection) and only the visit list changed.
 
 ### Checking fiber profiles before they are certified
 
-`drpQa.py calib profiles` measures a candidate `fiberProfiles` calibration before it is certified. `run`
+`drpQa.py calib profiles` measures a candidate `fiberProfiles` calibration before it is certified. `measure`
 measures the candidate (`--candidate COLLECTION`) with `fiberProfilesQa`, its collection first in the inputs so
 its `fiberProfiles` is the one resolved, into `<prefix>/candidate`, and the calibration in force with the
-inputs as they are, into `<prefix>/inForce`. `--visit` names visits of the run the candidates are for, of any frame type:
+inputs as they are, into `<prefix>/inForce`. `--visits` names visits of the run the candidates are for, of any frame type:
 each gives the fiber configuration, the date the calibration in force is resolved at and the detectors it
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
 
-`run` then loads what it measured into qadb, each calibration under its output collection (`<prefix>/candidate`,
+`measure` then loads what it measured into qadb, each calibration under its output collection (`<prefix>/candidate`,
 `<prefix>/inForce`, `<prefix>/previous`; `--qadb-host` and its fellows say where; `--no-load` measures only): the
 detector metrics, the per-fiber rows and the per-swath statistics. The QA dashboard draws its report on a
 calibration from them (`/profiles?collection=<prefix>/candidate&previous=<prefix>/inForce`).
@@ -950,9 +950,9 @@ leaves it out. `--previous COLLECTION` measures that collection in place of the 
 detectors it holds.
 
 ```bash
-python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \
+python bin.src/drpQa.py calib profiles measure --visits 156021 155123 --prefix u/wtg/profiles/run31 \
     --candidate <the build's output collection>
-python bin.src/drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \
+python bin.src/drpQa.py calib profiles report --visits 156021 155123 --prefix u/wtg/profiles/run31 \
     --candidate <the build's output collection> -o profiles-run31.md
 ```
 
@@ -979,7 +979,7 @@ nothing.
 
 A master bias or dark is subtracted from every exposure it covers, so its noise is the same in each of them and
 does not average down in a coadd. `drpQa.py calib masters` checks a candidate bias, a candidate dark, or a dark
-with the bias it was built with, on the CCD detectors, before it is certified. `run` does the work that needs
+with the bias it was built with, on the CCD detectors, before it is certified. `measure` does the work that needs
 the Butler, in three stages, and stores tables in the output directory; `report` writes `report.md` and its
 figures from them, without the stack.
 
@@ -1007,12 +1007,12 @@ figures from them, without the stack.
   `drpActor/reductions`). The median variance on their sky-fiber traces, less the variance planes of the
   masters they were reduced with, is what the masters' noise is a share of.
 
-A stage with nothing to do is skipped, and `--stage` picks some. A run narrowed with `--detectors` replaces
+A stage with nothing to do is skipped, and `--only` picks some. A run narrowed with `--detectors` replaces
 those detectors' rows in the tables and keeps the others'; an output directory holds one set of candidates. Everything is written under `--prefix`; the
 shared collections are only read.
 
 ```bash
-python bin.src/drpQa.py calib masters run --bias bias=<the bias's collection> --dark run31=<the dark's collection> \
+python bin.src/drpQa.py calib masters measure --bias bias=<the bias's collection> --dark run31=<the dark's collection> \
     --prefix u/wtg/masters --heldout 153799 153952 154075 154221 --reference <science visits> -o masters-run31
 python bin.src/drpQa.py calib masters report -o masters-run31
 ```
@@ -1060,7 +1060,7 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
 - **Twilights.** `twilight_qa` holds the twilight metrics per image. The loader measures them from
   `twilightFiberFlux` once the sequence is complete; see [Twilights](#twilights).
 - **Fiber profiles.** A calibration is measured when it is built, into a collection of the candidate's own, and
-  `drpQa.py calib profiles run` loads that collection. `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the
+  `drpQa.py calib profiles measure` loads that collection. `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the
   calibration's detector metrics per image it was measured on, with the calibration they are of (`calib_visit0`,
   `calib_run`). `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber` and `fiberProfilesQaSwaths` →
   `fiber_profiles_qa_swath`, keyed by the collection, the camera, the calibration and the fiber (and the swath),
@@ -1083,7 +1083,7 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
 
 ```bash
 # What would be written, as parquet, touching no database
-python bin.src/drpQa.py load -c u/wtg/comparison/run30/<version> --visit-range 148302 148348 --dry-run ~/reports/dry
+python bin.src/drpQa.py load -c u/wtg/comparison/run30/<version> --visit-range 148302 148348 --dry-run -o ~/reports/dry
 # Load and judge (qadb user that may write; credentials in ~/.pgpass), with the opdb's visit descriptions
 python bin.src/drpQa.py load -c qaActor/reductions --visits 150001 150002 --opdb-host pfsa-db
 ```
@@ -1148,6 +1148,7 @@ python bin.src/drpQa.py <subcommand> --help    # a subcommand's options
 | `load` | Copies a collection's numbers from the Butler to qadb and judges them; measures and judges a complete twilight sequence | yes | [Loading QA results into qadb](#loading-qa-results-into-qadb) |
 | `values` | Makes, compares and accepts a run's normal values, then judges the frames they cover | no | [At the start of a run](#at-the-start-of-a-run) |
 | `judge` | Judges stored numbers again for a visit range of a collection | no | [After a change of limit](#after-a-change-of-limit) |
+| `markReduceFailed` | Records a visit's `reduceExposure` failure in qadb as a `REDUCE FAILED` verdict (qaActor runs it) | no | |
 | `summary` | Prints the verdict of each visit of a collection, and exits with the worst | no | [Verdicts per visit](#verdicts-per-visit) |
 | `calib inputs` | Says which exposures of a calibration set to build from, per detector | yes (the Butler) | [Calibration inputs](#calibration-inputs) |
 | `calib validate` | Compares candidate calibrations on the same visits | yes | [Validating a built calibration](#validating-a-built-calibration) |
@@ -1156,8 +1157,26 @@ python bin.src/drpQa.py <subcommand> --help    # a subcommand's options
 | `fiberNorms` | Plots fiber normalizations from a Butler collection (`pfs.drp.qa.fiberNormsQa.main`) | yes | |
 | `agReport` | The end-of-run guider report | no | [End-of-run report](#end-of-run-report) |
 
-The qadb subcommands (`load`, `values`, `judge`, `summary`) take `--host` (default `pfsa-db`), `--port` (default
-`5436`), `--user` (default `pfs`) and `--dbname` (default `qadb`); credentials are read from `~/.pgpass`. `redo`
-takes `--qadb-host`/`--qadb-port`/`--qadb-user` for qadb and `--opdb-host`/`--opdb-port` for the opdb.
+An option that several subcommands take is spelled the same in each (`pfs.drp.qa.cliOptions`):
+
+| Option | Means |
+|---|---|
+| `-b/--butler PATH` | The Butler repository (default `/work/datastore`) |
+| `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` | qadb (defaults `pfsa-db`, `5436`, `pfs`, `qadb`); credentials are read from `~/.pgpass` |
+| `--opdb-host`, `--opdb-port`, `--opdb-user`, `--opdb-dbname` | The opdb (defaults `5432`, `public_user`, `opdb`; the host's default is the subcommand's) |
+| `-c/--collection` | The collection the QA tasks wrote to, as read from the Butler or as loaded into qadb |
+| `-i/--input COLLECTION ...` | Input collections, given apart or joined by commas |
+| `--prefix` | The collection a subcommand's output collections go under |
+| `--visits VISIT ...` | Visits, listed (`--visit`: the one visit of `markReduceFailed`) |
+| `--visit-range FIRST LAST` | An inclusive range of visits; repeated where a subcommand takes several |
+| `--period` | An observing run, by its name in the run table (`--runs`); `redo` takes it as its argument |
+| `--detectors b1 r2`, `--arms b r` (or `br`), `--spectrographs 1 2` | Detectors, arms and spectrographs |
+| `--only STAGE ...` | Run only these stages of a subcommand that has several |
+| `-o/--output` | The file or directory a subcommand writes: never a collection |
+| `-j/--jobs` | Processes |
+| `--dry-run` | Write nothing to a database or a Butler |
+
+A subcommand with steps takes the step first: `measure` then `report` for `calib validate`, `calib profiles` and
+`calib masters`, `fetch` then `report` for `agReport`.
 
 The QA tasks themselves run under `pipetask`, from `pipelines/drpQA.yaml`.

@@ -21,6 +21,7 @@ from typing import Any
 
 import pandas as pd
 
+from pfs.drp.qa.cliOptions import addOpdb, addQadb, addVisitRange
 from pfs.drp.qa.comparison.queries import readVisitCameras
 from pfs.drp.qa.metrics.registry import NOT_JUDGED
 from pfs.drp.qa.metrics.visitRollup import exitCode, rollupVisits
@@ -146,25 +147,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print a collection's verdict per visit; return the exit status."""
     parser = _Parser(description="Summarize a collection's QA verdicts per visit, from qadb.")
     parser.add_argument("-c", "--collection", required=True, help="collection the QA tasks wrote to")
-    parser.add_argument("--visit-range", type=int, nargs=2, metavar=("FIRST", "LAST"), help="a visit range")
-    parser.add_argument("--host", default="pfsa-db", help="qadb host (default pfsa-db)")
-    parser.add_argument("--port", type=int, default=5436, help="qadb port (default 5436)")
-    parser.add_argument("--user", default="pfs", help="qadb user (default pfs)")
-    parser.add_argument("--dbname", default="qadb", help="database name (default qadb)")
-    parser.add_argument("--opdb-host", default=None, help="check the cameras that exposed in the opdb here")
-    parser.add_argument("--opdb-port", type=int, default=5432, help="opdb port (default 5432)")
-    parser.add_argument("--opdb-user", default="public_user", help="opdb user; reading suffices")
-    parser.add_argument("--opdb-dbname", default="opdb", help="opdb database name (default opdb)")
+    addVisitRange(parser, "the visit range to summarize (default: every visit of the collection)")
+    addQadb(parser, write=False)
+    addOpdb(parser, host=None, use="check the cameras that exposed in the opdb here")
     parser.add_argument("--json", metavar="FILE", default=None, help="also write the summary here as JSON")
     args = parser.parse_args(argv)
 
     first, last = args.visit_range or (FIRST_VISIT, LAST_VISIT)
-    if last < first:
-        parser.error(f"--visit-range {first} {last}: the range ends before it starts")
     try:
         from pfs.utils.database.qadb import QaDB
 
-        qadb = QaDB(host=args.host, port=args.port, user=args.user, dbname=args.dbname)
+        qadb = QaDB(host=args.qadb_host, port=args.qadb_port, user=args.qadb_user, dbname=args.qadb_dbname)
         opdb = None
         if args.opdb_host:
             from pfs.utils.database.opdb import OpDB
