@@ -1,9 +1,9 @@
 """The end-of-run AG report: how the guide cameras and the guide loop did over an observing run.
 
-Two steps, as ``drpQa.py agReport``::
+Two steps, as ``drpQa.py ag``::
 
-    drpQa.py agReport fetch --period run30     # read the run from the opdb, once
-    drpQa.py agReport report --period run30    # flags, plots and tables, from what was read
+    drpQa.py ag fetch --period run30     # read the run from the opdb, once
+    drpQa.py ag report --period run30    # flags, plots and tables, from what was read
 
 The runs are those of comparison mode (`pfs.drp.qa.comparison.runs`). `fetch`
 is the only step that touches the opdb (through
@@ -41,6 +41,7 @@ from pfs.drp.qa.guiders.runAnalysis import (
     summariseModelErrors,
 )
 from pfs.drp.qa.guiders.runPlotting import CAMERA_ORDER
+from pfs.drp.qa.utils.cliOptions import addOpdb
 from pfs.utils import agMetrics
 
 __all__ = ["fetchRun", "loadRun", "main", "writeReport"]
@@ -291,24 +292,31 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["fetch", "report"])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", choices=["fetch", "report"], help="the step to run")
     parser.add_argument("--period", required=True, help="e.g. run30")
     parser.add_argument(
-        "--data-dir", default="~/.cache/drp_qa/agRun", help="where opdb reads and reports are kept"
+        "--data-dir",
+        default="~/.cache/drp_qa/agRun",
+        help="where opdb reads and reports are kept (default ~/.cache/drp_qa/agRun)",
     )
     parser.add_argument("--runs", default=None, help="the run table (default: comparison mode's)")
-    parser.add_argument(
-        "--host",
-        default="127.0.0.1",
-        help="opdb host, for fetch (default: an ssh port-forward to pfsa-db; give pfsa-db at the summit)",
+    addOpdb(
+        parser,
+        host="127.0.0.1",
+        use="fetch: opdb host; the default is an ssh port-forward to pfsa-db, so give pfsa-db at the summit",
     )
-    parser.add_argument("--port", type=int, default=5432, help="opdb port, for fetch")
-    parser.add_argument("--user", default="public_user", help="opdb user (read-only), for fetch")
-    parser.add_argument("--mag-limit", type=float, default=20.0, help="bright guide stars, for fetch")
+    parser.add_argument(
+        "--mag-limit",
+        type=float,
+        default=20.0,
+        help="fetch: guide stars this bright or brighter are counted as bright (default 20)",
+    )
     parser.add_argument("--title", default=None, help="the report's heading (default: the period)")
     parser.add_argument("--notes", default=None, help="a Markdown file to append to the report")
-    parser.add_argument("--out", default=None, help="report directory (default: <data-dir>/<period>)")
+    parser.add_argument(
+        "-o", "--output", metavar="DIR", default=None, help="report directory (default: <data-dir>/<period>)"
+    )
     return parser
 
 
@@ -324,9 +332,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "fetch":
         from pfs.utils.database.opdb import OpDB
 
-        opdb = OpDB(host=args.host, port=args.port, dbname="opdb", user=args.user)
+        opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user=args.opdb_user)
         print(
-            f"reading {period.name} ({period.start} to {period.end} HST) from {args.host}:{args.port} ...",
+            f"reading {period.name} ({period.start} to {period.end} HST) from {args.opdb_host}:{args.opdb_port} ...",
             flush=True,
         )
         paths = fetchRun(opdb, period, dataDir, magLimit=args.mag_limit)
@@ -345,7 +353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if run.frames.empty:
         raise SystemExit(f"{period.name}: no AG exposures were read")
     notes = Path(args.notes).read_text() if args.notes else None
-    outDir = Path(args.out).expanduser() if args.out else dataDir / period.name
+    outDir = Path(args.output).expanduser() if args.output else dataDir / period.name
     path = writeReport(run, outDir, args.title or period.name, notes)
     print(f"{period.name}: {describePeriod(run)}; read {stamp['fetchedAt']}")
     if stamp["missing"]:

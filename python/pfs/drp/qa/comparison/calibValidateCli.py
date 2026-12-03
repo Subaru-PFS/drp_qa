@@ -1,6 +1,6 @@
-r"""``drpQa.py calib validate``: validate candidate detectorMap calibrations against each other on the same visits.
+r"""``drpQa.py calib detectorMaps``: validate candidate detectorMap calibrations against each other on the same visits.
 
-``run`` reduces the chosen visits with the candidate's collection (``--candidate``) first in the
+``measure`` reduces the chosen visits with the candidate's collection (``--candidate``) first in the
 inputs, so its ``detectorMap_calib`` is the one used, and once with the inputs as they are, for the
 calibration in force (``--no-in-force`` leaves it out), in two ``pipetask`` commands — ``reduceExposure``
 with drpActor's arc/trace configuration, then ``dmLineResiduals`` on the reductions — into
@@ -11,13 +11,13 @@ arms -- with the change from the previous run's calibration when ``--previous`` 
 ``report`` also says when a detector of the candidate's reductions did not read a
 ``detectorMap_calib`` the candidate's collection holds.
 
-    drpQa.py calib validate run --period run31 --opdb-host pfsa-db \\
+    drpQa.py calib detectorMaps measure --period run31 --opdb-host pfsa-db \\
         --candidate u/wtg/pipe2d-1941/detectorMaps-pick \\
         --detectors b1 r2 --prefix u/wtg/pipe2d-1941/validate
-    drpQa.py calib validate report ... -o validate-run31.md
+    drpQa.py calib detectorMaps report ... -o validate-run31.md
 
 The visits (the run's calibration set, `pfs.drp.qa.comparison.calibInputs.calibrationSet`, plus the
-period's daily arcs and traces; or the arcs and traces in the ``--visits FIRST LAST`` ranges) come from
+period's daily arcs and traces; or the arcs and traces in the ``--visit-range FIRST LAST`` ranges) come from
 the opdb (``--opdb-host``). A visit the Butler holds a raw image
 of the detectors for, but no ``pfsConfig``, is left out and named: ``pipetask`` would refuse a
 candidate's whole pass over it.
@@ -54,6 +54,7 @@ from pfs.drp.qa.comparison.reduction import (
     drpActorConfig,
 )
 from pfs.drp.qa.comparison.runs import loadPeriods
+from pfs.drp.qa.utils.cliOptions import addButler, addInput, addOpdb, addVisitRange
 
 
 def chooseVisits(args) -> pd.DataFrame:
@@ -63,12 +64,12 @@ def chooseVisits(args) -> pd.DataFrame:
     period = periods[args.period]
     from pfs.utils.database.opdb import OpDB
 
-    opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
+    opdb = OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user=args.opdb_user)
     classified = readClassified(opdb, period, periods)
-    if args.visits:
+    if args.visit_range:
         visit = classified["pfs_visit_id"]
         inRanges = pd.Series(False, index=classified.index)
-        for first, last in args.visits:
+        for first, last in args.visit_range:
             inRanges |= (visit >= first) & (visit <= last)
         # The named visits may be another set than the run's first: the recipe exposures among them
         # that were taken as a set are the set, the rest the nights after it.
@@ -161,18 +162,15 @@ def candidateCommands(
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["run", "report"])
-    parser.add_argument("--period", required=True)
-    parser.add_argument("--runs", default=None)
-    parser.add_argument(
-        "--visits",
-        type=int,
-        nargs=2,
-        action="append",
-        metavar=("FIRST", "LAST"),
-        help="a visit range whose arcs and traces to reduce, in place of the calibration set and the daily"
-        " arcs and traces; repeat it for several",
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", choices=["measure", "report"], help="the step to run")
+    parser.add_argument("--period", required=True, help="e.g. run31")
+    parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
+    addVisitRange(
+        parser,
+        "a visit range whose arcs and traces to reduce, in place of the calibration set and the daily"
+        " arcs and traces",
+        repeat=True,
     )
     parser.add_argument(
         "--candidate",
@@ -187,21 +185,19 @@ def main(argv=None) -> int:
         help="leave out the calibration in force (the inputs as they are): the candidate is measured alone",
     )
     parser.add_argument("--detectors", nargs="+", required=True, help="e.g. b1 r2")
-    parser.add_argument("--butler", default="/work/datastore")
-    parser.add_argument("--opdb-host", default="pfsa-db", help="opdb host, for the visit listing")
-    parser.add_argument("--opdb-port", type=int, default=5432, help="opdb port")
-    parser.add_argument("--opdb-dbname", default="opdb", help="opdb database name")
-    parser.add_argument(
-        "--inputs", nargs="+", default=["PFS/defaults"], help="the inputs after the candidate"
-    )
+    addButler(parser)
+    addOpdb(parser, use="opdb host, for the visit listing")
+    addInput(parser, "the inputs after the candidate")
     parser.add_argument(
         "--prefix", required=True, help="output collections go to <prefix>/candidate and <prefix>/inForce"
     )
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/validate", help="run: where the pipetask logs go"
+        "--work-dir",
+        default="~/.cache/drp_qa/detectorMaps",
+        help="measure: where the pipetask logs go (default ~/.cache/drp_qa/detectorMaps)",
     )
-    parser.add_argument("-j", "--jobs", type=int, default=8)
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
+    parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")
     parser.add_argument("-o", "--output", default=None, help="report: the Markdown file")
     parser.add_argument(
         "--previous",
@@ -224,7 +220,7 @@ def main(argv=None) -> int:
         f"detectors {', '.join(args.detectors)}, candidates {', '.join(cands)}",
         flush=True,
     )
-    if args.command == "run":
+    if args.command == "measure":
         failed = []
         for label, collection in cands.items():
             for phase, command in candidateCommands(args, label, collection, visits, args.detectors):
@@ -235,7 +231,7 @@ def main(argv=None) -> int:
                 workDir.mkdir(parents=True, exist_ok=True)
                 log = (
                     workDir
-                    / f"validate-{args.period}-{label}-{phase}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
+                    / f"detectorMaps-{args.period}-{label}-{phase}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
                 )
                 print(f"running {label} ({phase}); log: {log}", flush=True)
                 with log.open("w") as stream:

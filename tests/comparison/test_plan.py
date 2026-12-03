@@ -299,7 +299,7 @@ def testPipetaskCommand():
 
 
 def testPipetaskCommandDetectorSubset():
-    """--arm / --spectrograph restrict the data query to a subset of the detectors, e.g. to skip n."""
+    """``--arms`` and ``--spectrographs`` restrict the data query to a subset of the detectors, e.g. to skip n."""
     item = Pass(name="calibration", types=("scienceArc",), visits=(10, 11), config={}, groups={})
     common = {"butler": "/b", "inputs": ["c"], "output": "o", "skipExistingIn": []}
     data = pipetaskCommand(item, phase="measure", arms=["b", "r", "m"], spectrographs=[1, 2], **common)[-1]

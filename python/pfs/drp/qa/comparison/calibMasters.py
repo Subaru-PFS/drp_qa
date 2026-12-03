@@ -1,7 +1,7 @@
 r"""Candidate master biases and darks before they are certified: the commands and the report.
 
 A master is subtracted from every exposure it covers, so its noise is the same in each of them
-and does not average down in a coadd. ``drpQa.py calib masters`` (`calibMastersCli`) answers, for
+and does not average down in a coadd. ``drpQa.py calib biasDark`` (`calibMastersCli`) answers, for
 a candidate bias, a candidate dark, or a dark with the bias it was built with, per detector:
 
 - how much variance it adds to an exposure, from half-masters built from its own input frames,
@@ -867,7 +867,7 @@ def buildMasterReport(
     exposureTime : `float`
         The exposure time darks are quoted for (s).
     halves, masters, frames, pairs, reference : `pandas.DataFrame`
-        The tables ``drpQa.py calib masters run`` stored; any may be empty, and its part of the
+        The tables ``drpQa.py calib biasDark measure`` stored; any may be empty, and its part of the
         report is then left out.
     inputs : `pandas.DataFrame`, optional
         The candidates' input frames: ``kind``, ``visit`` and ``expTime``.

@@ -1,12 +1,12 @@
-r"""``drpQa.py calib masters``: check a candidate master bias or dark before it is certified.
+r"""``drpQa.py calib biasDark``: check a candidate master bias or dark before it is certified.
 
-``run`` does the work that needs the Butler, in three stages, and stores tables in the output
+``measure`` does the work that needs the Butler, in three stages, and stores tables in the output
 directory; ``report`` writes the Markdown report and its figures from them, without the stack.
 
-    drpQa.py calib masters run --bias bias=u/me/bias.new --dark run31=u/me/dark.new \\
+    drpQa.py calib biasDark measure --bias bias=u/me/bias.new --dark run31=u/me/dark.new \\
         --prefix u/me/masters --heldout 153799 153952 154075 154221 \\
         --reference 155810 155811 155812 -o masters-run31
-    drpQa.py calib masters report -o masters-run31
+    drpQa.py calib biasDark report -o masters-run31
 
 A candidate is ``LABEL=COLLECTION``: ``--bias``, ``--dark``, or a dark with the bias it was built
 with. The label names its collections under ``--prefix``, so a rebuilt candidate takes a new one.
@@ -28,7 +28,7 @@ with. The label names its collections under ``--prefix``, so a rebuilt candidate
     ``--reference`` names reduced science exposures (``--reference-collection``): the variance on
     their sky-fiber traces is what the masters' noise is a share of.
 
-A stage with nothing to do is skipped; ``--stage`` picks some. Everything is written under
+A stage with nothing to do is skipped; ``--stages`` picks some. Everything is written under
 ``--prefix``; the shared collections are only read.
 """
 
@@ -48,6 +48,7 @@ import pandas as pd
 
 from pfs.drp.qa.comparison import calibMasters as cm
 from pfs.drp.qa.metrics import masterNoise as mn
+from pfs.drp.qa.utils.cliOptions import addButler, addInput, addStages
 
 __all__ = ["candidates", "main"]
 
@@ -659,10 +660,10 @@ def _read(out: Path, name: str) -> pd.DataFrame:
 
 
 def report(args, out: Path) -> int:
-    """Write the report and its figures from the tables ``run`` stored."""
+    """Write the report and its figures from the tables ``measure`` stored."""
     settings = out / "run.json"
     if not settings.exists():
-        raise SystemExit(f"{settings} does not exist: run first")
+        raise SystemExit(f"{settings} does not exist: measure first")
     stored = json.loads(settings.read_text())
     exposureTime = float(stored["exposureTime"] if args.exposure_time is None else args.exposure_time)
     halves, frames, pairs = _read(out, "halves"), _read(out, "frames"), _read(out, "pairs")
@@ -728,14 +729,14 @@ def report(args, out: Path) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["run", "report"])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", choices=["measure", "report"], help="the step to run")
     parser.add_argument("-o", "--output", required=True, help="the directory of the tables, logs and report")
     parser.add_argument(
         "--bias", metavar="LABEL=COLLECTION", help="the candidate bias, or the bias --dark was built with"
     )
     parser.add_argument("--dark", metavar="LABEL=COLLECTION", help="the candidate dark")
-    parser.add_argument("--prefix", help="run: half-masters and reduced frames go under this collection")
+    parser.add_argument("--prefix", help="measure: half-masters and reduced frames go under this collection")
     parser.add_argument(
         "--heldout",
         type=int,
@@ -751,27 +752,24 @@ def main(argv=None) -> int:
         "--reference-collection",
         nargs="+",
         default=["drpActor/reductions", "PFS/raw/pfsConfig"],
-        help="where the reference exposures' calexp, detectorMap and pfsConfig are",
+        help="where the reference exposures' calexp, detectorMap and pfsConfig are"
+        " (default drpActor/reductions PFS/raw/pfsConfig)",
     )
     parser.add_argument(
         "--exposure-time",
         type=float,
         default=None,
-        help="the exposure time darks are quoted for (s); 900 by default, and report keeps what run was given",
+        help="the exposure time darks are quoted for (s); 900 by default, and report keeps what measure was given",
     )
+    addStages(parser, STAGES, "measure: only these stages")
     parser.add_argument(
-        "--stage", nargs="+", choices=STAGES, default=list(STAGES), help="run: only these stages"
-    )
-    parser.add_argument(
-        "--rebuild", action="store_true", help="run: build the half-masters again where they exist"
+        "--rebuild", action="store_true", help="measure: build the half-masters again where they exist"
     )
     parser.add_argument("--detectors", nargs="+", default=None, help="e.g. b1 r3; default every CCD")
-    parser.add_argument("--butler", default="/work/datastore")
-    parser.add_argument(
-        "--inputs", nargs="+", default=["PFS/defaults"], help="the inputs after the candidates"
-    )
-    parser.add_argument("-j", "--jobs", type=int, default=12)
-    parser.add_argument("--dry-run", action="store_true", help="run: print the commands and run none")
+    addButler(parser)
+    addInput(parser, "the inputs after the candidates")
+    parser.add_argument("-j", "--jobs", type=int, default=12, help="processes (default 12)")
+    parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")
     args = parser.parse_args(argv)
 
     out = Path(args.output).expanduser()
@@ -780,9 +778,9 @@ def main(argv=None) -> int:
 
     cands = candidates(args)
     if not args.prefix:
-        raise SystemExit("run needs --prefix")
+        raise SystemExit("measure needs --prefix")
     detectorsOf(args)
-    stages = [stage for stage in STAGES if stage in args.stage]
+    stages = [stage for stage in STAGES if stage in (args.stages or STAGES)]
     for stage, given in (("heldout", args.heldout), ("reference", args.reference)):
         if stage in stages and not given:
             print(f"{stage}: no --{stage} visits, skipped", flush=True)

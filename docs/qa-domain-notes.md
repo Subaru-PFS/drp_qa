@@ -104,7 +104,7 @@ and 35 % fewer on r than Run30's (n unchanged), Kr 16–36 % fewer on every arm,
 Run29's nights, so the IIS lamps' output changed between the runs (the IIS hardware changed in
 September 2026; INSTRM-3020, INSTRM-3032). **An IIS lamp change invalidates the IIS
 `linesPerFiber` normal values**: make them again from the first nights with the new lamps
-(`drpQa.py values`, accepted with that reason), and expect the gate to flag the change until then.
+(`drpQa.py normalValues`, accepted with that reason), and expect the gate to flag the change until then.
 
 ### Key config fields
 
@@ -494,7 +494,7 @@ From engineering run data:
 | `medDxCenter` ≈ 0 but `dxCenterRms` large | Distortion rather than bulk shift | Look at the `dxCenter` distribution, not just the summary: rerun `imageQualityQa` on that dataId with `doWriteLineData=True` and read `iqQaData` (not written by default since PIPE2D-1962) |
 | `traceOnly=True` for all arc visits | `arcLines` connection missing or `minGoodLines` not satisfied | Check `fitDetectorMap` ran and produced `lines` |
 | No `medFwhm` for IIS arc or IIS quartz frames | Metrics stored before PIPE2D-1954, which reported IIS frames sparse on the belief that the arc catalog did not match the engineering fibers. From PIPE2D-1954 they are measured on the engineering fibers | Run the current `imageQualityQa` on the collection again |
-| `medFwhm` measured on an IIS frame but the verdict is `UNKNOWN` | No normal value in force for its camera and lamp, or one resting on fewer than 3 frames; IIS frames have normal values of their own (`iisArc`, `iisQuartz`) | Make them from the run's IIS frames with `drpQa.py values` |
+| `medFwhm` measured on an IIS frame but the verdict is `UNKNOWN` | No normal value in force for its camera and lamp, or one resting on fewer than 3 frames; IIS frames have normal values of their own (`iisArc`, `iisQuartz`) | Make them from the run's IIS frames with `drpQa.py normalValues` |
 | All `fit*` metric columns are `NaN`/0 | The `*_log` connections were absent from the input collection | Expected when `reduceExposure` hasn't run; the IQ metrics themselves are unaffected |
 | `ValueError: f(a) = NaN` in bisect during `fitDetectorMap` | Per-fiber dof=0 when very few arc lines remain after S/N cut | Proposed `dof <= 0` guard in `calculateSoftening` is **not** committed (see above), so relaxing per-species S/N is not yet safe |
 

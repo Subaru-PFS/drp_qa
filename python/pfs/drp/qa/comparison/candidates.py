@@ -1,9 +1,9 @@
-"""The calibrations ``drpQa.py calib validate`` and ``calib profiles`` measure, as given on the command line.
+"""The calibrations ``drpQa.py calib detectorMaps`` and ``calib fiberProfiles`` measure, as given on the command line.
 
 A command measures the candidate and one reference, each into a collection of a fixed name under
 its ``--prefix``: the candidate (`CANDIDATE`: ``--candidate COLLECTION``, put first in the inputs so
 its calibration is the one resolved) and the calibration in force (`IN_FORCE`: the inputs as they
-are, measured without being named) or, for ``calib profiles``, a collection named in its place
+are, measured without being named) or, for ``calib fiberProfiles``, a collection named in its place
 (`PREVIOUS`). The
 names are not the user's to choose, so one prefix holds one candidate: another goes under a new prefix.
 """

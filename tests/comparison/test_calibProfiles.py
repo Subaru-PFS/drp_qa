@@ -320,7 +320,7 @@ def testADetectorTheCandidateDoesNotHoldIsNamed():
 
 def arguments(**overrides):
     values = {
-        "visit": [156021],
+        "visits": [156021],
         "detectors": None,
         "jobs": 8,
         "butler": "/work/datastore",
@@ -346,7 +346,7 @@ def testCandidateCollectionGoesFirstInTheInputs():
 
 def testSeveralVisitsCoverTheArmsOneVisitDoesNot():
     """A visit exposes the red arm in low or in medium resolution: two visits measure all four arms."""
-    command = calibProfilesCli.candidateCommand(arguments(visit=[156021, 155123]), "new", "u/me/gen")
+    command = calibProfilesCli.candidateCommand(arguments(visits=[156021, 155123]), "new", "u/me/gen")
     assert command[command.index("-d") + 1] == "instrument = 'PFS' AND visit IN (156021, 155123)"
 
 
@@ -368,7 +368,7 @@ def testDryRunPrintsTheCommandsAndRunsNothing(capsys, monkeypatch):
         raise AssertionError("a dry run must not run pipetask")
 
     monkeypatch.setattr(calibProfilesCli.subprocess, "run", refuse)
-    argv = ["run", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen", "--dry-run"]
+    argv = ["measure", "--visits", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen", "--dry-run"]
     assert calibProfilesCli.main(argv) == 0
     out = capsys.readouterr().out
     # The calibration in force is measured without being named, with the inputs as they are.
@@ -398,7 +398,7 @@ def measured(services, monkeypatch, tmp_path):
 
     monkeypatch.setattr(butlerQueries, "collectionExists", lambda butler, name: True)
     monkeypatch.setattr(butlerQueries, "readProfileQa", readTables)
-    argv = ["report", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/profilesGen"]
+    argv = ["report", "--visits", "156021", "--prefix", "u/me/p", "--candidate", "u/me/profilesGen"]
     return SimpleNamespace(argv=[*argv, "-o", str(tmp_path / "profiles.md")], read=read, directory=tmp_path)
 
 
@@ -436,7 +436,13 @@ def testPreviousNamesACollectionToSetTheOthersAgainst(measured, capsys, monkeypa
     # calibration in force.
     monkeypatch.setattr(calibProfilesCli.subprocess, "run", None)
     capsys.readouterr()
-    run = ["run", *measured.argv[1 : measured.argv.index("-o")], "--previous", "PFS/calib/old", "--dry-run"]
+    run = [
+        "measure",
+        *measured.argv[1 : measured.argv.index("-o")],
+        "--previous",
+        "PFS/calib/old",
+        "--dry-run",
+    ]
     assert calibProfilesCli.main(run) == 0
     out = capsys.readouterr().out
     assert "-i PFS/calib/old,PFS/defaults -o u/me/p/previous" in out and "inForce" not in out
@@ -599,7 +605,7 @@ def testRunLoadsEachCalibrationItMeasured(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(calibProfilesCli.subprocess, "run", pipetask)
     monkeypatch.setattr(calibProfilesCli, "loadCandidate", lambda args, label: loaded.append(label))
-    argv = ["run", "--visit", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen"]
+    argv = ["measure", "--visits", "156021", "--prefix", "u/me/p", "--candidate", "u/me/gen"]
     argv += ["--work-dir", str(tmp_path)]
     assert calibProfilesCli.main(argv) == 0
     assert sorted(loaded) == ["candidate", "inForce"]

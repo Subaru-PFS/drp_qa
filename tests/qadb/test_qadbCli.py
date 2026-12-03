@@ -1,6 +1,6 @@
-"""Tests for the ``drpQa.py`` subcommands that work on qadb: ``values``, ``judge`` and ``load``'s arguments.
+"""Tests for the ``drpQa.py`` subcommands that work on qadb: ``normalValues``, ``judge`` and ``load``'s arguments.
 
-``values`` and ``judge`` run on the ``qadb`` fixture, given to them in place of
+``normalValues`` and ``judge`` run on the ``qadb`` fixture, given to them in place of
 the `pfs.utils.database.qadb.QaDB` they would open. The frames are those of
 ``test_judge.py``: synthetic quartzes, calibration frames 101 to 105 and the
 frames 106 to 108, whose b1 widths are a PASS, a FAIL and a WARN of the width
@@ -77,7 +77,7 @@ def values(*arguments):
 class TestValues:
     def testWithoutAcceptNothingIsStored(self, db, capsys):
         before = gateOf(db)
-        assert values("--visits", "101-105") == 0
+        assert values("--visit-range", "101", "105") == 0
         out = capsys.readouterr().out
         assert "nothing stored: 6 values would be, with --accept" in out
         assert normalValues(db).empty
@@ -85,11 +85,11 @@ class TestValues:
         # Each candidate is listed beside the value in force: there is none yet, so each is new.
         assert out.count("  NEW\n") == 6 and "\n6 NEW\n" in out
         # Negative control: with --accept the same command stores them.
-        assert values("--visits", "101-105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--accept", "tester") == 0
         assert len(normalValues(db)) == 6
 
     def testAcceptStoresWithThatName(self, db, capsys):
-        assert values("--visits", "101-105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--accept", "tester") == 0
         out = capsys.readouterr().out
         assert "6 values stored, accepted by tester" in out and "nothing stored" not in out
         stored = normalValues(db)
@@ -105,23 +105,23 @@ class TestValues:
 
     def testAcceptWithoutANameIsTheUserRunningIt(self, db, monkeypatch):
         monkeypatch.setattr(cli.getpass, "getuser", lambda: "operator")
-        assert values("--visits", "101-105", "--accept") == 0
+        assert values("--visit-range", "101", "105", "--accept") == 0
         assert set(normalValues(db)["accepted_by"]) == {"operator"}
 
     def testAShiftBeyondFailIsRefusedWithoutAReason(self, db, StubButler, quartzFrames, capsys):
-        assert values("--visits", "101-105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--accept", "tester") == 0
         second = [201, 202, 203, 204, 205, 206]
         wider = round(NORMAL_B1 * 1.08, 4)  # 8 %: beyond the width check's FAIL of 5 %
         load(StubButler(quartzFrames(second, width={"b1": wider, None: 3.30})), db, second)
         capsys.readouterr()
 
         # Only looking: the exit status already says a value would be refused.
-        assert values("--visits", "201-205") == EXIT_REFUSED == 1
+        assert values("--visit-range", "201", "205") == EXIT_REFUSED == 1
         out = capsys.readouterr().out
         assert "1 values are shifted beyond FAIL and refused; give --reason to accept them" in out
         assert set(normalValues(db)["valid_from"]) == {106}
 
-        assert values("--visits", "201-205", "--accept", "tester") == EXIT_REFUSED
+        assert values("--visit-range", "201", "205", "--accept", "tester") == EXIT_REFUSED
         out = capsys.readouterr().out
         assert "5 values stored, accepted by tester" in out
         new = normalValues(db)
@@ -129,7 +129,7 @@ class TestValues:
         assert len(new) == 5 and not ((new["metric"] == "medFwhm") & (new["camera"] == "b1")).any()
         assert statusOf(db)[(206, "b1")] == "FAIL"  # the value in force stays for the one refused
 
-        assert values("--visits", "201-205", "--accept", "tester", "--reason", "refocused") == 0
+        assert values("--visit-range", "201", "205", "--accept", "tester", "--reason", "refocused") == 0
         out = capsys.readouterr().out
         assert "6 values stored, accepted by tester" in out and "refused" not in out
         new = normalValues(db)
@@ -141,42 +141,45 @@ class TestValues:
         assert statusOf(db)[(206, "b1")] == "PASS"
 
     def testArmsReachMakeValues(self, db):
-        assert values("--visits", "101-105", "--arms", "b", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--arms", "b", "--accept", "tester") == 0
         assert set(normalValues(db)["camera"]) == {"b", "b1"}
         # Negative control: several arms are each taken, as letters.
-        assert values("--visits", "101-105", "--arms", "br", "--valid-from", "200", "--accept", "tester") == 0
+        assert (
+            values("--visit-range", "101", "105", "--arms", "br", "--valid-from", "200", "--accept", "tester")
+            == 0
+        )
         stored = normalValues(db)
         assert set(stored.loc[stored["valid_from"] == 200, "camera"]) == {"b", "b1", "r", "r1"}
 
     def testValidFromReachesMakeValues(self, db):
-        assert values("--visits", "101-105", "--valid-from", "104", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--valid-from", "104", "--accept", "tester") == 0
         assert set(normalValues(db)["valid_from"]) == {104}
         rows = gateOf(db)
         judgedAgain = rows.loc[rows["decided_at"] != pd.Timestamp(NOW), "pfs_visit_id"]
         assert sorted(set(judgedAgain)) == [104, 105, 106, 107, 108]
         # Negative control: without it the values start after the calibration frames.
-        assert values("--visits", "101-105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--accept", "tester") == 0
         assert set(normalValues(db)["valid_from"]) == {104, 106}
 
     def testSeveralRangesAndSingleVisits(self, db):
-        assert values("--visits", "101-102", "104", "105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "102", "--visit-range", "104", "105", "--accept", "tester") == 0
         stored = normalValues(db)
         assert set(stored["n_frames"]) == {4} and set(stored["source_visits"]) == {"101-102,104-105"}
         assert set(stored["valid_from"]) == {106}
 
     def testTooFewFramesAreSaidAndNotStored(self, db, capsys):
-        assert values("--visits", "101-102", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "102", "--accept", "tester") == 0
         out = capsys.readouterr().out
         assert "6 values rest on too few frames and are left out; the values in force stay for them" in out
         assert "0 values stored, accepted by tester" in out and normalValues(db).empty
 
     def testAllListsTheValuesThatDidNotMove(self, db, capsys):
-        assert values("--visits", "101-105", "--accept", "tester") == 0
+        assert values("--visit-range", "101", "105", "--accept", "tester") == 0
         capsys.readouterr()
         # The same frames again, valid later: every value equals the one in force.
-        assert values("--visits", "101-105", "--valid-from", "107") == 0
+        assert values("--visit-range", "101", "105", "--valid-from", "107") == 0
         moved = capsys.readouterr().out
-        assert values("--visits", "101-105", "--valid-from", "107", "--all") == 0
+        assert values("--visit-range", "101", "105", "--valid-from", "107", "--all") == 0
         everything = capsys.readouterr().out
         assert moved.count("medFwhm") == 0 and everything.count("medFwhm") == 2
         assert "6 PASS" in moved and "6 PASS" in everything
@@ -184,30 +187,45 @@ class TestValues:
     @pytest.mark.parametrize(
         ("visits", "message"),
         [
-            ("5-3", "the first visit is after the last"),
-            ("x", "is not a visit or FIRST-LAST"),
-            ("3-", "is not a visit or FIRST-LAST"),
+            (["5", "3"], "the range ends before it starts"),
+            (["x", "3"], "invalid int value"),
+            (["3"], "expected 2 arguments"),
         ],
     )
     def testBadVisitsAreArgumentErrors(self, db, capsys, visits, message):
         with pytest.raises(SystemExit) as error:
-            values("--visits", visits, "--accept", "tester")
+            values("--accept", "tester", "--visit-range", *visits)
         assert error.value.code == 2
         assert message in capsys.readouterr().err
         # Refused before the database is opened: nothing read, nothing stored.
         assert db.opened == [] and normalValues(db).empty
 
     def testTheCollectionAndTheVisitsAreRequired(self, db, capsys):
-        for arguments in (["--visits", "101-105"], ["-c", COLLECTION]):
+        for arguments in (["--visit-range", "101", "105"], ["-c", COLLECTION]):
             with pytest.raises(SystemExit) as error:
                 valuesMain(arguments)
             assert error.value.code == 2
         assert "required" in capsys.readouterr().err and db.opened == []
 
     def testTheDatabaseOptionsReachQadb(self, db):
-        values("--visits", "101-105", "--host", "somewhere", "--port", "5555", "--dbname", "copy")
+        values(
+            "--visit-range",
+            "101",
+            "105",
+            "--qadb-host",
+            "somewhere",
+            "--qadb-port",
+            "5555",
+            "--qadb-dbname",
+            "copy",
+        )
         (asked,) = db.opened
-        assert (asked.host, asked.port, asked.user, asked.dbname) == ("somewhere", 5555, "pfs", "copy")
+        assert (asked.qadb_host, asked.qadb_port, asked.qadb_user, asked.qadb_dbname) == (
+            "somewhere",
+            5555,
+            "pfs",
+            "copy",
+        )
 
 
 class TestJudge:
@@ -220,13 +238,13 @@ class TestJudge:
     def testDryRunWritesNothingAndJudgeDoes(self, judged, capsys):
         before = gateOf(judged)
         assert statusOf(judged)[(107, "b1")] == "PASS"
-        assert judgeMain(["-c", COLLECTION, "--visits", "106", "108", "--dry-run"]) == 0
+        assert judgeMain(["-c", COLLECTION, "--visit-range", "106", "108", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "in 1 read(s), writing nothing" in out
         assert "6 images judged, nothing written: 4 PASS, 1 WARN, 1 FAIL" in out
         pd.testing.assert_frame_equal(gateOf(judged), before)
 
-        assert judgeMain(["-c", COLLECTION, "--visits", "106", "108"]) == 0
+        assert judgeMain(["-c", COLLECTION, "--visit-range", "106", "108"]) == 0
         out = capsys.readouterr().out
         assert (
             "6 images judged again in qa_gate: 4 PASS, 1 WARN, 1 FAIL" in out and "nothing written" not in out
@@ -237,19 +255,19 @@ class TestJudge:
         assert set(rows.loc[rows["decided_at"] != pd.Timestamp(NOW), "pfs_visit_id"]) == set(FRAMES)
 
     def testOnlyTheVisitsGiven(self, judged):
-        assert judgeMain(["-c", COLLECTION, "--visits", "107", "107"]) == 0
+        assert judgeMain(["-c", COLLECTION, "--visit-range", "107", "107"]) == 0
         status = statusOf(judged)
         assert status[(107, "b1")] == "FAIL"
         # Negative control: 108 would warn, and was not judged.
         assert status[(108, "b1")] == "PASS"
 
     def testNothingLoadedIsSaid(self, judged, capsys):
-        assert judgeMain(["-c", COLLECTION, "--visits", "900", "999"]) == 0
+        assert judgeMain(["-c", COLLECTION, "--visit-range", "900", "999"]) == 0
         assert f"no numbers for visits 900 to 999 in {COLLECTION}" in capsys.readouterr().out
 
     @pytest.mark.parametrize(
         "arguments",
-        [["-c", COLLECTION], ["--visits", "106", "108"], ["-c", COLLECTION, "--visits", "106"]],
+        [["-c", COLLECTION], ["--visit-range", "106", "108"], ["-c", COLLECTION, "--visit-range", "106"]],
     )
     def testArgumentErrors(self, judged, arguments, capsys):
         with pytest.raises(SystemExit) as error:
@@ -312,6 +330,10 @@ class TestLoadArguments:
             (["--visits", "1"], "the following arguments are required: -c/--collection"),
             (["-c", COLLECTION, "--visit-range", "1"], "expected 2 arguments"),
             (["-c", COLLECTION, "--visits", "1", "--mode", "nightly"], "invalid choice: 'nightly'"),
+            (["-c", COLLECTION, "--visit-range", "2", "1"], "the range ends before it starts"),
+            (["-c", COLLECTION, "--visits", "1", "--dry-run"], "--dry-run and -o/--output go together"),
+            (["-c", COLLECTION, "--visits", "1", "-o", "somewhere"], "--dry-run and -o/--output go together"),
+            (["-c", COLLECTION, "--visits", "1", "--host", "somewhere"], "unrecognized arguments: --host"),
         ],
     )
     def testArgumentErrors(self, opened, butlers, capsys, arguments, message):
@@ -330,7 +352,7 @@ class TestLoadArguments:
 
     def testADryRunOpensNoDatabase(self, opened, butlers, tmp_path, capsys):
         arguments = ["-b", "/some/repo", "-c", COLLECTION, "--visit-range", "133025", "133040"]
-        assert loadMain([*arguments, "--no-pipeline-versions", "--dry-run", str(tmp_path)]) == 0
+        assert loadMain([*arguments, "--no-pipeline-versions", "--dry-run", "-o", str(tmp_path)]) == 0
         assert butlers.made == [("/some/repo", False)] and opened == []
         stored = pd.read_parquet(tmp_path / "qa_gate.parquet")
         assert len(stored) == 4 and set(stored["mode"]) == {"backfill"}

@@ -162,7 +162,7 @@ def testSlitOffsetSectionChangeVsPrevious():
     assert cells[-1] == "status" and len(cells) == 6
 
 
-# --- the command line (drpQa.py calib validate) --------------------------------
+# --- the command line (drpQa.py calib detectorMaps) --------------------------------
 
 from types import SimpleNamespace  # noqa: E402
 
@@ -178,7 +178,7 @@ DAILY = [200, 201, 202, 203]
 
 @pytest.fixture
 def world(tmp_path, periods, visit, listing, services, monkeypatch):
-    """Make a run with a calibration set, nightly arcs and what `calib validate` must leave out.
+    """Make a run with a calibration set, nightly arcs and what `calib detectorMaps` must leave out.
 
     Taken again as a set after it, HgCd (80 to 82, group 10), which is in no calibration set.
     The set is the recipe in one sequence group, on the home design: Neon (10 to 12), Argon, Xenon,
@@ -298,10 +298,11 @@ def chosen(world, *extra):
     parser = SimpleNamespace(
         period="run1",
         runs=str(world.directory / "runs.yaml"),
-        visits=None,
+        visit_range=None,
         opdb_host="pfsa-db",
         opdb_port=5432,
         opdb_dbname="opdb",
+        opdb_user="public_user",
     )
     for key, value in extra:
         setattr(parser, key, value)
@@ -326,11 +327,17 @@ def testTheVisitsAreTheCalibrationSetAndTheDailyArcsAndTraces(world, services):
 
 def testVisitRangesTakeEveryArcAndTraceInThem(world, services):
     # 2 is a one-off trace and 40 a bootstrap's arc: a range takes them, whatever their cadence.
-    assert sorted(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"]) == [2, *SET, 40]
-    assert sorted(chosen(world, ("visits", [(10, 12), (20, 21)]))["pfs_visit_id"]) == [10, 11, 12, 20, 21]
+    assert sorted(chosen(world, ("visit_range", [(2, 40)]))["pfs_visit_id"]) == [2, *SET, 40]
+    assert sorted(chosen(world, ("visit_range", [(10, 12), (20, 21)]))["pfs_visit_id"]) == [
+        10,
+        11,
+        12,
+        20,
+        21,
+    ]
     # The named visits may be another set than the run's first: the recipe exposures taken as a set are
     # "the set" in the report, the others the nights after it. 80 to 82 are in no calibration set of the run.
-    named = chosen(world, ("visits", [(70, 82), (200, 201)])).set_index("pfs_visit_id")["inSet"]
+    named = chosen(world, ("visit_range", [(70, 82), (200, 201)])).set_index("pfs_visit_id")["inSet"]
     assert named.loc[80:82].all() and not named.loc[200:201].any()
     # Arcs behind the black dots are a set by their cadence and no recipe exposure: reduced, as named,
     # and not counted with the set.
@@ -339,9 +346,9 @@ def testVisitRangesTakeEveryArcAndTraceInThem(world, services):
     assert 80 not in set(chosen(world)["pfs_visit_id"])
     # Negative control: the engineering-fiber arcs are in the range, and only their lamp keeps them out.
     services.listing.loc[services.listing["iic_sequence_id"] == 54, "cmd_str"] = "iic scienceArc neon=5"
-    assert {30, 31, 32} <= set(chosen(world, ("visits", [(2, 40)]))["pfs_visit_id"])
+    assert {30, 31, 32} <= set(chosen(world, ("visit_range", [(2, 40)]))["pfs_visit_id"])
     with pytest.raises(SystemExit, match="no arcs or traces"):
-        chosen(world, ("visits", [(50, 60)]))
+        chosen(world, ("visit_range", [(50, 60)]))
     with pytest.raises(SystemExit, match="unknown period"):
         chosen(world, ("period", "run9"))
 
@@ -380,7 +387,7 @@ def testCandidateCollectionGoesFirstInTheInputs():
 
 
 def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2", "--dry-run"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1", "r2", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert world.commands == [] and not (world.directory / "logs").exists()
     for heading in (
@@ -399,7 +406,7 @@ def testDryRunPrintsTheCommandsAndRunsNothing(world, capsys):
 def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
     """Pipetask refuses a whole graph over one visit with a raw image and no pfsConfig."""
     world.withoutPfsConfig += [11, 201]
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1", "r2"]) == 0
     assert "[11, 201]" in capsys.readouterr().out
     # The Butler is asked about the chosen visits, for the detectors to reduce, in the inputs every candidate shares.
     assert world.holdingsAsked == [(sorted(SET + DAILY), ["PFS/defaults"], ["b1", "r2"])]
@@ -411,7 +418,7 @@ def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
     # Negative control: with a pfsConfig for every visit, every chosen visit is in the pass.
     world.withoutPfsConfig.clear()
     world.commands.clear()
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "r2"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1", "r2"]) == 0
     assert world.commands[0][world.commands[0].index("-d") + 1].endswith(
         "visit IN (10, 11, 12, 13, 14, 15, 16, 20, 21, 200, 201, 202, 203)"
     )
@@ -421,24 +428,24 @@ def testAVisitWithoutPfsConfigIsLeftOutOfEveryPass(world, capsys):
 def testNoVisitWithAPfsConfigStopsTheCommand(world):
     world.withoutPfsConfig += SET + DAILY
     with pytest.raises(SystemExit, match="no visit with a pfsConfig"):
-        calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"])
+        calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1"])
     assert world.commands == []
 
 
 def testTheCalibrationInForceCanBeLeftOut(world):
     """It is reduced by default, with the inputs as they are; a later candidate need not reduce it again."""
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1", "--no-in-force"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1", "--no-in-force"]) == 0
     assert {c[c.index("-o") + 1] for c in world.commands} == {"u/me/validate/candidate"}
     # Negative control: the default reduces it too (the test below).
     world.commands.clear()
     alone = [word for word in world.arguments if word not in ("--candidate", "u/me/pick")]
-    assert calibValidateCli.main(["run", *alone, "--detectors", "b1"]) == 0
+    assert calibValidateCli.main(["measure", *alone, "--detectors", "b1"]) == 0
     assert {c[c.index("-o") + 1] for c in world.commands} == {"u/me/validate/inForce"}
     assert {c[c.index("-i") + 1] for c in world.commands} == {"PFS/defaults"}
 
 
 def testRunReducesThenMeasuresEachCandidate(world):
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1"]) == 0
     outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
     assert outputs == [
         ("u/me/validate/inForce", False),
@@ -447,13 +454,13 @@ def testRunReducesThenMeasuresEachCandidate(world):
         ("u/me/validate/candidate", True),
     ]
     logs = sorted(path.name for path in (world.directory / "logs").iterdir())
-    assert len(logs) == 4 and all(name.startswith("validate-run1-") for name in logs)
+    assert len(logs) == 4 and all(name.startswith("detectorMaps-run1-") for name in logs)
     assert sum("-inForce-reduce-" in name for name in logs) == 1
 
 
 def testACandidateWhoseReductionFailedIsNotMeasured(world, capsys):
     world.status["-o u/me/validate/inForce"] = 1
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 1
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1"]) == 1
     outputs = [(c[c.index("-o") + 1], "--rebase" in c) for c in world.commands]
     # The calibration in force stops at its reduction; the candidate is still reduced and measured.
     assert outputs == [
@@ -465,14 +472,14 @@ def testACandidateWhoseReductionFailedIsNotMeasured(world, capsys):
     # Negative control: with every command succeeding both are measured, and the status is 0.
     world.status.clear()
     world.commands.clear()
-    assert calibValidateCli.main(["run", *world.arguments, "--detectors", "b1"]) == 0
+    assert calibValidateCli.main(["measure", *world.arguments, "--detectors", "b1"]) == 0
     assert len(world.commands) == 4
 
 
 def testTheOldCandidateSyntaxStopsTheCommandBeforeAnythingIsRead(world, services):
     for item in ("pick=u/me/pick", "asis="):
         argv = [
-            "run",
+            "measure",
             "--period",
             "run1",
             "--prefix",

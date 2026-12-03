@@ -127,11 +127,11 @@ but not judged, each with its reason:
 - Saturation (`nSaturatedLines`, `pctSaturatedPixels`) and line flux. Stored for cross-visit comparison; no limit
   has been set.
 - The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). A calibration is built once a run, so
-  it is measured and judged once, before it is certified (`drpQa.py calib profiles`, by
+  it is measured and judged once, before it is certified (`drpQa.py calib fiberProfiles`, by
   `registry.PROFILE_LIMITS`), and loaded into qadb for the dashboard's report on it. No image is judged on it:
   every exposure of the run would repeat the calibration's verdict.
 - The noise a master bias or dark adds to every exposure (`metrics.masterNoise`). Measured before a master is
-  certified and listed for the person certifying it (`drpQa.py calib masters`): per master, not stored per image
+  certified and listed for the person certifying it (`drpQa.py calib biasDark`): per master, not stored per image
   or loaded into qadb.
 - Every number measured on a frame type of `registry.NOT_JUDGED` (the table above), for the reason given there.
 - Frames with no frame type. Their sequence type is missing or not in `SEQUENCE_TYPES`.
@@ -178,19 +178,19 @@ why.
 
 1. The run's calibration frames are taken, reduced and loaded. They are judged against the values in force, the
    previous run's.
-2. `drpQa.py values` makes candidate values from the calibration visits, and prints each beside the value in
+2. `drpQa.py normalValues` makes candidate values from the calibration visits, and prints each beside the value in
    force with its shift:
 
    ```bash
-   python bin.src/drpQa.py values -c qaActor/reductions --visits 152652-152705
+   python bin.src/drpQa.py normalValues -c qaActor/reductions --visit-range 152652 152705
    ```
 
    Each candidate has a status: `NEW` (no value in force), `TOO_FEW` (fewer than 3 exposures), else `PASS`, `WARN`
    or `FAIL` by the limits of the check the value is for. Only the rows that are not `PASS` are listed; `--all`
-   lists every row. `--visits` takes several ranges, and `--arms brn` keeps only those arms. An image that fails
+   lists every row. `--visit-range` may be repeated for several ranges, and `--arms b r n` keeps only those arms. An image that fails
    a fixed check is left out of the medians.
 3. `--accept [NAME]` stores the values, accepted by `NAME` (default: the user running the command), valid from
-   the visit after the last of `--visits` (`--valid-from` names another), and judges again every frame of the
+   the visit after the last of the calibration frames (`--valid-from` names another), and judges again every frame of the
    collection from that visit on. A value shifted beyond its check's FAIL is refused, and the value in force
    stays, unless `--reason` says why it is accepted. A `TOO_FEW` value is left out. The command exits 1 when a
    value was refused for its shift.
@@ -206,7 +206,7 @@ stored numbers of a visit range again, with the limits and normal values as they
 `qa_gate`:
 
 ```bash
-python bin.src/drpQa.py judge -c qaActor/reductions --visits 152594 155519 [--dry-run]
+python bin.src/drpQa.py judge -c qaActor/reductions --visit-range 152594 155519 [--dry-run]
 ```
 
 `--dry-run` prints the counts and writes nothing. It reads and writes qadb only.
@@ -313,7 +313,7 @@ afterwards with `pfs.drp.qa.plotting.dmResiduals.plotDetectorResiduals` (the for
 per detector).
 
 It also runs behind drp_stella's `reduceExposure`, measured by a separate `drpQA.yaml` pass, for
-[redoing a run](#redoing-a-run) and `drpQa.py calib validate`.
+[redoing a run](#redoing-a-run) and `drpQa.py calib detectorMaps`.
 
 ##### Options
 
@@ -563,7 +563,7 @@ Raws without those cards (before 2025-11) need `assumeTwilight` and a data query
 Per detector, measures the `fiberProfiles` calibration the collections resolve for a visit
 (`pfs.drp.qa.metrics.fiberProfiles`) and stores numbers only. A calibration is built once a run, and that is
 when it is measured: the task is not in `drpQA.yaml`, and no image is judged on it. It has a pipeline of its
-own, `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib profiles` runs on a candidate calibration before it
+own, `pipelines/fiberProfilesQa.yaml`, which `drpQa.py calib fiberProfiles` runs on a candidate calibration before it
 is certified (see
 [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified)).
 
@@ -694,13 +694,13 @@ A raster scan visit holds two pointings: once its shutters close, the telescope 
 
 ### End-of-run report
 
-`drpQa.py agReport` reports how the AG cameras and the guide loop did over an observing run, so
+`drpQa.py ag` reports how the AG cameras and the guide loop did over an observing run, so
 problems are caught once the run is over. The runs are the same ones `redo` uses
 ([`observingRuns.yaml`](python/pfs/drp/qa/comparison/data/observingRuns.yaml)).
 
 ```bash
-python bin.src/drpQa.py agReport fetch --period run30   # the opdb, once: ~10 MB, a few seconds
-python bin.src/drpQa.py agReport report --period run30 --title "Run 30" [--notes notes.md]
+python bin.src/drpQa.py ag fetch --period run30   # the opdb, once: ~10 MB, a few seconds
+python bin.src/drpQa.py ag report --period run30 --title "Run 30" [--notes notes.md]
 ```
 
 `fetch` reads six aggregated tables (`queries.readAgRun`, the matches on a 4×4 grid over each detector among them) into `~/.cache/drp_qa/agRun/opdb/`; `report` writes
@@ -773,13 +773,13 @@ python bin.src/drpQa.py redo run31 --opdb-host pfsa-db --accept wtg
 # Reuse an already-reduced collection (measure, load and judge only)
 python bin.src/drpQa.py redo run31 --reductions drpActor/reductions --accept wtg
 # Resume after the long reduce/measure: just load, make values and judge
-python bin.src/drpQa.py redo run31 --only load,values,judge --accept wtg
+python bin.src/drpQa.py redo run31 --stages load,normalValues,judge --accept wtg
 ```
 
-The stages are `process` (reduce then measure), `load`, `values` and `judge`; `--only` runs a subset to resume
+The stages are `process` (reduce then measure), `load`, `normalValues` and `judge`; `--stages` runs a subset to resume
 after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`, `bootstrap`;
-repeatable) processes only the arcs and traces of those cadences; `--arm b r m` and `--spectrograph 1 2`
-process only some detectors (e.g. `--arm b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
+repeatable) processes only the arcs and traces of those cadences; `--arms b r m` and `--spectrographs 1 2`
+process only some detectors (e.g. `--arms b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph
 (`pipetask qgraph`) and writes nothing. `--biases-darks` also reduces and measures the biases and darks, off by
 default: no check judges them, so each gets its detector-health numbers and a row saying it is not judged, at the
 cost of many more images, most of them on the `n` arm.
@@ -811,7 +811,7 @@ the value in force in the previous pipeline's collection (`--previous-collection
 with its shift; `--accept NAME` stores them for the redo collection, valid from the run's first visit, and judges
 every frame against them (a shift beyond FAIL needs `--reason`; without `--accept` nothing is stored and the
 relative checks stay `UNKNOWN`). The collection holds that run alone, so the values judge all of it, the
-calibration frames included; where values are carried from run to run (`drpQa.py values`) they start after the
+calibration frames included; where values are carried from run to run (`drpQa.py normalValues`) they start after the
 calibration frames instead.
 `--calib-visits FIRST LAST` names the calibration frames, and can be repeated; the default is the run's
 calibration set, its first complete take of the recipe (see [Calibration inputs](#calibration-inputs)).
@@ -825,7 +825,7 @@ qadb](#loading-qa-results-into-qadb) and the dashboard's own README).
 whoever builds `detectorMap_calib` and the fiber profiles from it: which visits to use per detector,
 which to leave out and why. It finds the set in the period's visit listing (the opdb, `--opdb-host`), reads
 what was measured on it (`iqQaMetrics`, `dmLineResidualMetrics`) from a Butler collection (a redo's,
-`--collection`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
+`-c`), and writes a Markdown report with its tables beside it as CSV. It is blind: no calibration
 built from the set is used.
 
 The set is the run's first complete take of the calibration recipe (`calibInputs.calibrationSet`). The recipe
@@ -837,13 +837,13 @@ is the recipe exposures of the first sequence group that holds every lamp of its
 part way is passed over. A set with fewer exposures than the recipe takes is still the set, and the report
 says how many it has; so does a run with no b+m set. Recipe exposures taken after the set (a lamp taken again,
 a second set) are no part of it and are listed in the report: name them, with the set, as visit ranges
-(`--visits FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
+(`--visit-range FIRST LAST`, repeated), which take the recipe exposures in the ranges and leave out, and name, any
 other arc or trace there.
 
 ```bash
 python bin.src/drpQa.py redo run31 --cadence set                                # measure the set
 python bin.src/drpQa.py calib inputs --period run31 --opdb-host pfsa-db \
-    --collection u/wtg/redo/run31/<version> -o calibInputs-run31.md
+    -c u/wtg/redo/run31/<version> -o calibInputs-run31.md
 ```
 
 Each detector image is judged on its own detector against the other exposures of its sequence, with no outside
@@ -877,9 +877,9 @@ spectrographs looked normal on Run31's n arm), so nothing aggregates over detect
 
 ### Validating a built calibration
 
-`drpQa.py calib validate` is the verdict after the build: it compares a candidate calibration with the one in
-force on the same visits. `run` reduces the run's calibration set (as `calib inputs` finds it) and the period's
-daily arcs and traces, or the arcs and traces in the `--visits FIRST LAST` ranges —
+`drpQa.py calib detectorMaps` is the verdict after the build: it compares a candidate calibration with the one in
+force on the same visits. `measure` reduces the run's calibration set (as `calib inputs` finds it) and the period's
+daily arcs and traces, or the arcs and traces in the `--visit-range FIRST LAST` ranges —
 `reduceExposure` with drpActor's arc configuration, then `dmLineResiduals` — twice: with the candidate's
 collection (`--candidate COLLECTION`) first in the inputs, so its `detectorMap_calib` is the one used, into
 `<prefix>/candidate`; and with the inputs as they are (e.g. the certified calibration in `PFS/defaults`), into
@@ -892,9 +892,9 @@ the nights after it, with a figure per detector (`pfs.drp.qa.comparison.calibVal
 `plotting.calibInputs.plotCalibrationComparison`).
 
 ```bash
-python bin.src/drpQa.py calib validate run --period run31 --opdb-host pfsa-db --detectors b1 r2 \
+python bin.src/drpQa.py calib detectorMaps measure --period run31 --opdb-host pfsa-db --detectors b1 r2 \
     --candidate u/wtg/pipe2d-1941/detectorMaps-pick --prefix u/wtg/pipe2d-1941/validate
-python bin.src/drpQa.py calib validate report ... -o validate-run31.md
+python bin.src/drpQa.py calib detectorMaps report ... -o validate-run31.md
 ```
 
 A visit the Butler holds a raw image of the detectors for, but no `pfsConfig`, is left out and named on the
@@ -911,15 +911,15 @@ stack and inputs (read from its collection) and only the visit list changed.
 
 ### Checking fiber profiles before they are certified
 
-`drpQa.py calib profiles` measures a candidate `fiberProfiles` calibration before it is certified. `run`
+`drpQa.py calib fiberProfiles` measures a candidate `fiberProfiles` calibration before it is certified. `measure`
 measures the candidate (`--candidate COLLECTION`) with `fiberProfilesQa`, its collection first in the inputs so
 its `fiberProfiles` is the one resolved, into `<prefix>/candidate`, and the calibration in force with the
-inputs as they are, into `<prefix>/inForce`. `--visit` names visits of the run the candidates are for, of any frame type:
+inputs as they are, into `<prefix>/inForce`. `--visits` names visits of the run the candidates are for, of any frame type:
 each gives the fiber configuration, the date the calibration in force is resolved at and the detectors it
 exposed, and nothing of it is reduced. A visit has the red arm in low or in medium resolution, so name one of
 each to measure all four arms.
 
-`run` then loads what it measured into qadb, each calibration under its output collection (`<prefix>/candidate`,
+`measure` then loads what it measured into qadb, each calibration under its output collection (`<prefix>/candidate`,
 `<prefix>/inForce`, `<prefix>/previous`; `--qadb-host` and its fellows say where; `--no-load` measures only): the
 detector metrics, the per-fiber rows and the per-swath statistics. The QA dashboard draws its report on a
 calibration from them (`/profiles?collection=<prefix>/candidate&previous=<prefix>/inForce`).
@@ -950,15 +950,15 @@ leaves it out. `--previous COLLECTION` measures that collection in place of the 
 detectors it holds.
 
 ```bash
-python bin.src/drpQa.py calib profiles run --visit 156021 155123 --prefix u/wtg/profiles/run31 \
+python bin.src/drpQa.py calib fiberProfiles measure --visits 156021 155123 --prefix u/wtg/profiles/run31 \
     --candidate <the build's output collection>
-python bin.src/drpQa.py calib profiles report --visit 156021 155123 --prefix u/wtg/profiles/run31 \
+python bin.src/drpQa.py calib fiberProfiles report --visits 156021 155123 --prefix u/wtg/profiles/run31 \
     --candidate <the build's output collection> -o profiles-run31.md
 ```
 
 A fiber is over the limit when its wing fraction is more than 0.01 (`metrics.fiberProfiles.WING_EXCESS_LIMIT`)
 above the median of the measured fibers beside it on the slit. It is a listing for the person about to certify,
-as the slit-offset outliers of `calib validate` are, not a verdict on an image. A whole detector that drifts,
+as the slit-offset outliers of `calib detectorMaps` are, not a verdict on an image. A whole detector that drifts,
 such as a floor of light under every profile, moves no fiber against its neighbours: it is named when its median
 wing fraction or its median width rose from the calibration in force by more than the limits below, and the
 report says not to certify it as built beyond the second of each pair.
@@ -978,8 +978,8 @@ nothing.
 ### Checking a master bias or dark before it is certified
 
 A master bias or dark is subtracted from every exposure it covers, so its noise is the same in each of them and
-does not average down in a coadd. `drpQa.py calib masters` checks a candidate bias, a candidate dark, or a dark
-with the bias it was built with, on the CCD detectors, before it is certified. `run` does the work that needs
+does not average down in a coadd. `drpQa.py calib biasDark` checks a candidate bias, a candidate dark, or a dark
+with the bias it was built with, on the CCD detectors, before it is certified. `measure` does the work that needs
 the Butler, in three stages, and stores tables in the output directory; `report` writes `report.md` and its
 figures from them, without the stack.
 
@@ -1007,14 +1007,14 @@ figures from them, without the stack.
   `drpActor/reductions`). The median variance on their sky-fiber traces, less the variance planes of the
   masters they were reduced with, is what the masters' noise is a share of.
 
-A stage with nothing to do is skipped, and `--stage` picks some. A run narrowed with `--detectors` replaces
+A stage with nothing to do is skipped, and `--stages` picks some. A run narrowed with `--detectors` replaces
 those detectors' rows in the tables and keeps the others'; an output directory holds one set of candidates. Everything is written under `--prefix`; the
 shared collections are only read.
 
 ```bash
-python bin.src/drpQa.py calib masters run --bias bias=<the bias's collection> --dark run31=<the dark's collection> \
+python bin.src/drpQa.py calib biasDark measure --bias bias=<the bias's collection> --dark run31=<the dark's collection> \
     --prefix u/wtg/masters --heldout 153799 153952 154075 154221 --reference <science visits> -o masters-run31
-python bin.src/drpQa.py calib masters report -o masters-run31
+python bin.src/drpQa.py calib biasDark report -o masters-run31
 ```
 
 A candidate is `LABEL=COLLECTION`. The label names its collections under `--prefix`
@@ -1060,7 +1060,7 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
 - **Twilights.** `twilight_qa` holds the twilight metrics per image. The loader measures them from
   `twilightFiberFlux` once the sequence is complete; see [Twilights](#twilights).
 - **Fiber profiles.** A calibration is measured when it is built, into a collection of the candidate's own, and
-  `drpQa.py calib profiles run` loads that collection. `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the
+  `drpQa.py calib fiberProfiles measure` loads that collection. `fiberProfilesQaMetrics` → `fiber_profiles_qa`: the
   calibration's detector metrics per image it was measured on, with the calibration they are of (`calib_visit0`,
   `calib_run`). `fiberProfilesQaFibers` → `fiber_profiles_qa_fiber` and `fiberProfilesQaSwaths` →
   `fiber_profiles_qa_swath`, keyed by the collection, the camera, the calibration and the fiber (and the swath),
@@ -1083,7 +1083,7 @@ pipetask (`loadVisit`) and the backfill of whole collections (`loadCollection`).
 
 ```bash
 # What would be written, as parquet, touching no database
-python bin.src/drpQa.py load -c u/wtg/comparison/run30/<version> --visit-range 148302 148348 --dry-run ~/reports/dry
+python bin.src/drpQa.py load -c u/wtg/comparison/run30/<version> --visit-range 148302 148348 --dry-run -o ~/reports/dry
 # Load and judge (qadb user that may write; credentials in ~/.pgpass), with the opdb's visit descriptions
 python bin.src/drpQa.py load -c qaActor/reductions --visits 150001 150002 --opdb-host pfsa-db
 ```
@@ -1109,7 +1109,7 @@ together.
 - `readNormalValues(qadb, collection)` returns the collection's normal values.
 - `readGate(qadb, collection, first, last)` returns each image's verdict.
 
-`drpQa.py values` and `drpQa.py judge` are built on it, and so is the QA dashboard (`pfs_qa_dashboard`), with the
+`drpQa.py normalValues` and `drpQa.py judge` are built on it, and so is the QA dashboard (`pfs_qa_dashboard`), with the
 opdb's IIC sequences, times and notes from `comparison.queries.readVisitTimes` and `readNotes`.
 
 ### Verdicts per visit
@@ -1119,10 +1119,10 @@ visit: the worst of its images' verdicts, the count of each, and for a `WARN` or
 reason of the first image with that verdict (by spectrograph, then arm). An `UNKNOWN` image is
 counted and does not lower a visit whose other images passed. Given the cameras that exposed
 (`comparison.queries.readVisitCameras`, from the opdb), the rollup names those without a verdict (`missingCameras`);
-they are reported, not judged. `drpQa.py summary` prints it:
+they are reported, not judged. `drpQa.py verdicts` prints it:
 
 ```bash
-python bin.src/drpQa.py summary -c qaActor/reductions --visit-range 153000 153534 --opdb-host pfsa-db --json summary.json
+python bin.src/drpQa.py verdicts -c qaActor/reductions --visit-range 153000 153534 --opdb-host pfsa-db --json summary.json
 ```
 
 Its exit status is the worst visit verdict, for a nightly job: 0 `PASS`, 1 `WARN`, 2 `FAIL`, 3 when no visit was
@@ -1146,18 +1146,37 @@ python bin.src/drpQa.py <subcommand> --help    # a subcommand's options
 |---|---|---|---|
 | `redo` | Redoes a run with an updated pipeline end to end: reduce, measure, load, make and compare normal values, judge, point at the dashboard | yes | [Redoing a run](#redoing-a-run) |
 | `load` | Copies a collection's numbers from the Butler to qadb and judges them; measures and judges a complete twilight sequence | yes | [Loading QA results into qadb](#loading-qa-results-into-qadb) |
-| `values` | Makes, compares and accepts a run's normal values, then judges the frames they cover | no | [At the start of a run](#at-the-start-of-a-run) |
+| `normalValues` | Makes, compares and accepts a run's normal values, then judges the frames they cover | no | [At the start of a run](#at-the-start-of-a-run) |
 | `judge` | Judges stored numbers again for a visit range of a collection | no | [After a change of limit](#after-a-change-of-limit) |
-| `summary` | Prints the verdict of each visit of a collection, and exits with the worst | no | [Verdicts per visit](#verdicts-per-visit) |
+| `markFailed` | Records a visit's `reduceExposure` failure in qadb as a `REDUCE FAILED` verdict (qaActor runs it) | no | |
+| `verdicts` | Prints the verdict of each visit of a collection, and exits with the worst | no | [Verdicts per visit](#verdicts-per-visit) |
 | `calib inputs` | Says which exposures of a calibration set to build from, per detector | yes (the Butler) | [Calibration inputs](#calibration-inputs) |
-| `calib validate` | Compares candidate calibrations on the same visits | yes | [Validating a built calibration](#validating-a-built-calibration) |
-| `calib profiles` | Measures candidate `fiberProfiles` calibrations before one is certified | yes | [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified) |
-| `calib masters` | Checks a candidate master bias or dark before it is certified: the noise it adds to every exposure | yes (`report`: no) | [Checking a master bias or dark before it is certified](#checking-a-master-bias-or-dark-before-it-is-certified) |
+| `calib detectorMaps` | Compares candidate `detectorMap` calibrations on the same visits | yes | [Validating a built calibration](#validating-a-built-calibration) |
+| `calib fiberProfiles` | Measures candidate `fiberProfiles` calibrations before one is certified | yes | [Checking fiber profiles before they are certified](#checking-fiber-profiles-before-they-are-certified) |
+| `calib biasDark` | Checks a candidate master bias or dark before it is certified: the noise it adds to every exposure | yes (`report`: no) | [Checking a master bias or dark before it is certified](#checking-a-master-bias-or-dark-before-it-is-certified) |
 | `fiberNorms` | Plots fiber normalizations from a Butler collection (`pfs.drp.qa.fiberNormsQa.main`) | yes | |
-| `agReport` | The end-of-run guider report | no | [End-of-run report](#end-of-run-report) |
+| `ag` | The end-of-run guider report (`fetch`, then `report`) | no | [End-of-run report](#end-of-run-report) |
 
-The qadb subcommands (`load`, `values`, `judge`, `summary`) take `--host` (default `pfsa-db`), `--port` (default
-`5436`), `--user` (default `pfs`) and `--dbname` (default `qadb`); credentials are read from `~/.pgpass`. `redo`
-takes `--qadb-host`/`--qadb-port`/`--qadb-user` for qadb and `--opdb-host`/`--opdb-port` for the opdb.
+An option that several subcommands take is spelled the same in each (`pfs.drp.qa.utils.cliOptions`):
+
+| Option | Means |
+|---|---|
+| `-b/--butler PATH` | The Butler repository (default `/work/datastore`) |
+| `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` | qadb (defaults `pfsa-db`, `5436`, `pfs`, `qadb`); credentials are read from `~/.pgpass` |
+| `--opdb-host`, `--opdb-port`, `--opdb-user`, `--opdb-dbname` | The opdb (defaults `5432`, `public_user`, `opdb`; the host's default is the subcommand's) |
+| `-c/--collection` | The collection the QA tasks wrote to, as read from the Butler or as loaded into qadb |
+| `-i/--input COLLECTION ...` | Input collections, given apart or joined by commas |
+| `--prefix` | The collection a subcommand's output collections go under |
+| `--visits VISIT ...` | Visits, listed (`--visit`: the one visit of `markFailed`) |
+| `--visit-range FIRST LAST` | An inclusive range of visits; repeated where a subcommand takes several |
+| `--period` | An observing run, by its name in the run table (`--runs`); `redo` takes it as its argument |
+| `--detectors b1 r2`, `--arms b r` (or `br`), `--spectrographs 1 2` | Detectors, arms and spectrographs |
+| `--stages STAGE ...` | Run only these stages of a subcommand that has several |
+| `-o/--output` | The file or directory a subcommand writes: never a collection |
+| `-j/--jobs` | Processes |
+| `--dry-run` | Write nothing to a database or a Butler |
+
+A subcommand with steps takes the step first: `measure` then `report` for `calib detectorMaps`, `calib fiberProfiles`
+and `calib biasDark`, `fetch` then `report` for `ag`.
 
 The QA tasks themselves run under `pipetask`, from `pipelines/drpQA.yaml`.

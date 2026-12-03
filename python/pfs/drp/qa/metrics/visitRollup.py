@@ -39,7 +39,7 @@ __all__ = [
     "rollupVisits",
 ]
 
-#: Exit statuses of ``drpQa.py summary``: the worst visit verdict, or that nothing was judged.
+#: Exit statuses of ``drpQa.py verdicts``: the worst visit verdict, or that nothing was judged.
 EXIT_PASS = 0
 EXIT_WARN = 1
 EXIT_FAIL = 2

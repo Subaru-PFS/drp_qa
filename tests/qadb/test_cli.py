@@ -8,19 +8,19 @@ import pytest
 from pfs.drp.qa import cli
 
 #: The subcommands that must run where the stack is not installed: they read and write qadb alone.
-QADB_ONLY = (("values",), ("judge",), ("summary",))
+QADB_ONLY = (("normalValues",), ("judge",), ("verdicts",))
 
 #: The subcommands whose module is importable without the stack (it is imported when they run, not before).
 STACK_FREE_MODULES = (
     *QADB_ONLY,
     ("redo",),
     ("load",),
-    ("markReduceFailed",),
+    ("markFailed",),
     ("calib", "inputs"),
-    ("calib", "validate"),
-    ("calib", "profiles"),
-    ("calib", "masters"),
-    ("agReport",),
+    ("calib", "detectorMaps"),
+    ("calib", "fiberProfiles"),
+    ("calib", "biasDark"),
+    ("ag",),
 )
 
 
@@ -28,16 +28,16 @@ def testSubcommands():
     assert list(cli.COMMANDS) == [
         ("redo",),
         ("load",),
-        ("values",),
+        ("normalValues",),
         ("judge",),
-        ("markReduceFailed",),
-        ("summary",),
+        ("markFailed",),
+        ("verdicts",),
         ("calib", "inputs"),
-        ("calib", "validate"),
-        ("calib", "profiles"),
-        ("calib", "masters"),
+        ("calib", "detectorMaps"),
+        ("calib", "fiberProfiles"),
+        ("calib", "biasDark"),
         ("fiberNorms",),
-        ("agReport",),
+        ("ag",),
     ]
     # Twilights are judged by ``load``: there is no subcommand for them.
     assert ("twilight",) not in cli.COMMANDS

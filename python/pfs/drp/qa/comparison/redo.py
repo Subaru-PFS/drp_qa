@@ -18,8 +18,8 @@ configs under ``--work-dir``. The QA tasks give no verdict until the numbers are
 judges them (`pfs.drp.qa.metrics.gate`).
 
 The opdb (``--opdb-host``), the Butler (``--butler``) and qadb (``--qadb-host``/``--qadb-port``) must
-all be reachable, so this runs on the processing host. ``--only`` runs a subset of the stages
-(``process``, ``load``, ``values``, ``judge``) to resume after an interruption.
+all be reachable, so this runs on the processing host. ``--stages`` runs a subset of the stages
+(``process``, ``load``, ``normalValues``, ``judge``) to resume after an interruption.
 """
 
 import argparse
@@ -48,6 +48,7 @@ from pfs.drp.qa.comparison.plan import (
     summarize,
 )
 from pfs.drp.qa.comparison.runs import Period, loadPeriods
+from pfs.drp.qa.utils.cliOptions import addArms, addButler, addOpdb, addQadb, addStages
 
 __all__ = [
     "DRPACTOR_REDUCTIONS",
@@ -69,8 +70,8 @@ DRPACTOR_REDUCTIONS = "drpActor/reductions"
 #: The default collection whose normal values a redo compares against: the previous pipeline's.
 PREVIOUS_COLLECTION = "qaActor/reductions"
 
-#: The stages ``redo`` runs, in order; ``--only`` picks a subset. ``process`` is reduce and measure.
-STAGES = ("process", "load", "values", "judge")
+#: The stages ``redo`` runs, in order; ``--stages`` picks a subset. ``process`` is reduce and measure.
+STAGES = ("process", "load", "normalValues", "judge")
 
 
 def fetch(opdb, period: Period, now: datetime.datetime | None = None) -> tuple[dict[str, pd.DataFrame], str]:
@@ -251,7 +252,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/plotting/calibInputs.py",
     "python/pfs/drp/qa/plotting/fiberProfiles.py",
     "python/pfs/drp/qa/plotting/masterNoise.py",
-    # fiberProfilesQa is not in drpQA.yaml: drpQa.py calib profiles runs it from a pipeline of its own, on a
+    # fiberProfilesQa is not in drpQA.yaml: drpQa.py calib fiberProfiles runs it from a pipeline of its own, on a
     # calibration when it is built, and a redo runs none of it.
     "python/pfs/drp/qa/fiberProfilesQa.py",
     "python/pfs/drp/qa/metrics/fiberProfiles.py",
@@ -261,7 +262,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/metrics/gate.py",
     "python/pfs/drp/qa/metrics/normalValues.py",
     "python/pfs/drp/qa/metrics/visitRollup.py",
-    # drpQa.py calib masters measures with it in its own process: no task in drpQA.yaml uses it.
+    # drpQa.py calib biasDark measures with it in its own process: no task in drpQA.yaml uses it.
     "python/pfs/drp/qa/metrics/masterNoise.py",
     "python/pfs/drp/qa/qadb",
     "python/pfs/drp/qa/cli.py",
@@ -321,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.run not in periods:
         raise SystemExit(f"Unknown run {args.run!r}; known: {', '.join(periods)}")
     period = periods[args.run]
-    stages = _stages(args.only)
+    stages = _stages(args.stages)
 
     opdb = _opdb(args)
     frames, readUntil = fetch(opdb, period)
@@ -358,21 +359,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     processRc = 0
     if "process" in stages:
         processRc = _plan(args, period, visits, output, workDir)
-        if args.dry_run:
-            return processRc
-        if processRc:
-            # A failed quantum (an engineering frame, say) fails its pass but is marked failed and not
-            # rescheduled: load, judge and value the images that did succeed rather than abort them all.
-            say(
-                f"\n!! some process quanta failed (exit {processRc}); their images are marked failed. "
-                "Continuing to load, value and judge the images that succeeded."
-            )
+    if args.dry_run:
+        # The stages after process write to qadb: a dry run stops before them.
+        skipped = [stage for stage in STAGES if stage in stages and stage != "process"]
+        if skipped:
+            say(f"dry run: {', '.join(skipped)} not run")
+        return processRc
+    if processRc:
+        # A failed quantum (an engineering frame, say) fails its pass but is marked failed and not
+        # rescheduled: load, judge and value the images that did succeed rather than abort them all.
+        say(
+            f"\n!! some process quanta failed (exit {processRc}); their images are marked failed. "
+            "Continuing to load, value and judge the images that succeeded."
+        )
 
-    if stages & {"load", "values", "judge"}:
+    if stages & {"load", "normalValues", "judge"}:
         qadb = _qadb(args)
         if "load" in stages:
             _load(args, output, visits, opdb, qadb, period)
-        if "values" in stages:
+        if "normalValues" in stages:
             _values(args, output, visits, qadb)
         if "judge" in stages:
             _judge(args, output, visits, qadb)
@@ -382,21 +387,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _stages(only: Sequence[str] | None) -> set[str]:
-    """Return the stages to run: all of `STAGES`, or the ``--only`` subset."""
-    if not only:
-        return set(STAGES)
-    chosen = {stage.strip() for item in only for stage in item.split(",") if stage.strip()}
-    unknown = chosen - set(STAGES)
-    if unknown:
-        raise SystemExit(f"unknown stage(s) {', '.join(sorted(unknown))}; known: {', '.join(STAGES)}")
-    return chosen
+    """Return the stages to run: all of `STAGES`, or the ``--stages`` subset."""
+    return set(only or STAGES)
 
 
 def _opdb(args):
     """Return the read-only opdb."""
     from pfs.utils.database.opdb import OpDB
 
-    return OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user="public_user")
+    return OpDB(host=args.opdb_host, port=args.opdb_port, dbname=args.opdb_dbname, user=args.opdb_user)
 
 
 def _qadb(args):
@@ -487,7 +486,7 @@ def _values(args, output: str, visits: pd.DataFrame, qadb) -> None:
         ranges,
         validFrom=validFrom,
         baseline=args.previous_collection,
-        arms=args.arm or None,
+        arms=args.arms or None,
         store=args.accept is not None,
         acceptedBy=args.accept or "",
         reason=args.reason,
@@ -666,13 +665,13 @@ def _plan(args, period: Period, visits: pd.DataFrame, output: str, workDir: Path
     )
     failed = None if args.retry_failed else _failedImages(workDir, period)
     detectors = coverage(visits, holdings, failed)
-    if args.arm:
-        detectors = detectors[detectors["arm"].isin(args.arm)]
-    if args.spectrograph:
-        detectors = detectors[detectors["spectrograph"].isin(args.spectrograph)]
-    if args.arm or args.spectrograph:
+    if args.arms:
+        detectors = detectors[detectors["arm"].isin(args.arms)]
+    if args.spectrographs:
+        detectors = detectors[detectors["spectrograph"].isin(args.spectrographs)]
+    if args.arms or args.spectrographs:
         detectors = detectors.reset_index(drop=True)
-        print(f"detectors restricted to arm {args.arm or 'any'}, spectrograph {args.spectrograph or 'any'}")
+        print(f"detectors restricted to arm {args.arms or 'any'}, spectrograph {args.spectrographs or 'any'}")
     summary = summarize(visits, detectors)
     with pd.option_context("display.width", 200, "display.max_rows", 200):
         print(summary.to_string(index=False))
@@ -731,8 +730,8 @@ def _plan(args, period: Period, visits: pd.DataFrame, output: str, workDir: Path
                 # The first command creates the output chain when it doesn't exist yet; every later one
                 # finds it, and must rebase in case drpActor added a reduction RUN meanwhile (daily).
                 rebase=outputExists or bool(commands),
-                arms=args.arm or None,
-                spectrographs=args.spectrograph or None,
+                arms=args.arms or None,
+                spectrographs=args.spectrographs or None,
             )
             if args.dry_run:
                 command = _qgraph(command)
@@ -891,16 +890,12 @@ def _qgraph(command: list[str]) -> list[str]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="drpQa.py redo", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, prog="drpQa.py redo", description=__doc__.split("\n\n")[0]
+    )
     parser.add_argument("run", help="the run to redo, e.g. run31 or run31-pre")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
-    parser.add_argument(
-        "--only",
-        action="append",
-        default=[],
-        metavar="STAGE[,STAGE]",
-        help=f"run only these stages ({', '.join(STAGES)}), to resume; repeatable (default: all)",
-    )
+    addStages(parser, STAGES, "run only these stages, to resume")
     parser.add_argument(
         "--reductions",
         nargs="+",
@@ -918,19 +913,22 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--new-pipeline", action="store_true", help=argparse.SUPPRESS)
     # Butler / collections.
-    parser.add_argument("--butler", default="/work/datastore", help="Butler repository")
+    addButler(parser)
     parser.add_argument(
         "--prefix",
         default=f"u/{os.environ.get('USER', 'unknown')}/redo",
-        help="output collection prefix (the collection is <prefix>/<run>/<version>[/<pipeline>])",
+        help="output collection prefix: the collection is <prefix>/<run>/<version>[/<pipeline>]"
+        " (default u/$USER/redo)",
     )
-    parser.add_argument("--raw", default="PFS/defaults", help="collection holding the raw data")
+    parser.add_argument(
+        "--raw", default="PFS/defaults", help="collection holding the raw data (default PFS/defaults)"
+    )
     parser.add_argument(
         "--work-dir",
         default="~/.cache/drp_qa/redo",
-        help="where the pipetask logs and cosmic-ray configs go",
+        help="where the pipetask logs and cosmic-ray configs go (default ~/.cache/drp_qa/redo)",
     )
-    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes")
+    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument(
         "--cadence",
         action="append",
@@ -938,17 +936,13 @@ def _parser() -> argparse.ArgumentParser:
         choices=["set", "daily", "single", "bootstrap"],
         help="process only the arcs and traces of this cadence, e.g. set for the calibration sets; repeatable",
     )
+    addArms(parser, "process only these arms, e.g. b r m to skip the slow n arm (default: every arm)")
     parser.add_argument(
-        "--arm",
-        nargs="+",
-        choices=["b", "r", "m", "n"],
-        help="process only these arms, e.g. b r m to skip the slow n arm (default: every arm)",
-    )
-    parser.add_argument(
-        "--spectrograph",
+        "--spectrographs",
         nargs="+",
         type=int,
         choices=[1, 2, 3, 4],
+        metavar="SPECTROGRAPH",
         help="process only these spectrographs (default: every spectrograph)",
     )
     parser.add_argument(
@@ -958,22 +952,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--retry-failed", action="store_true", help="retry images whose quanta failed before")
     parser.add_argument(
-        "--dry-run", action="store_true", help="process stage: build each pass's graph, write nothing"
+        "--dry-run",
+        action="store_true",
+        help="build each pass's graph and write nothing: no stage after process is run",
     )
     # opdb (read-only).
-    parser.add_argument("--opdb-host", default="pfsa-db", help="opdb host")
-    parser.add_argument("--opdb-port", type=int, default=5432, help="opdb port")
-    parser.add_argument("--opdb-dbname", default="opdb", help="opdb database name")
-    # qadb (writable), for load, values and judge.
-    parser.add_argument("--qadb-host", default="pfsa-db", help="qadb host")
-    parser.add_argument("--qadb-port", type=int, default=5436, help="qadb port")
-    parser.add_argument("--qadb-user", default="pfs", help="qadb user; must be allowed to write")
-    parser.add_argument("--qadb-dbname", default="qadb", help="qadb database name")
-    # Normal values (the values stage).
+    addOpdb(parser, use="opdb host, for the run's visits")
+    # qadb (writable), for load, normalValues and judge.
+    addQadb(parser)
+    # Normal values (the normalValues stage).
     parser.add_argument(
         "--previous-collection",
         default=PREVIOUS_COLLECTION,
-        help="the collection whose normal values the new ones are compared with (the previous pipeline's)",
+        help="the collection whose normal values the new ones are compared with, the previous pipeline's"
+        f" (default {PREVIOUS_COLLECTION})",
     )
     parser.add_argument(
         "--calib-visits",
