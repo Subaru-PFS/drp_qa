@@ -31,8 +31,8 @@ made, and earlier sections to the weekly tag alone.
   | `calib masters` | `calib biasDark` |
   | `agReport fetch`, `agReport report` | `ag fetch`, `ag report` |
 
-  `redo`, `load`, `judge`, `calib inputs` and `fiberNorms` keep their names, and so do `redo`'s stages
-  (`process`, `load`, `values`, `judge`). The pipetask logs of `calib detectorMaps` and `calib fiberProfiles`
+  `redo`, `load`, `judge`, `calib inputs` and `fiberNorms` keep their names. `redo`'s stage `values` is
+  `normalValues` too (`--stages load,normalValues,judge`). The pipetask logs of `calib detectorMaps` and `calib fiberProfiles`
   go to `~/.cache/drp_qa/detectorMaps` and `~/.cache/drp_qa/fiberProfiles` by default, named for the subcommand.
 
   | Subcommand (as named now) | Option was | Is |

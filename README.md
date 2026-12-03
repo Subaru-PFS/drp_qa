@@ -773,10 +773,10 @@ python bin.src/drpQa.py redo run31 --opdb-host pfsa-db --accept wtg
 # Reuse an already-reduced collection (measure, load and judge only)
 python bin.src/drpQa.py redo run31 --reductions drpActor/reductions --accept wtg
 # Resume after the long reduce/measure: just load, make values and judge
-python bin.src/drpQa.py redo run31 --stages load,values,judge --accept wtg
+python bin.src/drpQa.py redo run31 --stages load,normalValues,judge --accept wtg
 ```
 
-The stages are `process` (reduce then measure), `load`, `values` and `judge`; `--stages` runs a subset to resume
+The stages are `process` (reduce then measure), `load`, `normalValues` and `judge`; `--stages` runs a subset to resume
 after an interruption. `-j` sets the `pipetask` processes (default 8); `--cadence set` (or `daily`, `single`, `bootstrap`;
 repeatable) processes only the arcs and traces of those cadences; `--arms b r m` and `--spectrographs 1 2`
 process only some detectors (e.g. `--arms b r m` skips the slow `n` arm); `--dry-run` builds each pass's graph

@@ -81,7 +81,7 @@ the pipeline/config glue to run them.
   an observing run with an updated pipeline end to end: read the opdb, reduce the raw frames (unless
   `--reductions` reuses a reduced collection), measure, load qadb, make and compare normal values against
   the previous pipeline, judge, and point at `pfs_qa_dashboard` for the run report. It reads the opdb in
-  memory and writes no parquet; `--stages process,load,values,judge` resumes a subset. `queries` is the only
+  memory and writes no parquet; `--stages process,load,normalValues,judge` resumes a subset. `queries` is the only
   code touching the opdb and `butlerQueries` the only code touching a Butler (both take it as an argument);
   `runs`, `classify`, `plan` and `reduction` are stack-free and tested in `tests/comparison/`. The observing
   runs are package data (`comparison/data/observingRuns.yaml`). Calibration vs science is decided by

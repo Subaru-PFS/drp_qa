@@ -576,13 +576,13 @@ def testLaterStagesRunInOrder(planned, monkeypatch):
     called = []
     monkeypatch.setattr(redo, "_qadb", lambda args: "QADB")
     monkeypatch.setattr(redo, "_load", lambda *a, **k: called.append("load"))
-    monkeypatch.setattr(redo, "_values", lambda *a, **k: called.append("values"))
+    monkeypatch.setattr(redo, "_values", lambda *a, **k: called.append("normalValues"))
     monkeypatch.setattr(redo, "_judge", lambda *a, **k: called.append("judge"))
     arguments = planned.arguments[:]
-    arguments[arguments.index("process")] = "load,values,judge"  # skip process: no Butler needed
+    arguments[arguments.index("process")] = "load,normalValues,judge"  # skip process: no Butler needed
     planned.holdings += [(1, "b", 1, True, True, True)]
     assert redo.main(arguments) == 0
-    assert called == ["load", "values", "judge"]
+    assert called == ["load", "normalValues", "judge"]
 
 
 def testProcessFailureDoesNotBlockLaterStages(planned, monkeypatch):
@@ -593,10 +593,10 @@ def testProcessFailureDoesNotBlockLaterStages(planned, monkeypatch):
     monkeypatch.setattr(redo, "_plan", lambda *a, **k: 1)  # a pass reported a failed quantum
     monkeypatch.setattr(redo, "_qadb", lambda args: "QADB")
     monkeypatch.setattr(redo, "_load", lambda *a, **k: called.append("load"))
-    monkeypatch.setattr(redo, "_values", lambda *a, **k: called.append("values"))
+    monkeypatch.setattr(redo, "_values", lambda *a, **k: called.append("normalValues"))
     monkeypatch.setattr(redo, "_judge", lambda *a, **k: called.append("judge"))
     planned.holdings += [(1, "b", 1, True, True, True)]
     arguments = [a for a in planned.arguments if a not in ("--stages", "process")]  # all stages
     # The later stages run, and the exit status still reflects the process failure.
     assert redo.main(arguments) == 1
-    assert called == ["load", "values", "judge"]
+    assert called == ["load", "normalValues", "judge"]

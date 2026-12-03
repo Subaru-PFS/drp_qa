@@ -19,7 +19,7 @@ judges them (`pfs.drp.qa.metrics.gate`).
 
 The opdb (``--opdb-host``), the Butler (``--butler``) and qadb (``--qadb-host``/``--qadb-port``) must
 all be reachable, so this runs on the processing host. ``--stages`` runs a subset of the stages
-(``process``, ``load``, ``values``, ``judge``) to resume after an interruption.
+(``process``, ``load``, ``normalValues``, ``judge``) to resume after an interruption.
 """
 
 import argparse
@@ -71,7 +71,7 @@ DRPACTOR_REDUCTIONS = "drpActor/reductions"
 PREVIOUS_COLLECTION = "qaActor/reductions"
 
 #: The stages ``redo`` runs, in order; ``--stages`` picks a subset. ``process`` is reduce and measure.
-STAGES = ("process", "load", "values", "judge")
+STAGES = ("process", "load", "normalValues", "judge")
 
 
 def fetch(opdb, period: Period, now: datetime.datetime | None = None) -> tuple[dict[str, pd.DataFrame], str]:
@@ -369,11 +369,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "Continuing to load, value and judge the images that succeeded."
             )
 
-    if stages & {"load", "values", "judge"}:
+    if stages & {"load", "normalValues", "judge"}:
         qadb = _qadb(args)
         if "load" in stages:
             _load(args, output, visits, opdb, qadb, period)
-        if "values" in stages:
+        if "normalValues" in stages:
             _values(args, output, visits, qadb)
         if "judge" in stages:
             _judge(args, output, visits, qadb)
@@ -955,9 +955,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     # opdb (read-only).
     addOpdb(parser, use="opdb host, for the run's visits")
-    # qadb (writable), for load, values and judge.
+    # qadb (writable), for load, normalValues and judge.
     addQadb(parser)
-    # Normal values (the values stage).
+    # Normal values (the normalValues stage).
     parser.add_argument(
         "--previous-collection",
         default=PREVIOUS_COLLECTION,
