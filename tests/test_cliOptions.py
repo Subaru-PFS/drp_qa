@@ -1,7 +1,7 @@
 """``drpQa.py``'s subcommands spell an option one way: the conventions of ``AGENTS.md``, read from their parsers.
 
 The parsers are read as source, not built, so ``fiberNorms`` is checked too (its module imports the
-stack) and these run with pytest alone. `pfs.drp.qa.cli` and `pfs.drp.qa.cliOptions` import only the
+stack) and these run with pytest alone. `pfs.drp.qa.cli` and `pfs.drp.qa.utils.cliOptions` import only the
 standard library, and are loaded from their files.
 """
 
@@ -25,9 +25,9 @@ def load(name: str):
 
 
 cli = load("pfs.drp.qa.cli")
-cliOptions = load("pfs.drp.qa.cliOptions")
+cliOptions = load("pfs.drp.qa.utils.cliOptions")
 
-SHARED_MODULE = "pfs.drp.qa.cliOptions"
+SHARED_MODULE = "pfs.drp.qa.utils.cliOptions"
 
 #: The short spelling of each option that has one, wherever it is taken.
 SHORT = {"--butler": "-b", "--collection": "-c", "--input": "-i", "--output": "-o", "--jobs": "-j"}
@@ -93,7 +93,7 @@ def sources() -> dict[str, str]:
 
 
 def sharedOptions() -> set[str]:
-    """Return the long options `pfs.drp.qa.cliOptions` defines."""
+    """Return the long options `pfs.drp.qa.utils.cliOptions` defines."""
     return {name for names in optionsOf(sources()[SHARED_MODULE]) for name in names if name.startswith("--")}
 
 
@@ -205,3 +205,17 @@ def testDatabaseOptions():
     cliOptions.addOpdb(needed, required=True)
     with pytest.raises(SystemExit):
         needed.parse_args([])
+
+
+def testTheButlerDefaultIsWrittenOnce():
+    """Every command defaults to the same Butler repository, and the path is in one place in the package."""
+    assert cliOptions.BUTLER == "/work/datastore"
+    made = argparse.ArgumentParser()
+    cliOptions.addButler(made)
+    assert made.parse_args([]).butler == cliOptions.BUTLER
+    written = sorted(
+        str(path.relative_to(PYTHON))
+        for path in PYTHON.rglob("*.py")
+        if cliOptions.BUTLER in path.read_text()
+    )
+    assert written == ["pfs/drp/qa/utils/cliOptions.py"]

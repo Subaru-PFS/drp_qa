@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import addButler, addOpdb, addVisitRange
 from pfs.drp.qa.comparison.calibInputs import (
     SET_TYPES,
     Rule,
@@ -44,6 +43,7 @@ from pfs.drp.qa.comparison.calibInputs import (
 from pfs.drp.qa.comparison.runs import loadPeriods
 from pfs.drp.qa.metrics.normalValues import NORMAL_COLUMNS
 from pfs.drp.qa.metrics.registry import ARC, IIS_ARC
+from pfs.drp.qa.utils.cliOptions import addButler, addOpdb, addVisitRange
 
 TABLES = ("iqQaMetrics", "dmLineResidualMetrics", "reductionStats")
 

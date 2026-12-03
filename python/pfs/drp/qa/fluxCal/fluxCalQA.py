@@ -14,6 +14,7 @@ import pandas as pd
 from astropy.io import fits
 
 import pfs.datamodel as datamodel
+from pfs.drp.qa.utils.cliOptions import BUTLER
 from pfs.utils.database.opdb import OpDB
 from pfs.utils.database.qadb import QaDB
 from pfs.utils.fibers import spectrographFromFiberId
@@ -181,7 +182,7 @@ class FluxCalQA:
         ax.text(
             0.0,
             0.90 - dy * 5,
-            f"collection={self.butlerRoot.replace('file:///work/datastore/', '')}, "
+            f"collection={self.butlerRoot.replace(f'file://{BUTLER}/', '')}, "
             f"calibRoot={self.butlerCalibRoot}, arms={pfsConfig.arms}",
             color="#AAAAAA",
         )
@@ -198,7 +199,7 @@ class FluxCalQA:
         self.insrot = float(data[5])
         self.exptime = float(data[2])
 
-        self.results["collection"].append(self.butlerRoot.replace("file:///work/datastore/", ""))
+        self.results["collection"].append(self.butlerRoot.replace(f"file://{BUTLER}/", ""))
 
     # -------------------------------------------------------------
     # show AG seeing and transparency
@@ -1435,7 +1436,7 @@ def main():
     # parser.add_argument('--repoDir', default='/work/drp')
     parser.add_argument("collections")
     parser.add_argument("visit")
-    parser.add_argument("--datastore", default="/work/datastore")
+    parser.add_argument("--datastore", default=BUTLER)
     parser.add_argument("--saveFigDir", default=".")
     parser.add_argument("--saveData", default=False, action="store_true")
     parser.add_argument("--skipFluxCal", default=False, action="store_true")

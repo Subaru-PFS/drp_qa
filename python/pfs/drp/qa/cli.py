@@ -24,7 +24,7 @@ when it is asked for, so those that read only qadb (``values``, ``judge``,
 The QA tasks themselves run under ``pipetask``, from ``pipelines/drpQA.yaml``.
 
 An option that several subcommands take is spelled one way in all of them, and comes from
-`pfs.drp.qa.cliOptions`: ``AGENTS.md`` (*Command-line conventions*) lists the spellings.
+`pfs.drp.qa.utils.cliOptions`: ``AGENTS.md`` (*Command-line conventions*) lists the spellings.
 """
 
 import importlib

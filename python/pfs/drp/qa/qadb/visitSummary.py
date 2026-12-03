@@ -21,11 +21,11 @@ from typing import Any
 
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import addOpdb, addQadb, addVisitRange
 from pfs.drp.qa.comparison.queries import readVisitCameras
 from pfs.drp.qa.metrics.registry import NOT_JUDGED
 from pfs.drp.qa.metrics.visitRollup import exitCode, rollupVisits
 from pfs.drp.qa.qadb.reader import FIRST_VISIT, LAST_VISIT, collectionLoaded, readGate
+from pfs.drp.qa.utils.cliOptions import addOpdb, addQadb, addVisitRange
 
 __all__ = ["EXIT_ERROR", "EXIT_USAGE", "formatSummary", "main", "summaryDocument", "visitSummary"]
 

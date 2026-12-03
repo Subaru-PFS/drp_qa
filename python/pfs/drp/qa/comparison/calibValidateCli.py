@@ -32,7 +32,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import addButler, addInput, addOpdb, addVisitRange
 from pfs.drp.qa.comparison.calibInputs import (
     calibrationSet,
     lampsOf,
@@ -55,6 +54,7 @@ from pfs.drp.qa.comparison.reduction import (
     drpActorConfig,
 )
 from pfs.drp.qa.comparison.runs import loadPeriods
+from pfs.drp.qa.utils.cliOptions import addButler, addInput, addOpdb, addVisitRange
 
 
 def chooseVisits(args) -> pd.DataFrame:

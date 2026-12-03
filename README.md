@@ -1157,7 +1157,7 @@ python bin.src/drpQa.py <subcommand> --help    # a subcommand's options
 | `fiberNorms` | Plots fiber normalizations from a Butler collection (`pfs.drp.qa.fiberNormsQa.main`) | yes | |
 | `agReport` | The end-of-run guider report | no | [End-of-run report](#end-of-run-report) |
 
-An option that several subcommands take is spelled the same in each (`pfs.drp.qa.cliOptions`):
+An option that several subcommands take is spelled the same in each (`pfs.drp.qa.utils.cliOptions`):
 
 | Option | Means |
 |---|---|

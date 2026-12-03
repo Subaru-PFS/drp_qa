@@ -23,7 +23,8 @@ __all__ = [
     "addVisitRange",
 ]
 
-#: The Butler repository of the processing hosts.
+#: The Butler repository every command reads unless it is given another: the processing hosts'. The path is
+#: written here and nowhere else in the package.
 BUTLER = "/work/datastore"
 
 #: The arms, as ``--arms`` takes them.

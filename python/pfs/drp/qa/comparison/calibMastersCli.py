@@ -46,9 +46,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import Words, addButler, addInput
 from pfs.drp.qa.comparison import calibMasters as cm
 from pfs.drp.qa.metrics import masterNoise as mn
+from pfs.drp.qa.utils.cliOptions import Words, addButler, addInput
 
 __all__ = ["candidates", "main"]
 

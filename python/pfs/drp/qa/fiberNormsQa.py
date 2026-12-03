@@ -33,7 +33,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.signal import medfilt
 
 from pfs.datamodel import FiberStatus, TargetType
-from pfs.drp.qa.cliOptions import addButler, addInput
+from pfs.drp.qa.utils.cliOptions import addButler, addInput
 from pfs.drp.stella.datamodel import PfsArm, PfsConfig, PfsFiberNorms
 from pfs.utils.fiberids import FiberIds
 

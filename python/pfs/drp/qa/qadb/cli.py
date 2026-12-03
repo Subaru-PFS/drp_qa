@@ -8,7 +8,7 @@ import argparse
 import getpass
 from collections.abc import Sequence
 
-from pfs.drp.qa.cliOptions import addArms, addButler, addOpdb, addQadb, addVisitRange
+from pfs.drp.qa.utils.cliOptions import addArms, addButler, addOpdb, addQadb, addVisitRange
 
 __all__ = ["EXIT_REFUSED", "judgeMain", "loadMain", "markReduceFailedMain", "valuesMain"]
 

@@ -188,7 +188,8 @@ the pipeline/config glue to run them.
   - `crossDispersion.py` — stack-free trace widths: the joint fit `imageQualityQa` runs on the calexp, and
     `profileFwhm` for `fiberProfiles`; the choice is recorded in `docs/trace-widths.ipynb`
   - `storageClasses.py`, `formatters.py` — custom Butler storage classes / formatters
-  - `utils/` — shared helpers (`math.py`; `plotting.py` re-exports `plotting.palettes`;
+  - `utils/` — shared helpers (`math.py`; `cliOptions.py`, the options `drpQa.py`'s subcommands share;
+    `plotting.py` re-exports `plotting.palettes`;
     `provenance.py` reads which calibrations a dataset was made with from its Butler provenance)
 - **Command-line tools (`bin.src/`)** — run as `python bin.src/<name>.py`:
   - `drpQa.py` — one command with a subcommand for each job (`pfs.drp.qa.cli.COMMANDS`): `redo`, `load`,
@@ -471,14 +472,14 @@ not crash the pipeline. Only write outputs when `run()` succeeds.
 ### Command-line conventions
 
 `drpQa.py`'s subcommands spell an option one way. What several subcommands take is defined once, in
-`pfs.drp.qa.cliOptions` (`addButler`, `addQadb`, `addOpdb`, `addInput`, `addArms`, `addVisitRange`, and the
+`pfs.drp.qa.utils.cliOptions` (`addButler`, `addQadb`, `addOpdb`, `addInput`, `addArms`, `addVisitRange`, and the
 `Words` action for an option that takes several words): take it from there, never with a subcommand's own
 `add_argument`. `tests/test_cliOptions.py` reads every subcommand's parser as source and fails on a spelling
 that is not one of these.
 
 | Meaning | Spelling |
 |---|---|
-| Butler repository | `-b/--butler PATH` (default `/work/datastore`) |
+| Butler repository | `-b/--butler PATH`; the default, `/work/datastore`, is `cliOptions.BUTLER` and is written nowhere else |
 | qadb | `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` |
 | opdb | `--opdb-host`, `--opdb-port`, `--opdb-user`, `--opdb-dbname` |
 | The collection the QA tasks wrote to, read or as loaded | `-c/--collection` |

@@ -23,7 +23,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import addOpdb
 from pfs.drp.qa.comparison.runs import Period, loadPeriods
 from pfs.drp.qa.guiders import runPlotting
 from pfs.drp.qa.guiders.queries import AG_RUN_TABLES
@@ -42,6 +41,7 @@ from pfs.drp.qa.guiders.runAnalysis import (
     summariseModelErrors,
 )
 from pfs.drp.qa.guiders.runPlotting import CAMERA_ORDER
+from pfs.drp.qa.utils.cliOptions import addOpdb
 from pfs.utils import agMetrics
 
 __all__ = ["fetchRun", "loadRun", "main", "writeReport"]

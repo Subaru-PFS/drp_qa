@@ -35,7 +35,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from pfs.drp.qa.cliOptions import Words, addArms, addButler, addOpdb, addQadb
 from pfs.drp.qa.comparison.classify import SKY_TYPES, classifyVisits, designKinds, shakaColumn
 from pfs.drp.qa.comparison.plan import (
     STATUS_ORDER,
@@ -49,6 +48,7 @@ from pfs.drp.qa.comparison.plan import (
     summarize,
 )
 from pfs.drp.qa.comparison.runs import Period, loadPeriods
+from pfs.drp.qa.utils.cliOptions import Words, addArms, addButler, addOpdb, addQadb
 
 __all__ = [
     "DRPACTOR_REDUCTIONS",

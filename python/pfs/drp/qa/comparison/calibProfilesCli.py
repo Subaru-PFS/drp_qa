@@ -36,9 +36,9 @@ import sys
 import time
 from pathlib import Path
 
-from pfs.drp.qa.cliOptions import addButler, addInput, addQadb
 from pfs.drp.qa.comparison.calibProfiles import buildProfileReport, calibrationSources
 from pfs.drp.qa.comparison.candidates import IN_FORCE, PREVIOUS, candidates
+from pfs.drp.qa.utils.cliOptions import addButler, addInput, addQadb
 
 __all__ = ["candidateCommand", "loadCandidate", "main"]
 

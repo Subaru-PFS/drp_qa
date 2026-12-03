@@ -10,10 +10,12 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-03
+
 ### Changed
 
 - **`drpQa.py`'s subcommands spell an option one way** (PIPE2D-2052) — the options several subcommands take are
-  defined once (`pfs.drp.qa.cliOptions`) and listed in `AGENTS.md` (*Command-line conventions*) and `README.md`
+  defined once (`pfs.drp.qa.utils.cliOptions`) and listed in `AGENTS.md` (*Command-line conventions*) and `README.md`
   (*Command-line tools*); `tests/test_cliOptions.py` reads every subcommand's parser for another spelling. **The
   former spellings are gone, with no alias**: a command line that uses one stops with argparse's error.
   `ics_qaActor` runs `load` and `markReduceFailed`, and must be updated with this release.
@@ -38,6 +40,9 @@ made, and earlier sections to the weekly tag alone.
   `redo`, `calib inputs` and `calib validate` take `--opdb-user`; `--only` and `-i` take their words apart or
   joined by commas; a `--visit-range` that ends before it starts is an argument error everywhere; and
   `markReduceFailed` has its row in the table of subcommands.
+- **The default Butler repository is written once** (PIPE2D-2052) — `/work/datastore` is `utils.cliOptions.BUTLER`,
+  the default of every subcommand's `-b` and of `fluxCalQA.py`'s `--datastore`, and appears nowhere else in the
+  package.
 
 ## [0.25.0] - 2026-12-02
 
