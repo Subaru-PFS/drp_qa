@@ -10,6 +10,36 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **`drpQa.py fiberNorms`: the percentile bands of the visit trend plot are configurable** —
+  `--config-trend-bands` takes pairs of lower and upper percentiles (default `25,75,10,90,1,99`; e.g.
+  `25,75,10,90,1,99,0.5,99.5` adds a 0.5-99.5% band). Only the median and the band edges are measured, and
+  opacity steps evenly from 0.2 (widest band) to 0.8 (narrowest).
+
+### Changed
+
+- **`drpQa.py fiberNorms`: without `-r`, each quartz is looked at by itself, as `pfsArm.flux/pfsArm.norm`** — no
+  longer divided by the quartz of the smallest visit. Every visit is then measured, file names lose their
+  `_over_<visit>` part, and the noise subtracted from sigma is that of one spectrum instead of two. `-r <visit>`
+  still divides by that visit's quartz, as before.
+- **`drpQa.py fiberNorms` reads no `fiberNorms`** — panels [3] and [6] show the target's `pfsArm.flux/pfsArm.norm`,
+  which is what `fiberNorms.values` is (drp_stella's `ExposureFiberNormsTask` computes it from the same pfsArm), and
+  the observation date is the pfsArm's. A visit needs only `pfsConfig` and `pfsArm` to be measured.
+- **`drpQa.py fiberNorms`: the "flattened" ratio is renamed "fluxOverNorm"** — in the file names
+  (`quartzPercentiles_fluxOverNorm_*`) and the `kind` column of the CSV, saying what it is, `pfsArm.flux/pfsArm.norm`.
+  "Normalized" was not taken, as the `--config-normalize-*` options already name the division by the median that both
+  kinds undergo.
+- **`drpQa.py fiberNorms`: the columns of `quartzPercentiles_*.csv` are named `p<percentile>`** (`p0.5`, `p1`,
+  `p99.5`, ...), no longer `p005`/`p01`/`p995`, and only the configured percentiles are written.
+
+### Fixed
+
+- **`drpQa.py fiberNorms`: the footnote of the per-visit figure is as wide as the figure above it** — it starts at
+  the left edge of what is drawn and wraps to its width, instead of sitting at a fixed offset from the last panel,
+  which pushed it out to the left and left a wide blank margin. Without `-r`, it also gives the noise subtracted as
+  `sqrt(1/pfsArm.variance)`, as computed.
+
 ## [0.25.0] - 2026-12-02
 
 ### Changed

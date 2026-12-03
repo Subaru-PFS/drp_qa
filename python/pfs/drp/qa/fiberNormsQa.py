@@ -19,21 +19,30 @@ import traceback
 import typing
 import warnings
 from collections.abc import Callable, Generator, Iterable, Sequence
-from typing import Any, Literal, ParamSpec, TypeVar  # These won't be necessary in future pythons.
+from typing import (  # These won't be necessary in future pythons.
+    Any,
+    Literal,
+    NotRequired,
+    ParamSpec,
+    TypeVar,
+)
 
 import eups
 import matplotlib
+import matplotlib.dates as mdates
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytz
 from lsst.daf.butler import Butler, DatasetRef
+from matplotlib.font_manager import FontProperties
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.signal import medfilt
 
 from pfs.datamodel import FiberStatus, TargetType
-from pfs.drp.stella.datamodel import PfsArm, PfsConfig, PfsFiberNorms
+from pfs.drp.stella.datamodel import PfsArm, PfsConfig
+from pfs.drp.stella.utils.math import robustRms
 from pfs.utils.fiberids import FiberIds
 
 P = ParamSpec("P")
@@ -70,27 +79,56 @@ SM_COLOR_NAMES: dict[int, str] = {
 }
 """Name of the colour of each spectrograph, as written in the caption."""
 
-PERCENTILES: list[int] = [1, 10, 25, 50, 75, 90, 99]
-"""Percentiles of the per-fiber median quartz ratio, tracked across visits.
 
-``QuartzPercentiles`` has one field per entry, named after it.
-"""
+def percentile_column(q: float) -> str:
+    """Get the name of the column that holds the ``q``-th percentile.
+
+    Parameters
+    ----------
+    q : `float`
+        Percentile, in [0, 100].
+
+    Returns
+    -------
+    name : `str`
+        Column name, like "p25" or "p99.5".
+    """
+    return f"p{q:g}"
+
+
+def over_suffix(ref_visit: int | None) -> str:
+    """Get the part of output file names that names the reference visit.
+
+    Parameters
+    ----------
+    ref_visit : `int` | `None`
+        Reference visit, or `None` if there is none.
+
+    Returns
+    -------
+    suffix : `str`
+        ``"_over_{ref_visit}"``, or ``""`` if there is no reference.
+    """
+    return "" if ref_visit is None else f"_over_{ref_visit}"
+
 
 QUARTZ_RATIO_KINDS: dict[str, str] = {
     "flux": "ratio",
-    "flattened": "flattened_ratio",
+    "fluxOverNorm": "flux_over_norm_ratio",
 }
 """The quartz ratios whose trend across visits is tracked.
 
 Maps the name used in the output file names to the `PfsArmRatio` property.
 "flux" is the ratio of the fluxes alone, which still carries the
-fiber-to-fiber throughput; "flattened" divides each flux by its norm first,
+fiber-to-fiber throughput; "fluxOverNorm" divides each flux by its norm first,
 taking that throughput out. Each gets its own figure and CSV.
+Without a reference visit, there is no denominator: "flux" is pfsArm.flux and
+"fluxOverNorm" pfsArm.flux/pfsArm.norm, each normalized as configured.
 """
 
 QUARTZ_RATIO_TITLES: dict[str, str] = {
     "flux": "pfsArm.flux",
-    "flattened": "pfsArm.flux/pfsArm.norm",
+    "fluxOverNorm": "pfsArm.flux/pfsArm.norm",
 }
 """What each of ``QUARTZ_RATIO_KINDS`` is a ratio of, for the plot titles."""
 
@@ -102,9 +140,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     Though index-matching gel has been applied to all fibers by run20,
     it is still crucial to monitor such variation in MTP/fiber units.
 
-    We take the ratio of a target quartz flux to a reference quartz
-    to show the uniformity of the target quartz in the focal plane
-    and how the spectra change relative to those of the reference quartz.
+    Without a reference visit (the default), each quartz is looked at by
+    itself, as pfsArm.flux/pfsArm.norm: how flat it is once the
+    calibrations folded into pfsArm.norm (fiberNorms_calib among them) are
+    taken out. With a reference visit (-r), each quartz is divided by the
+    reference quartz, to show how the spectra change relative to it.
     """
     parser = argparse.ArgumentParser(
         description=layout_paragraphs(typing.cast(str, main.__doc__)),
@@ -155,7 +195,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="VISIT",
         type=int,
         help="""
-        Reference visit. (default: pfsArm with the smallest visit number)
+        Reference visit. Each quartz is divided by this visit's quartz.
+        (default: no reference; each quartz is looked at by itself, as
+        pfsArm.flux/pfsArm.norm)
         """,
     )
 
@@ -192,6 +234,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_dataclass_to_argparser(config, subparser, prefix="config")
 
     args = parser.parse_args(argv)
+    try:
+        _ = config.trend_band_pairs  # Only to validate --config-trend-bands.
+    except ValueError as e:
+        parser.error(f"--config-trend-bands: {e}")
 
     logging.basicConfig(
         level=getattr(logging, args.log_level), format="%(levelname)s:%(process)d:%(name)s:%(message)s"
@@ -211,58 +257,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             [
                 ("pfsConfig", Multiplicity.SIMPLE),
                 ("pfsArm", Multiplicity.MULTIPLE),
-                ("fiberNorms", Multiplicity.SIMPLE),
             ],
         ),
     )
 
-    if args.reference is not None:
-        ref_visit = args.reference
+    ref_visit: int | None = args.reference
+    if ref_visit is None:
+        log.info("No reference visit: each quartz is looked at by itself, as pfsArm.flux/pfsArm.norm.")
     else:
-        ref_visit = min(typing.cast(int, group["pfsArm"][0].dataId["visit"]) for group in dataset_groups)
-
-    log.info("Use visit=%d as the reference.", ref_visit)
-
-    # Make each group equipped with reference pfsArms.
-    for group in dataset_groups:
-        if ref_visit == group["pfsArm"][0].dataId["visit"]:
-            continue
-
-        refArmRefs: list[list[DatasetRef]] = [
-            butler.query_datasets(
-                "pfsArm",
-                data_id={
-                    "instrument": ref.dataId["instrument"],
-                    "visit": ref_visit,
-                    "arm": ref.dataId["arm"],
-                    "spectrograph": ref.dataId["spectrograph"],
-                },
-                find_first=True,
-                limit=None,
-                explain=False,
-            )
-            for ref in group["pfsArm"]
-        ]
-        if any(len(refs) > 1 for refs in refArmRefs):
-            raise RuntimeError(
-                "multiple pfsArms (for reference) are found for a group"
-                " (maybe database is broken hopelessly)."
-            )
-
-        # Redefine `group["pfsArm"]` so that it will contain
-        # only those spectrographs for which references exist.
-        pfsArmRefs = [arm for arm, refs in zip(group["pfsArm"], refArmRefs, strict=False) if refs]
-        if not pfsArmRefs:
-            continue
-
-        group["pfsArm"] = pfsArmRefs
-        group["refArm"] = [refs[0] for refs in refArmRefs if refs]
-
-    dataset_groups = [group for group in dataset_groups if "refArm" in group]
+        log.info("Use visit=%d as the reference.", ref_visit)
+        dataset_groups = attach_reference(butler, dataset_groups, ref_visit)
 
     if not dataset_groups:
         raise RuntimeError(
-            'No matching tuples among "pfsConfig", "pfsArm" and "fiberNorms" have reference pfsArm.'
+            'No matching pairs of "pfsConfig" and "pfsArm"'
+            + (" have reference pfsArm." if ref_visit is not None else " are found.")
         )
 
     num_groups = len(dataset_groups)
@@ -316,6 +325,63 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
 
+def attach_reference(
+    butler: Butler, dataset_groups: list["FiberNormsQaInput"], ref_visit: int
+) -> list["FiberNormsQaInput"]:
+    """Equip each dataset group with the pfsArms of the reference visit.
+
+    Parameters
+    ----------
+    butler : `Butler`
+        Butler.
+    dataset_groups : `list` [`FiberNormsQaInput`]
+        Dataset groups, without ``refArm``. Modified in place.
+    ref_visit : `int`
+        Reference visit.
+
+    Returns
+    -------
+    dataset_groups : `list` [`FiberNormsQaInput`]
+        Those groups that have got ``refArm``. The group of ``ref_visit``
+        itself is left out, as are spectrographs that the reference lacks.
+    """
+    for group in dataset_groups:
+        if ref_visit == group["pfsArm"][0].dataId["visit"]:
+            continue
+
+        refArmRefs: list[list[DatasetRef]] = [
+            butler.query_datasets(
+                "pfsArm",
+                data_id={
+                    "instrument": ref.dataId["instrument"],
+                    "visit": ref_visit,
+                    "arm": ref.dataId["arm"],
+                    "spectrograph": ref.dataId["spectrograph"],
+                },
+                find_first=True,
+                limit=None,
+                explain=False,
+            )
+            for ref in group["pfsArm"]
+        ]
+        if any(len(refs) > 1 for refs in refArmRefs):
+            raise RuntimeError(
+                "multiple pfsArms (for reference) are found for a group"
+                " (maybe database is broken hopelessly)."
+            )
+
+        # Redefine `group["pfsArm"]` so that it will contain
+        # only those spectrographs for which references exist.
+        pfsArmRefs = [arm for arm, refs in zip(group["pfsArm"], refArmRefs, strict=False) if refs]
+        if not pfsArmRefs:
+            continue
+
+        group["pfsArm"] = pfsArmRefs
+        group["refArm"] = [refs[0] for refs in refArmRefs if refs]
+
+    return [group for group in dataset_groups if "refArm" in group]
+
+
 def write_percentile_trend(
     percentiles: list["QuartzPercentiles"],
     output: str,
@@ -324,8 +390,9 @@ def write_percentile_trend(
 ) -> None:
     """Plot how the spread of the quartz ratio moves from visit to visit.
 
-    One figure per kind of ratio per arm, with one panel per spectrograph. A
-    CSV of the plotted numbers is written next to each figure.
+    Two figures per kind of ratio per arm, with one panel per spectrograph:
+    one against the visit number, and one against the observation date. A
+    CSV of the plotted numbers is written next to them.
 
     Parameters
     ----------
@@ -340,81 +407,152 @@ def write_percentile_trend(
     """
     matplotlib.use("agg")
 
-    df = pd.DataFrame([dataclasses.asdict(p) for p in percentiles])
+    df = pd.DataFrame([p.to_row() for p in percentiles])
+    df["obstime"] = pd.to_datetime(df["obstime"], errors="coerce")
     os.makedirs(output, exist_ok=True)
 
     for (kind, arm), arm_df in df.groupby(["kind", "arm"]):
         spectrographs = sorted(arm_df["spectrograph"].unique())
         ref_visit = arm_df["ref_visit"].iloc[0]
-        stem = f"quartzPercentiles_{kind}_{arm}_over_{ref_visit}"
+        ref_visit = None if pd.isna(ref_visit) else int(ref_visit)
+        stem = f"quartzPercentiles_{kind}_{arm}{over_suffix(ref_visit)}"
 
         csv_path = os.path.join(output, f"{stem}.csv")
         log.info("Writing %s...", csv_path)
         arm_df.sort_values(["spectrograph", "visit"]).to_csv(csv_path, index=False)
 
-        figure_path = os.path.join(output, f"{stem}.png")
-        try:
-            fig, axes = plt.subplots(
-                len(spectrographs),
-                1,
-                figsize=(10, 2.5 * len(spectrographs)),
-                sharex=True,
-                layout="constrained",
-                squeeze=False,
-                facecolor="white",
-            )
-            for i, spectrograph in enumerate(spectrographs):
-                ax = axes[i][0]
-                spec_df = arm_df[arm_df["spectrograph"] == spectrograph].sort_values("visit")
+        for x_column, x_label, suffix in [
+            ("visit", "visit", ""),
+            ("obstime", "Observation date (HST)", "_datetime"),
+        ]:
+            if arm_df[x_column].isna().all():
+                log.warning("No %s available: skipping %s%s.png", x_column, stem, suffix)
+                continue
 
-                ax.fill_between(spec_df.visit, spec_df.p01, spec_df.p99, color="C0", alpha=0.2, label="1-99%")
-                ax.fill_between(
-                    spec_df.visit, spec_df.p10, spec_df.p90, color="C0", alpha=0.5, label="10-90%"
-                )
-                ax.fill_between(
-                    spec_df.visit, spec_df.p25, spec_df.p75, color="C0", alpha=0.8, label="25-75%"
-                )
-                ax.plot(spec_df.visit, spec_df.p50, ls="dashed", lw=1, color="k", alpha=1.0, label="50%")
-                ax.set_xlabel("visit", fontsize=12)
-                ax.set_ylabel("Normalized ratio", fontsize=12)
-                ax.set_title(
-                    f"Quartz {QUARTZ_RATIO_TITLES[kind]} normalized to visit={ref_visit}"
-                    f" ({arm}{spectrograph})",
-                    fontsize=12,
-                )
-                ax.set_ylim(config.trend_vmin, config.trend_vmax)
-
-                ax.minorticks_on()
-                ax.tick_params(
-                    axis="both",
-                    which="major",
-                    direction="in",
-                    top=True,
-                    bottom=True,
-                    left=True,
-                    right=True,
-                    length=8.0,
-                    width=1.0,
-                    labelsize=12,
-                )
-                ax.tick_params(
-                    axis="both",
-                    which="minor",
-                    direction="in",
-                    top=True,
-                    bottom=True,
-                    left=True,
-                    right=True,
-                    length=4.0,
-                    width=0.7,
-                )
-                if i == 0:
-                    ax.legend(loc="upper left", fontsize=10)
-
+            figure_path = os.path.join(output, f"{stem}{suffix}.png")
             log.info("Writing %s...", figure_path)
-            fig.savefig(figure_path, bbox_inches="tight", dpi=150)
-        finally:
-            plt.close(fig)
+            fig = make_percentile_trend_figure(
+                arm_df, spectrographs, kind, arm, ref_visit, x_column, x_label, config
+            )
+            try:
+                fig.savefig(figure_path, bbox_inches="tight", dpi=150)
+            finally:
+                plt.close(fig)
+
+
+def make_percentile_trend_figure(
+    arm_df: pd.DataFrame,
+    spectrographs: list[int],
+    kind: str,
+    arm: str,
+    ref_visit: int | None,
+    x_column: str,
+    x_label: str,
+    config: "FiberNormsQaConfig",
+) -> plt.Figure:
+    """Make one trend figure, with one panel per spectrograph.
+
+    Parameters
+    ----------
+    arm_df : `pd.DataFrame`
+        Percentiles of a single (kind, arm), as made by
+        ``write_percentile_trend()``.
+    spectrographs : `list` [`int`]
+        Spectrographs to plot, one panel each.
+    kind : `str`
+        Which ratio is plotted. A key of ``QUARTZ_RATIO_KINDS``.
+    arm : `ArmId`
+        Arm name.
+    ref_visit : `int` | `None`
+        Visit of the reference quartz, or `None` if there is none.
+    x_column : `str`
+        Column of ``arm_df`` to put on the abscissa. "visit" or "obstime".
+    x_label : `str`
+        Label of the abscissa.
+    config : `FiberNormsQaConfig`
+        Configuration.
+
+    Returns
+    -------
+    fig : `plt.Figure`
+        The figure. The caller is responsible for closing it.
+    """
+    is_date_axis = x_column == "obstime"
+
+    bands = sorted(config.trend_band_pairs, key=lambda b: b[1] - b[0], reverse=True)
+    # Opacity steps evenly from 0.2 (widest) to 0.8 (narrowest).
+    # The default three bands thus get 0.2, 0.5, 0.8.
+    alphas = np.linspace(0.2, 0.8, len(bands)) if len(bands) > 1 else np.array([0.5])
+
+    fig, axes = plt.subplots(
+        len(spectrographs),
+        1,
+        figsize=(10, 2.5 * len(spectrographs)),
+        sharex=True,
+        layout="constrained",
+        squeeze=False,
+        facecolor="white",
+    )
+    for i, spectrograph in enumerate(spectrographs):
+        ax = axes[i][0]
+        spec_df = arm_df[arm_df["spectrograph"] == spectrograph].sort_values(x_column)
+        x = spec_df[x_column]
+
+        # Widest band first, so the narrower (darker) ones sit on top of it.
+        for (lo, hi), alpha in zip(bands, alphas, strict=True):
+            ax.fill_between(
+                x,
+                spec_df[percentile_column(lo)],
+                spec_df[percentile_column(hi)],
+                color="C0",
+                alpha=alpha,
+                lw=0,
+                label=f"{lo:g}-{hi:g}%",
+            )
+        ax.plot(x, spec_df[percentile_column(50)], ls="dashed", lw=1, color="k", alpha=1.0, label="50%")
+        ax.set_xlabel(x_label, fontsize=12)
+        ax.set_ylabel("Normalized ratio", fontsize=12)
+        title = f"Quartz {QUARTZ_RATIO_TITLES[kind]}"
+        if ref_visit is not None:
+            title += f" normalized to visit={ref_visit}"
+        ax.set_title(f"{title} ({arm}{spectrograph})", fontsize=12)
+        ax.set_ylim(config.trend_vmin, config.trend_vmax)
+
+        ax.minorticks_on()
+        if is_date_axis:
+            # minorticks_on() puts an AutoMinorLocator on the abscissa, which
+            # knows nothing of dates. Replace both locators with date ones.
+            major_locator = mdates.AutoDateLocator()
+            ax.xaxis.set_major_locator(major_locator)
+            ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(major_locator))
+            ax.xaxis.set_minor_locator(mdates.AutoDateLocator(minticks=10, maxticks=40))
+        ax.tick_params(
+            axis="both",
+            which="major",
+            direction="in",
+            top=True,
+            bottom=True,
+            left=True,
+            right=True,
+            length=8.0,
+            width=1.0,
+            labelsize=12,
+        )
+        ax.tick_params(
+            axis="both",
+            which="minor",
+            direction="in",
+            top=True,
+            bottom=True,
+            left=True,
+            right=True,
+            length=4.0,
+            width=0.7,
+        )
+        if i == 0:
+            ax.legend(loc="upper left", fontsize=10)
+
+    return fig
 
 
 class _ThreadProcArgs(typing.TypedDict):
@@ -640,7 +778,8 @@ def add_dataclass_to_argparser(
 
     The types of the members of ``dataclass`` must be `str`, `int`, `float`,
     `tuple` [`str`, ...], `tuple` [`int`, ...], or `tuple` [`float`, ...].
-    The length of the tuple must actually be positive and it must be finite.
+    A tuple is either of fixed length, e.g. ``tuple[float, float]``, or of
+    variable length, ``tuple[float, ...]``, which takes one or more values.
 
     If the definition of a member of the ``dataclass`` is like
     ``member: int = dataclasses.field(default=0, metadata={...})``
@@ -688,6 +827,21 @@ def add_dataclass_to_argparser(
             continue
         if typing.get_origin(fieldtype) is tuple:
             argtypes = typing.get_args(fieldtype)
+            if len(argtypes) == 2 and argtypes[1] is Ellipsis and argtypes[0] in (str, int, float):
+                elemtype = argtypes[0]
+                default = ",".join(
+                    f"{x:g}" if isinstance(x, float) else str(x) for x in getattr(dataclass, field.name)
+                )
+                parser.add_argument(
+                    optionname,
+                    metavar=f"{elemtype.__name__.upper()},...",
+                    type=argtype_comma_separated(elemtype, nargs="+", restype=tuple),
+                    action=store_in_dataclass,
+                    help=f"""
+                    {doc} (default: {default})
+                    """,
+                )
+                continue
             nargs = len(argtypes)
             if nargs >= 1 and (
                 all(t is str for t in argtypes)
@@ -1062,7 +1216,8 @@ class QuartzPercentiles:
     """Spread of the quartz ratio over the fibers of one spectrograph.
 
     Each fiber is reduced to the median over wavelength of its ratio to the
-    reference quartz. The fields below are percentiles of that quantity over
+    reference quartz (or its pfsArm.flux/pfsArm.norm, if there is no
+    reference). The fields below are percentiles of that quantity over
     the fibers.
 
     One instance describes a single (kind, visit, arm, spectrograph). Collected
@@ -1078,24 +1233,42 @@ class QuartzPercentiles:
         Spectrograph ID.
     visit : `int`
         Visit of the target quartz.
-    ref_visit : `int`
-        Visit of the reference quartz.
-    p01, p10, p25, p50, p75, p90, p99 : `float`
-        Percentiles of the per-fiber median quartz ratio, over the fibers.
+    ref_visit : `int` | `None`
+        Visit of the reference quartz, or `None` if there is none.
+    obstime : `str`
+        Date of observation of the target quartz, Hawaii standard time,
+        in ISO format (``YYYY-mm-ddTHH:MM:SS.S``).
+    values : `dict` [`float`, `float`]
+        Percentiles of the per-fiber median quartz ratio, over the fibers,
+        keyed by the percentile (e.g. 25 for the 25th percentile).
+        Which percentiles are here is set by
+        ``FiberNormsQaConfig.trend_percentiles``.
     """
 
     kind: str
     arm: str
     spectrograph: int
     visit: int
-    ref_visit: int
-    p01: float
-    p10: float
-    p25: float
-    p50: float
-    p75: float
-    p90: float
-    p99: float
+    ref_visit: int | None
+    obstime: str
+    values: dict[float, float]
+
+    def to_row(self) -> dict[str, Any]:
+        """Flatten into a row of a table.
+
+        Returns
+        -------
+        row : `dict` [`str`, `Any`]
+            The fields, with ``values`` spread over columns named by
+            `percentile_column`.
+        """
+        row: dict[str, Any] = {
+            field.name: getattr(self, field.name)
+            for field in dataclasses.fields(self)
+            if field.name != "values"
+        }
+        row.update({percentile_column(q): v for q, v in sorted(self.values.items())})
+        return row
 
 
 @dataclasses.dataclass
@@ -1158,17 +1331,16 @@ class FiberNormsQaInput(typing.TypedDict):
     pfsArm : `list` [`DatasetRef`] (pointing to `PfsConfig`)
         PfsArm for assessment.
         All elements in the list must be equal up to "spectrograph".
-    fiberNorms : `DatasetRef` (pointing to `PfsFiberNorms`)
-        Fiber norms.
-    refArm : `list` [`DatasetRef`] (pointing to `PfsConfig`)
+    refArm : `list` [`DatasetRef`] (pointing to `PfsArm`), optional
         PfsArm for reference.
         All elements in the list must be equal up to "spectrograph".
+        Absent if there is no reference: each pfsArm is then looked at by
+        itself, as flux/norm.
     """
 
     pfsConfig: DatasetRef
     pfsArm: list[DatasetRef]
-    fiberNorms: DatasetRef
-    refArm: list[DatasetRef]
+    refArm: NotRequired[list[DatasetRef]]
 
 
 @dataclasses.dataclass
@@ -1201,6 +1373,15 @@ class FiberNormsQaConfig:
     )
     trend_vmax: float = dataclasses.field(
         default=1.029, metadata={"doc": "max limit of normalized ratio in the visit trend plot"}
+    )
+
+    trend_bands: tuple[float, ...] = dataclasses.field(
+        default=(25, 75, 10, 90, 1, 99),
+        metadata={
+            "doc": "percentile bands shaded in the visit trend plot, as pairs of lower and upper"
+            " percentiles: e.g. 25,75,10,90,1,99,0.5,99.5 shades 25-75%%, 10-90%%, 1-99%% and"
+            " 0.5-99.5%%. Narrower bands are drawn darker"
+        },
     )
 
     wavelength_range_b: tuple[float, float] = dataclasses.field(
@@ -1304,6 +1485,41 @@ class FiberNormsQaConfig:
         """
         return self.fontsize * 0.7
 
+    @property
+    def trend_band_pairs(self) -> list[tuple[float, float]]:
+        """Get ``trend_bands`` as (lower, upper) pairs.
+
+        Returns
+        -------
+        pairs : `list` [`tuple` [`float`, `float`]]
+            Percentile bands, in the order given.
+
+        Raises
+        ------
+        ValueError
+            Raised if ``trend_bands`` is not a list of pairs with
+            ``0 <= lower < upper <= 100``.
+        """
+        bands = tuple(float(x) for x in self.trend_bands)
+        if not bands or len(bands) % 2 != 0:
+            raise ValueError(f"need an even, positive number of values, got {len(bands)}")
+        pairs = list(zip(bands[0::2], bands[1::2], strict=True))
+        for lo, hi in pairs:
+            if not 0 <= lo < hi <= 100:
+                raise ValueError(f"band ({lo:g}, {hi:g}) must satisfy 0 <= lower < upper <= 100")
+        return pairs
+
+    @property
+    def trend_percentiles(self) -> list[float]:
+        """Get the percentiles to measure for the visit trend.
+
+        Returns
+        -------
+        percentiles : `list` [`float`]
+            The median and the edges of ``trend_bands``, sorted, unique.
+        """
+        return sorted({50.0, *(q for pair in self.trend_band_pairs for q in pair)})
+
     @functools.cached_property
     def wavelength_ranges(self) -> dict[ArmId, tuple[float, float]]:
         """Get a mapping from arm name to wavelength range.
@@ -1335,6 +1551,27 @@ class FiberNormsQaConfig:
             "m": self.sigma_flag_threshold_m,
             "n": self.sigma_flag_threshold_n,
         }
+
+
+@dataclasses.dataclass
+class FluxOverNorm:
+    """pfsArm.flux/pfsArm.norm of a quartz, over every spectrograph.
+
+    This stands in for the visit's ``fiberNorms``, whose ``values`` it equals.
+
+    Parameters
+    ----------
+    fiberId : `np.ndarray` of `int`, shape ``(num_fibers,)``
+        Fiber IDs, sorted.
+    wavelength : `np.ndarray` of `float`, shape ``(num_fibers, num_wavelengths)``
+        Wavelengths.
+    values : `np.ndarray` of `float`, shape ``(num_fibers, num_wavelengths)``
+        pfsArm.flux/pfsArm.norm.
+    """
+
+    fiberId: np.ndarray
+    wavelength: np.ndarray
+    values: np.ndarray
 
 
 class FiberNormsQa:
@@ -1381,20 +1618,26 @@ class FiberNormsQa:
         self.log.info("Reading datasets...")
 
         self.output = output
-        self.ref_visit = typing.cast(int, input["refArm"][0].dataId["visit"])
+        refArmRefs = input.get("refArm")
+        self.ref_visit: int | None = (
+            typing.cast(int, refArmRefs[0].dataId["visit"]) if refArmRefs is not None else None
+        )
         self.visit = typing.cast(int, input["pfsArm"][0].dataId["visit"])
         self.arm = typing.cast(str, input["pfsArm"][0].dataId["arm"])
         self.config = config
 
         self.pfsConfig: PfsConfig = butler.get(input["pfsConfig"])
-        self.fiberNorms: PfsFiberNorms = butler.get(input["fiberNorms"])
         self.pfsArmDict = typing.cast(
             dict[SpectrographId, PfsArm],
             {ref.dataId["spectrograph"]: butler.get(ref) for ref in input["pfsArm"]},
         )
-        self.refArmDict = typing.cast(
-            dict[SpectrographId, PfsArm],
-            {ref.dataId["spectrograph"]: butler.get(ref) for ref in input["refArm"]},
+        self.refArmDict: dict[SpectrographId, PfsArm] | None = (
+            typing.cast(
+                dict[SpectrographId, PfsArm],
+                {ref.dataId["spectrograph"]: butler.get(ref) for ref in refArmRefs},
+            )
+            if refArmRefs is not None
+            else None
         )
 
         self.spectrographs = sorted(self.pfsArmDict.keys())
@@ -1411,20 +1654,20 @@ class FiberNormsQa:
         self.collections = str(butler.collections.defaults)
 
         self._cache_pfsArmRatio: dict[SpectrographId, PfsArmRatio] = {}
-        self._cache_cleaned_fiberNorms: PfsFiberNorms | None = None
+        self._cache_flux_over_norm: FluxOverNorm | None = None
 
     def run(self) -> None:
         """Do the task."""
         self.log.info("Computing statistics...")
 
         dataframe_path = os.path.join(
-            self.output, f"sigma_perFiber_{self.arm}_{self.visit}_over_{self.ref_visit}.csv"
+            self.output, f"sigma_perFiber_{self.arm}_{self.visit}{over_suffix(self.ref_visit)}.csv"
         )
         stat_path = os.path.join(
-            self.output, f"sigma_perFiber_{self.arm}_{self.visit}_over_{self.ref_visit}.json"
+            self.output, f"sigma_perFiber_{self.arm}_{self.visit}{over_suffix(self.ref_visit)}.json"
         )
         figure_path = os.path.join(
-            self.output, f"fiberNormsQa_{self.arm}_{self.visit}_over_{self.ref_visit}.png"
+            self.output, f"fiberNormsQa_{self.arm}_{self.visit}{over_suffix(self.ref_visit)}.png"
         )
 
         stat = self.get_stat()
@@ -1471,7 +1714,7 @@ class FiberNormsQa:
             pfsArmRatio = self._get_pfsArmRatio(spec)
 
             pfsArm = pfsArmRatio.pfsArm
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
 
             df.loc[df["fiberId"].isin(pfsArm.fiberId), "SM"] = spec
 
@@ -1485,7 +1728,9 @@ class FiberNormsQa:
             # subtract statistical noise
             if self.config.subtract_error:
                 self.log.info("Subtracting noise...")
-                var_stat = 2 / np.nanmedian(pfsArm.variance, axis=1)
+                # A ratio of two spectra carries the noise of both.
+                num_spectra = 1 if self.ref_visit is None else 2
+                var_stat = num_spectra / np.nanmedian(pfsArm.variance, axis=1)
                 sigma_iqr = np.sqrt(np.maximum(sigma_iqr**2 - var_stat, 0))
 
             # mineo: Is it guaranteed that the orders of fiberId on both sides of "=" are equal?
@@ -1518,13 +1763,15 @@ class FiberNormsQa:
             Percentiles.
         """
         percentiles: list[QuartzPercentiles] = []
+        obstime = utc2hst(self._get_obstime())
 
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
             for kind, attribute in QUARTZ_RATIO_KINDS.items():
                 ratio = getattr(pfsArmRatio, attribute)
                 median_per_fiber = np.nanmedian(ratio, axis=1)
-                values = np.nanpercentile(median_per_fiber, PERCENTILES)
+                qs = self.config.trend_percentiles
+                values = np.nanpercentile(median_per_fiber, qs)
                 percentiles.append(
                     QuartzPercentiles(
                         kind=kind,
@@ -1532,7 +1779,8 @@ class FiberNormsQa:
                         spectrograph=spec,
                         visit=self.visit,
                         ref_visit=self.ref_visit,
-                        **{f"p{p:02d}": float(v) for p, v in zip(PERCENTILES, values, strict=False)},
+                        obstime=obstime,
+                        values={q: float(v) for q, v in zip(qs, values, strict=True)},
                     )
                 )
 
@@ -1562,6 +1810,22 @@ class FiberNormsQa:
                 return pfsArm.metadata[key]
         raise RuntimeError("self.pfsArmDict is empty.")
 
+    def _get_obstime(self) -> str:
+        """Get the time of observation of the target quartz.
+
+        This is what ``fiberNorms.metadata["DATEOBS"]`` held: the drp_stella
+        task that makes ``fiberNorms`` copies it from the pfsArm of the first
+        spectrograph. The spectrographs differ by a few seconds.
+
+        Returns
+        -------
+        obstime : `str`
+            Time of observation, UTC, in ISO format.
+        """
+        if not self.spectrographs:
+            raise RuntimeError("self.pfsArmDict is empty.")
+        return self.pfsArmDict[self.spectrographs[0]].identity.obsTime
+
     def _get_pfsArmRatio(self, spec: SpectrographId) -> "PfsArmRatio":
         """Get an instance of `PfsArmRatio`.
 
@@ -1570,12 +1834,13 @@ class FiberNormsQa:
         Returns
         -------
         pfsArmRatio : `PfsArmRatio`
-            Ratio of a pfsArm to another pfsArm.
+            Ratio of a pfsArm to another pfsArm (or the pfsArm alone, if
+            there is no reference).
         """
         pfsArmRatio = self._cache_pfsArmRatio.get(spec)
         if pfsArmRatio is None:
             pfsArmRatio = self._cache_pfsArmRatio[spec] = PfsArmRatio(
-                self.refArmDict[spec],
+                self.refArmDict[spec] if self.refArmDict is not None else None,
                 self.pfsArmDict[spec],
                 self.pfsConfig,
                 self.wavelength_range,
@@ -1586,32 +1851,53 @@ class FiberNormsQa:
 
         return pfsArmRatio
 
-    def _get_cleaned_fiberNorms(self) -> PfsFiberNorms:
-        """Clean ``self.fiberNorms`` and get it.
+    def _get_flux_over_norm(self) -> "FluxOverNorm":
+        """Get pfsArm.flux/pfsArm.norm of the target quartz.
+
+        This is what the target's ``fiberNorms.values`` is: the drp_stella
+        task that makes ``fiberNorms`` computes it from the very same pfsArm.
+        Fibers are those that are GOOD in pfsConfig, from every spectrograph,
+        sorted by fiberId. Outside the wavelength range in use, and where the
+        ratio is infinite, values are NaN.
 
         The return value will be cached.
 
         Returns
         -------
-        fiberNorms : `PfsFiberNorms`
-            Cleaned fiberNorms.
+        fluxOverNorm : `FluxOverNorm`
+            pfsArm.flux/pfsArm.norm.
         """
-        cache = self._cache_cleaned_fiberNorms
+        cache = self._cache_flux_over_norm
         if cache is not None:
             return cache
 
         wmin, wmax = self.wavelength_range
         pfsConfig = self.pfsConfig.select(fiberStatus=FiberStatus.GOOD)
 
-        fiberNorms = self.fiberNorms
-        fiberNorms = fiberNorms[np.isin(fiberNorms.fiberId, pfsConfig.fiberId)]
-        fiberNorms.values = np.where(
-            (wmin <= fiberNorms.wavelength) & (fiberNorms.wavelength <= wmax), fiberNorms.values, np.nan
-        )
-        fiberNorms.values = np.where(np.isinf(fiberNorms.values), np.nan, fiberNorms.values)
+        fiberId: list[np.ndarray] = []
+        wavelength: list[np.ndarray] = []
+        values: list[np.ndarray] = []
+        for spec in self.spectrographs:
+            pfsArm = self.pfsArmDict[spec]
+            pfsArm = pfsArm[np.isin(pfsArm.fiberId, pfsConfig.fiberId)]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                value = pfsArm.flux / pfsArm.norm
+            value = np.where((wmin <= pfsArm.wavelength) & (pfsArm.wavelength <= wmax), value, np.nan)
+            value = np.where(np.isinf(value), np.nan, value)
+            fiberId.append(pfsArm.fiberId)
+            wavelength.append(pfsArm.wavelength)
+            values.append(value)
 
-        self._cache_cleaned_fiberNorms = fiberNorms
-        return fiberNorms
+        fiberIdArray = np.concatenate(fiberId)
+        indices = np.argsort(fiberIdArray)
+        fluxOverNorm = FluxOverNorm(
+            fiberId=fiberIdArray[indices],
+            wavelength=np.concatenate(wavelength)[indices],
+            values=np.concatenate(values)[indices],
+        )
+
+        self._cache_flux_over_norm = fluxOverNorm
+        return fluxOverNorm
 
     @staticmethod
     def _validate_input(input: FiberNormsQaInput) -> None:
@@ -1627,7 +1913,8 @@ class FiberNormsQa:
         RuntimeError
             If ``input`` is inconsistent.
         """
-        if len(input["pfsArm"]) != len(input["refArm"]):
+        refArm = input.get("refArm", [])
+        if "refArm" in input and len(input["pfsArm"]) != len(refArm):
             raise RuntimeError("number of input pfsArms is different from that of refArms.")
         if not input["pfsArm"]:
             raise RuntimeError("number of input pfsArms is zero.")
@@ -1638,37 +1925,34 @@ class FiberNormsQa:
 
         if (
             any(instrument != ref.dataId["instrument"] for ref in input["pfsArm"])
-            or any(instrument != ref.dataId["instrument"] for ref in input["refArm"])
+            or any(instrument != ref.dataId["instrument"] for ref in refArm)
             or instrument != input["pfsConfig"].dataId["instrument"]
-            or instrument != input["fiberNorms"].dataId["instrument"]
         ):
             raise RuntimeError("instruments of input datasets are not unique.")
 
         if (
             any(visit != ref.dataId["visit"] for ref in input["pfsArm"])
             or visit != input["pfsConfig"].dataId["visit"]
-            or visit != input["fiberNorms"].dataId["visit"]
         ):
             raise RuntimeError("visits of input datasets are not unique.")
 
-        if (
-            any(arm != ref.dataId["arm"] for ref in input["pfsArm"])
-            or any(arm != ref.dataId["arm"] for ref in input["refArm"])
-            or arm != input["fiberNorms"].dataId["arm"]
+        if any(arm != ref.dataId["arm"] for ref in input["pfsArm"]) or any(
+            arm != ref.dataId["arm"] for ref in refArm
         ):
             raise RuntimeError("arms of input datasets are not unique.")
-
-        ref_visit = input["refArm"][0].dataId["visit"]
-        if any(ref_visit != ref.dataId["visit"] for ref in input["refArm"]):
-            raise RuntimeError("reference visits of input datasets are not unique.")
 
         specs = {ref.dataId["spectrograph"] for ref in input["pfsArm"]}
         if len(specs) != len(input["pfsArm"]):
             raise RuntimeError("there are duplicate pfsArms in the input.")
 
-        ref_specs = {ref.dataId["spectrograph"] for ref in input["refArm"]}
-        if specs != ref_specs:
-            raise RuntimeError("set of spectrographs of pfsArms is different from that of refArms.")
+        if "refArm" in input:
+            ref_visit = refArm[0].dataId["visit"]
+            if any(ref_visit != ref.dataId["visit"] for ref in refArm):
+                raise RuntimeError("reference visits of input datasets are not unique.")
+
+            ref_specs = {ref.dataId["spectrograph"] for ref in refArm}
+            if specs != ref_specs:
+                raise RuntimeError("set of spectrographs of pfsArms is different from that of refArms.")
 
     def make_plot(self, df: pd.DataFrame) -> plt.Figure:
         """Make a figure with matplotlib.
@@ -1734,8 +2018,8 @@ class FiberNormsQa:
         ax6 = fig.add_subplot(gs_master[1, 1], aspect="equal")  # --For PFI image with pfsArm
         ax7 = fig.add_subplot(gs_master[2, 0], aspect="equal")  # --For PFI image with pfsArm
         ax8 = fig.add_subplot(gs_master[2, 1], aspect="equal")  # --For PFI image with pfsArm
-        ax9 = fig.add_subplot(gs_master[3, 0], aspect="equal")  # --For PFI image with fiberNorms
-        ax10 = fig.add_subplot(gs_master[3, 1])  # --For PFI image with fiberNorms
+        ax9 = fig.add_subplot(gs_master[3, 0], aspect="equal")  # --For PFI image with flux/norm
+        ax10 = fig.add_subplot(gs_master[3, 1])  # --For 2D spectrum of flux/norm
         # For 2D spectral image
         ax13 = fig.add_subplot(gs_master[1:3, 2:6])
         # The cell is much wider than it is tall. Keep the plot itself square:
@@ -1755,7 +2039,9 @@ class FiberNormsQa:
         fig.text(
             0.15,
             0.78,
-            "[1] Quartz ratio measured from pfsArm.flux / pfsArm.norm",
+            "[1] Quartz ratio measured from pfsArm.flux / pfsArm.norm"
+            if self.ref_visit is not None
+            else "[1] Quartz pfsArm.flux / pfsArm.norm, normalized",
             fontsize=self.config.fontsize,
         )
         self._make_plot_quartz_ratio_by_position_n_sigma(ax5, df, n=2)
@@ -1763,10 +2049,10 @@ class FiberNormsQa:
         self._make_plot_quartz_ratio_by_position_at_pixel(ax7, pixel_index=1500)
         self._make_plot_quartz_ratio_by_position_at_pixel(ax8, pixel_index=3500)
 
-        # [3] PFI IMAGES (fiberNorms)
-        fig.text(0.15, 0.59, "[3] fiberNorms.values of target quartz", fontsize=self.config.fontsize)
-        self._make_plot_fiberNorms_by_position(ax9)
-        self._make_plot_fiberNorms_by_wavelength(ax10)
+        # [3] PFI IMAGES (flux/norm of the target, not normalized)
+        fig.text(0.15, 0.59, "[3] pfsArm.flux/pfsArm.norm of target quartz", fontsize=self.config.fontsize)
+        self._make_plot_flux_over_norm_by_position(ax9)
+        self._make_plot_flux_over_norm_by_wavelength(ax10)
 
         is_dirty = (self.visit != self.ref_visit) and (len(df_odd) > 0)
 
@@ -1785,7 +2071,7 @@ class FiberNormsQa:
                 axs = fig.add_subplot(gs_spec[i // ncols_odd, i % ncols_odd])
                 self._make_plot_1d_spectra(axs, df_odd.iloc[i])
 
-            # [6] 1D spectra measured from fiberNorms, for the fibers of [5],
+            # [6] 1D spectra of flux/norm, for the fibers of [5],
             # panel for panel.
             gs_spec2 = gridspec.GridSpecFromSubplotSpec(
                 nrows=nrows_odd, ncols=ncols_odd, subplot_spec=gs_master[6:8, :], wspace=0.3, hspace=0.5
@@ -1793,12 +2079,12 @@ class FiberNormsQa:
             fig.text(
                 0.35,
                 0.29,
-                "[6] fiberNorms.values of the same fibers as [5], in the same order",
+                "[6] pfsArm.flux/pfsArm.norm of the same fibers as [5], in the same order",
                 fontsize=self.config.fontsize,
             )
             for i in range(n_odd):
                 axs = fig.add_subplot(gs_spec2[i // ncols_odd, i % ncols_odd])
-                self._make_plot_example_fiberNorm(axs, df, df_odd.iloc[i]["fiberId"])
+                self._make_plot_example_flux_over_norm(axs, df, df_odd.iloc[i]["fiberId"])
 
         sigma_typ = np.nanmedian(df["sigma"])
 
@@ -1809,7 +2095,7 @@ class FiberNormsQa:
             flag = "No"
             strcolor = "black"
 
-        obsdate = utc2hst(self.fiberNorms.metadata["DATEOBS"])
+        obsdate = utc2hst(self._get_obstime())
 
         fig.text(0.1, 0.85, "fiberNormsQA ver. 1.0", fontsize=self.config.fontsize_x_small)
         fig.text(
@@ -1830,7 +2116,8 @@ class FiberNormsQa:
         fig.text(
             0.1,
             0.82,
-            f"visit_reference={self.ref_visit}, arm={self.arm}, obsdate={obsdate},"
+            f"visit_reference={self.ref_visit if self.ref_visit is not None else 'none'},"
+            + f" arm={self.arm}, obsdate={obsdate},"
             + f" insrot={ins}deg, azimuth={azi}deg, exptime={tex}sec",
             fontsize=self.config.fontsize_large,
         )
@@ -1842,70 +2129,118 @@ class FiberNormsQa:
             fontsize=self.config.fontsize_large,
         )
 
+        # A ratio of two spectra carries the noise of both.
+        num_spectra = 1 if self.ref_visit is None else 2
         sub_text = (
-            ", where sqrt(2/pfsArm.variance) is subtracted in quadrature."
+            f", where sqrt({num_spectra}/pfsArm.variance) is subtracted in quadrature."
             if self.config.subtract_error
             else "."
         )
-        footnote: str = (
-            "fiberNormsQA is to monitor fiber throughput variation. "
-            "We took quartz flux ratios for some of the figures "
-            "to investigate how much quartz flux\n varies with time, "
-            "i.e., quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target)"
-            "/(pfsArm.flux/pfsArm.norm)(visit_reference).\n"
-            " Referenced quartz is the first one in the data set basically (see visit number above).\n"
-            f"Sigma is measured from 0.741*(Q75-Q25){sub_text}\n"
-            "Descriptions for each sub-fig component are as follows.\n"
-            "[1] PFI image of quartz ratios. "
-            "2 sigma per fiber and median flux ratio per fiber are represented "
-            "in the upper left and in the upper right figure, \n respectively. "
-            "We also represent median flux ratios at two different wavelength point via PFI images.\n"
-            "[2] 2D spectrum of quartz ratio. If measure sigma of a fiber is larger than "
-            f"{self.sigma_flag_entire}, red closs marks fiber Id in the left side.\n"
-            "[3] fiberNorms.values of target quartz. "
-            "Plotting bounds are 2.5$\\sigma$\n"
-            "[4] Measured sigma for each fiber. "
-            f"Each fiber is coloured by its spectrograph: {self._get_sm_colour_caption()}. "
-            "Every MTP group is \n shown, so a group none of whose fibers is used "
-            "appears as an empty column. "
-            "The median values in all MTP groups represent in blue dashed line \n"
-            "and 4 sigma represent in red dashed line. "
-            "This figure is to check flux variation with MTP unit. "
-            "MTP groups above the red dashed line, \n "
-            "indicating that the MTP group has a large flux variation. \n"
-        )
-
-        if is_dirty:
-            footnote += (
-                f"[5] Spectra of FIBER with large sigma with a maximum of {ncols_odd * nrows_odd}. "
-                "Blue plots represent normalized spectra obtained by quartz ratio \n "
-                "(i.e. pfsArm.flux(target)/pfsArm.norm(target)/"
-                "pfsArm.flux(reference)/pfsArm.norm(reference)) "
-                "and light green plots represent median filtered \n spectra.\n"
-                "FiberId are shown in upper left. "
-                "Mesured sigma per fiber are shown in upper right. "
-                "Red dashed lines represent 2sigma lines of median filtered spectra.\n"
-                "[6] fiberNorms.values of target quartz, for the same fibers as [5] and in the same \n"
-                " order, so each panel sits below its counterpart"
-            )
-
-        if is_dirty:
-            plt.annotate(
-                footnote,
-                (-5.5, -2.5),
-                fontsize=self.config.fontsize_large,
-                xycoords="axes fraction",
+        if self.ref_visit is not None:
+            intro = (
+                "fiberNormsQA is to monitor fiber throughput variation. "
+                "We took quartz flux ratios for some of the figures "
+                "to investigate how much quartz flux varies with time, "
+                "i.e., quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target)"
+                "/(pfsArm.flux/pfsArm.norm)(visit_reference). "
+                "The reference quartz is given in the command line (see visit number above)."
             )
         else:
-            plt.annotate(
-                footnote,
-                (-95, -1.5),
-                fontsize=self.config.fontsize_large,
-                xycoords="axes fraction",
+            intro = (
+                "fiberNormsQA is to monitor fiber throughput variation. "
+                "No reference quartz is given, so the target quartz is looked at by itself: "
+                "quartz ratio = (pfsArm.flux/pfsArm.norm)(visit_target), normalized as configured. "
+                "It shows what pfsArm.norm, which fiberNorms_calib is folded into, leaves in the quartz."
             )
+        paragraphs: list[str] = [
+            intro,
+            f"Sigma is measured from 0.741*(Q75-Q25){sub_text}",
+            "Descriptions for each sub-fig component are as follows.",
+            "[1] PFI image of quartz ratios. "
+            "2 sigma per fiber and median flux ratio per fiber are represented "
+            "in the upper left and in the upper right figure, respectively. "
+            "We also represent median flux ratios at two different wavelength points via PFI images.",
+            "[2] 2D spectrum of quartz ratio. If the measured sigma of a fiber is larger than "
+            f"{self.sigma_flag_entire}, a red cross marks its fiberId on the left side.",
+            "[3] pfsArm.flux/pfsArm.norm of target quartz, not normalized. Plotting bounds are 2.5$\\sigma$.",
+            "[4] Measured sigma for each fiber. "
+            f"Each fiber is coloured by its spectrograph: {self._get_sm_colour_caption()}. "
+            "Every MTP group is shown, so a group none of whose fibers is used "
+            "appears as an empty column. "
+            "The median values in all MTP groups are represented by the blue dashed line "
+            "and 4 sigma by the red dashed line. "
+            "This figure is to check flux variation with MTP unit: "
+            "an MTP group above the red dashed line has a large flux variation.",
+        ]
+
+        if is_dirty:
+            quartz_ratio = (
+                "pfsArm.flux(target)/pfsArm.norm(target)/pfsArm.flux(reference)/pfsArm.norm(reference)"
+                if self.ref_visit is not None
+                else "pfsArm.flux(target)/pfsArm.norm(target)"
+            )
+            paragraphs += [
+                f"[5] Spectra of fibers with large sigma, with a maximum of {ncols_odd * nrows_odd}. "
+                "Blue plots represent normalized spectra obtained by quartz ratio "
+                f"(i.e. {quartz_ratio}) "
+                "and light green plots represent median filtered spectra. "
+                "FiberIds are shown in the upper left. "
+                "Measured sigma per fiber is shown in the lower left. "
+                "Red dashed lines represent 2sigma lines of median filtered spectra.",
+                "[6] pfsArm.flux/pfsArm.norm of target quartz, not normalized, for the same fibers as [5] "
+                "and in the same order, so each panel sits below its counterpart.",
+            ]
 
         fig.tight_layout()
+        self._add_footnote(fig, paragraphs)
         return fig
+
+    def _add_footnote(self, fig: plt.Figure, paragraphs: list[str]) -> None:
+        """Add a footnote below everything drawn, as wide as it.
+
+        The footnote starts at the left edge of what is drawn so far, and each
+        paragraph is wrapped so that no line is wider than that. Call this
+        after the layout is final.
+
+        Parameters
+        ----------
+        fig : `plt.Figure`
+            Figure.
+        paragraphs : `list` [`str`]
+            Paragraphs of the footnote. Each starts on a new line.
+        """
+        renderer = fig.canvas.get_renderer()
+        drawn = fig.get_tightbbox(renderer)  # in inches
+        fig_width, fig_height = fig.get_size_inches()
+        max_width = drawn.width * fig.dpi  # in pixels, as the renderer measures
+
+        prop = FontProperties(size=self.config.fontsize_large)
+
+        def width_of(line: str) -> float:
+            width, _height, _descent = renderer.get_text_width_height_descent(line, prop, ismath="$" in line)
+            return width
+
+        lines: list[str] = []
+        for paragraph in paragraphs:
+            line = ""
+            for word in paragraph.split():
+                candidate = f"{line} {word}" if line else word
+                if line and width_of(candidate) > max_width:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = candidate
+            lines.append(line)
+
+        fig.text(
+            drawn.x0 / fig_width,
+            # A little below the lowest of what is drawn.
+            (drawn.y0 - 0.3) / fig_height,
+            "\n".join(lines),
+            fontsize=self.config.fontsize_large,
+            ha="left",
+            va="top",
+        )
 
     def _get_sm_colour_caption(self) -> str:
         """Describe the colour given to each spectrograph, for the caption.
@@ -2027,7 +2362,7 @@ class FiberNormsQa:
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
             pfsArm = pfsArmRatio.pfsArm
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             fibs = np.array(
                 [
                     np.full_like(pfsArm.wavelength[np.where(pfsArm.fiberId == f)[0][0]], f)
@@ -2065,7 +2400,7 @@ class FiberNormsQa:
         if fig is not None:
             fig.colorbar(sc, cax=cax)
 
-    def _attach_colorbar(self, ax: matplotlib.axes.Axes, mappable: Any) -> None:
+    def _attach_colorbar(self, ax: matplotlib.axes.Axes, mappable: Any) -> Any:
         """Attach a colorbar to the right of ``ax``.
 
         The colorbar is anchored to the drawn box of ``ax``, so that it keeps
@@ -2077,14 +2412,20 @@ class FiberNormsQa:
             Axes.
         mappable : `Any`
             Mappable (typically the return value of ``ax.scatter``).
+
+        Returns
+        -------
+        colorbar : `matplotlib.colorbar.Colorbar` | `None`
+            The colorbar, or `None` if ``ax`` belongs to no figure.
         """
         fig = ax.figure
         if fig is None:
-            return
+            return None
 
         cax = make_axes_locatable(ax).append_axes("right", size="4%", pad=0.1)
         colorbar = fig.colorbar(mappable, cax=cax)
         colorbar.ax.tick_params(labelsize=self.config.fontsize_xx_small)
+        return colorbar
 
     def _set_pfi_axes_decorations(self, ax: matplotlib.axes.Axes, title: str) -> None:
         """Set the title, the axis labels and the axis ranges of a PFI image.
@@ -2152,7 +2493,7 @@ class FiberNormsQa:
         """
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             pfsconfig = pfsArmRatio.pfsConfig
 
             # Plot median
@@ -2186,7 +2527,7 @@ class FiberNormsQa:
         """
         for spec in self.spectrographs:
             pfsArmRatio = self._get_pfsArmRatio(spec)
-            ratio = pfsArmRatio.flattened_ratio
+            ratio = pfsArmRatio.flux_over_norm_ratio
             pfsconfig = pfsArmRatio.pfsConfig
             pfsArm = pfsArmRatio.pfsArm
 
@@ -2206,48 +2547,75 @@ class FiberNormsQa:
 
         self._attach_colorbar(ax, sc)
 
-    def _make_plot_fiberNorms_by_position(self, ax: matplotlib.axes.Axes) -> None:
-        """Plot fiberNorms of the target quartz (median per fiber).
+    def _make_plot_flux_over_norm_by_position(self, ax: matplotlib.axes.Axes) -> None:
+        """Plot pfsArm.flux/pfsArm.norm of the target quartz (median per fiber).
+
+        The colour range is the median plus and minus 2.5 robust RMS, as
+        ``PfsFiberNorms.plot`` drew it for ``fiberNorms``.
 
         Parameters
         ----------
         ax : `matplotlib.axes.Axes`
             Axes.
         """
-        pfsConfig = self.pfsConfig.select(fiberStatus=FiberStatus.GOOD)
-        fiberNorms = self._get_cleaned_fiberNorms()
-        fiberNorms.plot(pfsConfig, axes=ax, lower=2.5, upper=2.5)
+        fluxOverNorm = self._get_flux_over_norm()
+        pfsConfig = self.pfsConfig.select(fiberId=fluxOverNorm.fiberId)
+        indices = np.argsort(pfsConfig.fiberId)
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", r"All-NaN (slice|axis) encountered")
+            values = np.nanmedian(fluxOverNorm.values, axis=1)
+        good = np.isfinite(values)
+        median = np.median(values[good])
+        rms = robustRms(values[good])
+        n_sigma = 2.5
+        sc = ax.scatter(
+            pfsConfig.pfiCenter[indices, 0],
+            pfsConfig.pfiCenter[indices, 1],
+            c=values,
+            cmap="coolwarm",
+            vmin=max(median - n_sigma * rms, np.nanmin(values)),
+            vmax=min(median + n_sigma * rms, np.nanmax(values)),
+            s=10,
+            rasterized=True,
+        )
+        ax.set_aspect("equal")
+        colorbar = self._attach_colorbar(ax, sc)
+        if colorbar is not None:
+            # The range is narrow around ~1: an offset ("+1.01") would sit on the title.
+            colorbar.formatter.set_useOffset(False)
+            colorbar.update_ticks()
 
         ax.set_title("median per fiber", fontsize=self.config.fontsize)
         ax.set_xlabel("X(PFI) [mm]", fontsize=self.config.fontsize)
         ax.set_ylabel("Y(PFI) [mm]", fontsize=self.config.fontsize)
 
-    def _make_plot_fiberNorms_by_wavelength(self, ax: matplotlib.axes.Axes) -> None:
-        """Plot fiberNorms of the target quartz (2D spectrum).
+    def _make_plot_flux_over_norm_by_wavelength(self, ax: matplotlib.axes.Axes) -> None:
+        """Plot pfsArm.flux/pfsArm.norm of the target quartz (2D spectrum).
 
         Parameters
         ----------
         ax : `matplotlib.axes.Axes`
             Axes.
         """
-        # [3] 2D image of fiberNorms.values
-        fiberNorms = self._get_cleaned_fiberNorms()
+        # [3] 2D image of flux/norm
+        fluxOverNorm = self._get_flux_over_norm()
 
-        values = np.nanmedian(fiberNorms.values, axis=1)
+        values = np.nanmedian(fluxOverNorm.values, axis=1)
         good = np.isfinite(values)
         median = np.median(values[good])
         lower = median - 2.5 * np.std(values)
         upper = median + 2.5 * np.std(values)
         fib_norm = np.array(
             [
-                np.full_like(fiberNorms.wavelength[np.where(fiberNorms.fiberId == f)[0][0]], f)
-                for f in fiberNorms.fiberId
+                np.full_like(fluxOverNorm.wavelength[np.where(fluxOverNorm.fiberId == f)[0][0]], f)
+                for f in fluxOverNorm.fiberId
             ]
         )
         sc = ax.scatter(
-            fiberNorms.wavelength,
+            fluxOverNorm.wavelength,
             fib_norm,
-            c=fiberNorms.values,
+            c=fluxOverNorm.values,
             vmin=lower,
             vmax=upper,
             s=10,
@@ -2289,8 +2657,8 @@ class FiberNormsQa:
         pfsArmRatio = self._get_pfsArmRatio(spec)
         pfsArm = pfsArmRatio.pfsArm
 
-        ratio = pfsArmRatio.flattened_ratio
-        ratio_mf = pfsArmRatio.filtered_flattened_ratio
+        ratio = pfsArmRatio.flux_over_norm_ratio
+        ratio_mf = pfsArmRatio.filtered_flux_over_norm_ratio
 
         fib = df_row["fiberId"]
         inx = np.where(pfsArm.fiberId == fib)[0]
@@ -2336,8 +2704,10 @@ class FiberNormsQa:
 
         ax.set_title(f"{df_row['mtp_A']}", fontsize=self.config.fontsize)
 
-    def _make_plot_example_fiberNorm(self, ax: matplotlib.axes.Axes, df: pd.DataFrame, fiber_id: int) -> None:
-        """Plot a spectrum in fiberNorms.
+    def _make_plot_example_flux_over_norm(
+        self, ax: matplotlib.axes.Axes, df: pd.DataFrame, fiber_id: int
+    ) -> None:
+        """Plot pfsArm.flux/pfsArm.norm of the target quartz for a fiber.
 
         Parameters
         ----------
@@ -2353,21 +2723,23 @@ class FiberNormsQa:
         fiber_id : `int`
             Fiber ID.
         """
-        fiberNorms = self._get_cleaned_fiberNorms()
+        fluxOverNorm = self._get_flux_over_norm()
 
-        inx_nrm = np.where(fiberNorms.fiberId == fiber_id)[0]
+        inx_nrm = np.where(fluxOverNorm.fiberId == fiber_id)[0]
         ax.scatter(
-            fiberNorms.wavelength[inx_nrm],
-            fiberNorms.values[inx_nrm],
+            fluxOverNorm.wavelength[inx_nrm],
+            fluxOverNorm.values[inx_nrm],
             color="navy",
             s=10,
             label=f"{fiber_id}",
             rasterized=True,
         )
 
-        xdata_m = fiberNorms.wavelength[inx_nrm]
-        xdata_m = xdata_m[~np.isnan(fiberNorms.values[inx_nrm])]
-        ydata_m = medfilt(fiberNorms.values[inx_nrm][~np.isnan(fiberNorms.values[inx_nrm])], kernel_size=15)
+        xdata_m = fluxOverNorm.wavelength[inx_nrm]
+        xdata_m = xdata_m[~np.isnan(fluxOverNorm.values[inx_nrm])]
+        ydata_m = medfilt(
+            fluxOverNorm.values[inx_nrm][~np.isnan(fluxOverNorm.values[inx_nrm])], kernel_size=15
+        )
 
         std = np.nanstd(ydata_m)
         ax.scatter(xdata_m, ydata_m, color="limegreen", s=10, label=f"{fiber_id}(mf)", rasterized=True)
@@ -2375,7 +2747,7 @@ class FiberNormsQa:
         ax.text(
             0.02,
             0.03,
-            f"median ={np.nanmedian(fiberNorms.values[inx_nrm]):.4f}\n"
+            f"median ={np.nanmedian(fluxOverNorm.values[inx_nrm]):.4f}\n"
             rf"$\sigma$ ={std:.4f}",
             transform=ax.transAxes,
             fontsize=self.config.fontsize_small,
@@ -2404,10 +2776,14 @@ class FiberNormsQa:
 class PfsArmRatio:
     """Ratio of a pfsArm to another pfsArm.
 
+    Without a reference, the "ratio" is the pfsArm alone: ``ratio`` is
+    ``pfsArm.flux`` and ``flux_over_norm_ratio`` is ``pfsArm.flux/pfsArm.norm``,
+    normalized all the same.
+
     Parameters
     ----------
-    refArm : `PfsArm`
-        Reference, or denominator.
+    refArm : `PfsArm` | `None`
+        Reference, or denominator. `None` if there is no reference.
     pfsArm : `PfsArm`
         Numerator.
     pfsConfig : `PfsConfig`
@@ -2416,7 +2792,7 @@ class PfsArmRatio:
         Wavelength range to use.
     normalize : `bool`
         Whether to normalize each ratio at all. If False, ``ratio``,
-        ``flattened_ratio`` and ``filtered_flattened_ratio`` are the naive
+        ``flux_over_norm_ratio`` and ``filtered_flux_over_norm_ratio`` are the naive
         ratios, which need not sit near 1. Overrides the two arguments below.
     normalize_over_fiber : `bool`
         When normalizing, divide by the median over the fibers, taken at each
@@ -2427,8 +2803,8 @@ class PfsArmRatio:
 
     Attributes
     ----------
-    refArm : `PfsArm`
-        Reference pfsArm (denominator).
+    refArm : `PfsArm` | `None`
+        Reference pfsArm (denominator), or `None` if there is none.
         Only those fibers present in ``pfsConfig`` are retained.
     pfsArm : `PfsArm`
         pfsArm (numerator).
@@ -2441,7 +2817,7 @@ class PfsArmRatio:
 
     def __init__(
         self,
-        refArm: PfsArm,
+        refArm: PfsArm | None,
         pfsArm: PfsArm,
         pfsConfig: PfsConfig,
         wavelength_range: tuple[float, float],
@@ -2453,7 +2829,8 @@ class PfsArmRatio:
         pfsConfig = pfsConfig.select(fiberStatus=FiberStatus.GOOD)
         pfsConfig = pfsConfig.select(spectrograph=pfsArm.identity.spectrograph)
 
-        refArm = refArm[np.isin(refArm.fiberId, pfsConfig.fiberId)]
+        if refArm is not None:
+            refArm = refArm[np.isin(refArm.fiberId, pfsConfig.fiberId)]
         pfsArm = pfsArm[np.isin(pfsArm.fiberId, pfsConfig.fiberId)]
 
         wmin, wmax = wavelength_range
@@ -2480,7 +2857,8 @@ class PfsArmRatio:
         for every fiber and lam; where
 
             naive[fiber][lam]
-                = pfsArm.flux[fiber][lam] / refArm.flux[fiber][lam].
+                = pfsArm.flux[fiber][lam] / refArm.flux[fiber][lam]
+                  (pfsArm.flux[fiber][lam] alone if there is no reference).
 
         If the ``normalize`` argument of the constructor was False, the naive
         ratio is returned as it is.
@@ -2494,7 +2872,7 @@ class PfsArmRatio:
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Ratio of a pfsArm to another pfsArm, each divided by norm.
 
         The return value is not a naive ratio but is:
@@ -2506,22 +2884,23 @@ class PfsArmRatio:
 
             naive[fiber][lam]
                 = (pfsArm.flux[fiber][lam] / norm)
-                    / (refArm.flux[fiber][lam] / norm).
+                    / (refArm.flux[fiber][lam] / norm)
+                  (pfsArm.flux[fiber][lam] / norm alone if there is no reference).
 
         If the ``normalize`` argument of the constructor was False, the naive
         ratio is returned as it is.
 
         Returns
         -------
-        flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Normalized ratio of (flux / norm).
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        return self._normalize_if_enabled(self._naive_flattened_ratio)
+        return self._normalize_if_enabled(self._naive_flux_over_norm_ratio)
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def filtered_flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def filtered_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Ratio of a pfsArm to another pfsArm, each divided by norm.
 
         A median filter is applied.
@@ -2544,11 +2923,11 @@ class PfsArmRatio:
 
         Returns
         -------
-        filtered_flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        filtered_flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Normalized ratio of (flux / norm), filtered.
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        ratio = medfilt(self._naive_flattened_ratio, kernel_size=(1, 15))
+        ratio = medfilt(self._naive_flux_over_norm_ratio, kernel_size=(1, 15))
         return self._normalize_if_enabled(ratio)
 
     @functools.cached_property
@@ -2562,7 +2941,7 @@ class PfsArmRatio:
             Flux ratio.
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        ratio = self.pfsArm.flux / self.refArm.flux
+        ratio = self.pfsArm.flux if self.refArm is None else self.pfsArm.flux / self.refArm.flux
         # discard around the edge of wavelength (noisy)
         ratio = np.where(
             (self._wmin <= self.pfsArm.wavelength) & (self.pfsArm.wavelength <= self._wmax), ratio, np.nan
@@ -2572,16 +2951,18 @@ class PfsArmRatio:
 
     @functools.cached_property
     @ignore_numpy_warnings
-    def _naive_flattened_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
+    def _naive_flux_over_norm_ratio(self) -> np.ndarray[tuple[int, int], np.dtype[np.floating]]:
         """Naive ratio of a pfsArm to another pfsArm, each divided by norm.
 
         Returns
         -------
-        flattened_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
+        flux_over_norm_ratio : `np.ndarray` [`tuple` [`int`, `int`], `np.dtype` [`np.floating`]]
             Ratio of (flux / norm).
             Shape (``num_fibers``, ``num_wavelengths``).
         """
-        ratio = (self.pfsArm.flux / self.pfsArm.norm) / (self.refArm.flux / self.refArm.norm)
+        ratio = self.pfsArm.flux / self.pfsArm.norm
+        if self.refArm is not None:
+            ratio = ratio / (self.refArm.flux / self.refArm.norm)
         # discard around the edge of wavelength (noisy)
         ratio = np.where(
             (self._wmin <= self.pfsArm.wavelength) & (self.pfsArm.wavelength <= self._wmax), ratio, np.nan
