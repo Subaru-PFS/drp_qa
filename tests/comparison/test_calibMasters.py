@@ -1,4 +1,4 @@
-"""`drpQa.py calib masters`: the commands, the tables and the report, on synthetic masters and a stub Butler.
+"""`drpQa.py calib biasDark`: the commands, the tables and the report, on synthetic masters and a stub Butler.
 
 The masters are built here from frames of white noise, as cp_pipe builds them (a bias is the mean of its
 frames; a dark is the mean of its frames less the bias, per second), and subtracted from dark frames that
@@ -602,7 +602,7 @@ def testAFrameTheMastersInForceWereBuiltFromIsReducedWithTheCandidatesOnly(world
     assert (calibMasters.isrCollection(PREFIX, "inForce"), IN_FORCE_INPUT, "b", 1) in world.frames
 
     # The command does not reduce it with the masters in force either.
-    more = ["--detectors", "b1", "r3", "--only", "heldout", "--dry-run", "--heldout", *map(str, visits)]
+    more = ["--detectors", "b1", "r3", "--stages", "heldout", "--dry-run", "--heldout", *map(str, visits)]
     assert calibMastersCli.main(argv(tmp_path, *more)) == 0
     out = capsys.readouterr().out
     assert "1 of the 3 held-out frames went into the masters in force for them (205)" in out
@@ -935,7 +935,7 @@ def testADryRunPrintsTheCommandsAndRunsNothing(stack, tmp_path, capsys):
     assert "reference: no --reference visits, skipped" in out
     assert not list(tmp_path.iterdir())  # a dry run writes nothing
 
-    assert calibMastersCli.main(argv(tmp_path, *more, "--rebuild", "--only", "halves")) == 0
+    assert calibMastersCli.main(argv(tmp_path, *more, "--rebuild", "--stages", "halves")) == 0
     out = capsys.readouterr().out
     assert (
         f"building half-masters for 4 detectors: {2 * N_BIAS + 2 * 2 * N_DARK} frame reductions at -j 12"
@@ -967,7 +967,7 @@ def testAHeldOutFrameMustBeInNoMaster(stack, tmp_path):
         json.dumps({"candidates": {"dark": {"label": "x", "collection": "y"}}})
     )
     with pytest.raises(SystemExit, match="holds the tables of other candidates"):
-        calibMastersCli.main(argv(tmp_path, "--detectors", "b1", "--only", "halves", "--dry-run"))
+        calibMastersCli.main(argv(tmp_path, "--detectors", "b1", "--stages", "halves", "--dry-run"))
     (tmp_path / "run.json").unlink()
     with pytest.raises(SystemExit, match="at least two frames"):
         calibMastersCli.main(argv(tmp_path, "--heldout", "9001", "--dry-run"))

@@ -1,25 +1,25 @@
 """``drpQa.py``: one command, with a subcommand for each QA job.
 
 Each subcommand is a function in the module that does the job, imported only
-when it is asked for, so those that read only qadb (``values``, ``judge``,
-``summary``) run without the LSST stack.
+when it is asked for, so those that read only qadb (``normalValues``, ``judge``,
+``verdicts``) run without the LSST stack.
 
-==================== =========================================================================================
-``redo``             Redo a run with an updated pipeline: reduce, measure, load, make its normal values,
-                     judge every frame, and point at the dashboard for the run report.
-``load``             Copy a collection's QA numbers from the Butler to qadb and judge them (qaActor, after
-                     each visit). A twilight sequence is measured and judged once it is complete.
-``values``           Make, compare and accept a run's normal values, then judge the frames they cover.
-``judge``            Judge stored numbers again, for a visit range of a collection.
-``markReduceFailed`` Record a visit's reduceExposure failure as a REDUCE FAILED verdict (qaActor).
-``summary``          Give the verdict of each visit of a collection, with an exit status.
-``calib inputs``     Choose a calibration set's exposures.
-``calib validate``   Validate candidate calibrations.
-``calib profiles``   Measure candidate fiberProfiles calibrations before one is certified.
-``calib masters``    Check a candidate master bias or dark before it is certified.
-``fiberNorms``       The fiber-norm QA.
-``agReport``         The end-of-run guider report.
-==================== =========================================================================================
+======================= ======================================================================================
+``redo``                Redo a run with an updated pipeline: reduce, measure, load, make its normal values,
+                        judge every frame, and point at the dashboard for the run report.
+``load``                Copy a collection's QA numbers from the Butler to qadb and judge them (qaActor, after
+                        each visit). A twilight sequence is measured and judged once it is complete.
+``normalValues``        Make, compare and accept a run's normal values, then judge the frames they cover.
+``judge``               Judge stored numbers again, for a visit range of a collection.
+``markFailed``          Record a visit's reduceExposure failure as a REDUCE FAILED verdict (qaActor).
+``verdicts``            Give the verdict of each visit of a collection, with an exit status.
+``calib inputs``        Choose a calibration set's exposures.
+``calib detectorMaps``  Validate candidate detectorMap calibrations.
+``calib fiberProfiles`` Measure candidate fiberProfiles calibrations before one is certified.
+``calib biasDark``      Check a candidate master bias or dark before it is certified.
+``fiberNorms``          The fiber-norm QA.
+``ag``                  The end-of-run guider report.
+======================= ======================================================================================
 
 The QA tasks themselves run under ``pipetask``, from ``pipelines/drpQA.yaml``.
 
@@ -46,36 +46,40 @@ COMMANDS: dict[tuple[str, ...], tuple[str, str, str]] = {
         "loadMain",
         "copy a collection's numbers from the Butler to qadb and judge them",
     ),
-    ("values",): ("pfs.drp.qa.qadb.cli", "valuesMain", "make, compare and accept a run's normal values"),
+    ("normalValues",): (
+        "pfs.drp.qa.qadb.cli",
+        "valuesMain",
+        "make, compare and accept a run's normal values",
+    ),
     ("judge",): ("pfs.drp.qa.qadb.cli", "judgeMain", "judge stored numbers again for a visit range"),
-    ("markReduceFailed",): (
+    ("markFailed",): (
         "pfs.drp.qa.qadb.cli",
         "markReduceFailedMain",
         "mark a visit's reduceExposure failure in qadb as a REDUCE FAILED verdict",
     ),
-    ("summary",): ("pfs.drp.qa.qadb.visitSummary", "main", "the verdict of each visit, with an exit status"),
+    ("verdicts",): ("pfs.drp.qa.qadb.visitSummary", "main", "the verdict of each visit, with an exit status"),
     ("calib", "inputs"): (
         "pfs.drp.qa.comparison.calibInputsCli",
         "main",
         "choose a calibration set's exposures",
     ),
-    ("calib", "validate"): (
+    ("calib", "detectorMaps"): (
         "pfs.drp.qa.comparison.calibValidateCli",
         "main",
-        "validate candidate calibrations",
+        "validate candidate detectorMap calibrations",
     ),
-    ("calib", "profiles"): (
+    ("calib", "fiberProfiles"): (
         "pfs.drp.qa.comparison.calibProfilesCli",
         "main",
         "measure candidate fiberProfiles calibrations before one is certified",
     ),
-    ("calib", "masters"): (
+    ("calib", "biasDark"): (
         "pfs.drp.qa.comparison.calibMastersCli",
         "main",
         "check a candidate master bias or dark before it is certified",
     ),
     ("fiberNorms",): ("pfs.drp.qa.fiberNormsQa", "main", "the fiber-norm QA"),
-    ("agReport",): ("pfs.drp.qa.guiders.runReport", "main", "the end-of-run guider report"),
+    ("ag",): ("pfs.drp.qa.guiders.runReport", "main", "the end-of-run guider report: fetch, then report"),
 }
 
 #: Exit status for a command line that names no subcommand, as argparse's.

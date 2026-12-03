@@ -181,7 +181,7 @@ REPLACE_CLOSER = 0.1
 #: Fibers either side that make up the neighbourhood of ``wingExcess`` and ``fwhmExcess``.
 NEIGHBOUR_HALF_WINDOW = 5
 
-#: The ``wingExcess`` above which the calibration report (``drpQa.py calib profiles``) lists a profile: the WARN
+#: The ``wingExcess`` above which the calibration report (``drpQa.py calib fiberProfiles``) lists a profile: the WARN
 #: of the registry's limit on a calibration's measured profiles, held there as every limit is.
 WING_EXCESS_LIMIT = PROFILE_LIMITS["wingExcess"].warn
 

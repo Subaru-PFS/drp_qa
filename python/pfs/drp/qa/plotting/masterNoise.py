@@ -1,4 +1,4 @@
-"""Figures of ``drpQa.py calib masters``: the noise candidate master biases and darks add.
+"""Figures of ``drpQa.py calib biasDark``: the noise candidate master biases and darks add.
 
 - `plotAdded`: what the candidates and the masters in force add to an exposure, per detector.
 - `plotShared`: the variance pairs of held-out dark frames share, against the prediction.

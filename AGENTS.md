@@ -37,7 +37,7 @@ the pipeline/config glue to run them.
   currently registers **six** task labels, and only these run under `pipetask`:
   `extractionQa`, `extractionQaCombined`, `imageQualityQa`, `dmLineResiduals`,
   `twilightFluxQa`, `reductionStats`.
-- **Reduce then measure (two `pipetask` commands)** — `drpQa.py redo` and `drpQa.py calib validate`
+- **Reduce then measure (two `pipetask` commands)** — `drpQa.py redo` and `drpQa.py calib detectorMaps`
   reduce with drp_stella's `reduceExposure` (less `mergeArms`), applying `drpActor`'s per-sequence-type
   config, and then measure with `drpQA.yaml`'s tasks; the pipeline paths and labels are in
   `comparison.reduction` (`REDUCE_*`, `MEASURE_*`). There is no combined pipeline file.
@@ -68,7 +68,7 @@ the pipeline/config glue to run them.
     of each swath of each fiber (`fiberProfilesQaSwaths`: `FiberProfile.calculateStatistics`, laid out by
     `stellaStatistics`; the names are `STELLA_STATISTICS`). Numbers only. A calibration is built once a run and
     measured then: the task has its own pipeline, `pipelines/fiberProfilesQa.yaml`, which
-    `drpQa.py calib profiles` runs on a candidate calibration before it is certified, on a visit of any type,
+    `drpQa.py calib fiberProfiles` runs on a candidate calibration before it is certified, on a visit of any type,
     and then loads into qadb (`fiber_profiles_qa`, `fiber_profiles_qa_fiber`, `fiber_profiles_qa_swath`). Keep
     it out of `drpQA.yaml`: every quartz of a run would measure the same calibration again, and no image is
     judged on it
@@ -81,18 +81,18 @@ the pipeline/config glue to run them.
   an observing run with an updated pipeline end to end: read the opdb, reduce the raw frames (unless
   `--reductions` reuses a reduced collection), measure, load qadb, make and compare normal values against
   the previous pipeline, judge, and point at `pfs_qa_dashboard` for the run report. It reads the opdb in
-  memory and writes no parquet; `--only process,load,values,judge` resumes a subset. `queries` is the only
+  memory and writes no parquet; `--stages process,load,values,judge` resumes a subset. `queries` is the only
   code touching the opdb and `butlerQueries` the only code touching a Butler (both take it as an argument);
   `runs`, `classify`, `plan` and `reduction` are stack-free and tested in `tests/comparison/`. The observing
   runs are package data (`comparison/data/observingRuns.yaml`). Calibration vs science is decided by
   what an exposure is (sequence type, and the design's proposals for sky), never by when it was taken.
   `calibInputs` (which exposures of a calibration set to build from) and `calibValidate` (candidate
   calibrations compared on the same visits) are stack-free, with plots in `plotting/calibInputs.py`;
-  `drpQa.py calib inputs` and `drpQa.py calib validate` drive them, reading the listing from the opdb
+  `drpQa.py calib inputs` and `drpQa.py calib detectorMaps` drive them, reading the listing from the opdb
   (`--opdb-host`) and numbers from a Butler collection. The opdb reads list science visits: they stay local.
   Both take the run's calibration set from `calibInputs.calibrationSet`: per configuration (full slit, b+m),
   the recipe exposures of the first sequence group with every lamp of the recipe (`RECIPE`), on the home design.
-  `calib validate` and `calib profiles` measure one candidate (`--candidate COLLECTION`) and, without its
+  `calib detectorMaps` and `calib fiberProfiles` measure one candidate (`--candidate COLLECTION`) and, without its
   being named, the calibration in force, into collections of fixed names under `--prefix`
   (`comparison/candidates.py`): no name is typed on the command line.
 - **Guider analysis (`python/pfs/drp/qa/guiders/`)** — notebook tools for the AG
@@ -110,7 +110,7 @@ the pipeline/config glue to run them.
   The end-of-run report adds `queries.readAgRun` (aggregates over a period's AG
   exposures), `runAnalysis` (stack-free: per-exposure camera states, dropouts, settled jitter,
   clusters of rejected matches, position-model errors, flags), `runPlotting` (figures from an `AgRun`) and `runReport` (fetch to parquet, then the
-  Markdown report), driven by `drpQa.py agReport` with the same observing runs `redo` uses; tested in
+  Markdown report), driven by `drpQa.py ag` with the same observing runs `redo` uses; tested in
   `tests/guiders/test_runAnalysis.py` and `test_runReport.py` on a synthetic run (`makeAgRunTables`). Its plots are not in `docs/guider-plots.ipynb`: a run
   holds science visits, which can't be committed, so each run's `report.md` is their description.
 - **Plotting (`python/pfs/drp/qa/plotting/`)** — the QA plots: DataFrames in, figures
@@ -145,9 +145,9 @@ the pipeline/config glue to run them.
     synthetic profiles and on the Run30 and Run31 calibrations of r4 (`data/makeProfileFixtures.py`).
     The limits on a calibration are `registry.PROFILE_LIMITS` (a measured profile's wing excess, and the rise
     of a detector's median width and wing fraction from the calibration in force), applied by
-    `drpQa.py calib profiles` and the dashboard's report, never per image; `WING_EXCESS_LIMIT` is the first's
+    `drpQa.py calib fiberProfiles` and the dashboard's report, never per image; `WING_EXCESS_LIMIT` is the first's
     WARN, and `PROFILE_MINIMUM_LIMIT` lists a profile far below zero.
-    `drpQa.py calib profiles` (`comparison/calibProfiles.py`, `calibProfilesCli.py`) measures candidate
+    `drpQa.py calib fiberProfiles` (`comparison/calibProfiles.py`, `calibProfilesCli.py`) measures candidate
     calibrations before one is certified, loads them into qadb, and reports what to do, the fibers over the
     limit (a row per fiber, an arm per column) and the detectors, against the calibration in force.
     `plotting/fiberProfiles.py` draws from stored numbers: `plotWingExcess`, and for the dashboard's report
@@ -158,7 +158,7 @@ the pipeline/config glue to run them.
   - `masterNoise` is the noise a master bias or dark adds to every exposure: a master's noise from its
     half-masters (`halfMasterNoise`), the variance two reduced frames share (`highPass`, `pairCovariance`) and
     what the masters' noise predicts of it (`sharedMasterVariance`, `addedVariance`), what is left of a reduced
-    dark (`residualFlatness`) and the variance on fiber traces (`traceVariance`). `drpQa.py calib masters`
+    dark (`residualFlatness`) and the variance on fiber traces (`traceVariance`). `drpQa.py calib biasDark`
     (`comparison/calibMasters.py`, `calibMastersCli.py`) runs it on a candidate before it is certified, in its
     own process: it builds the half-masters and reduces held-out darks with `pipetask`, measures through
     `butlerQueries`, stores parquet tables in its output directory and writes the report from them, with
@@ -182,7 +182,7 @@ the pipeline/config glue to run them.
   again and makes, compares and stores normal values (`qa_normal_value`), from qadb alone; `reader`
   reads numbers, verdicts and normal values back; `tables` and `writer` are the row shapes and the
   idempotent writes; `visitSummary` prints the verdicts per visit; `cli` holds `drpQa.py`'s `load`,
-  `values`, `judge` and `markReduceFailed`. Tested in `tests/qadb/` on SQLite; the schema there
+  `normalValues`, `judge` and `markFailed`. Tested in `tests/qadb/` on SQLite; the schema there
   (`tests/qadb/conftest.py`) and `spt_qa_database`'s change together.
 - **Support modules (`python/pfs/drp/qa/`)**:
   - `crossDispersion.py` — stack-free trace widths: the joint fit `imageQualityQa` runs on the calexp, and
@@ -193,12 +193,12 @@ the pipeline/config glue to run them.
     `provenance.py` reads which calibrations a dataset was made with from its Butler provenance)
 - **Command-line tools (`bin.src/`)** — run as `python bin.src/<name>.py`:
   - `drpQa.py` — one command with a subcommand for each job (`pfs.drp.qa.cli.COMMANDS`): `redo`, `load`,
-    `values`, `judge`, `markReduceFailed`, `summary`, `calib inputs`, `calib validate`, `calib profiles`,
-    `calib masters`, `fiberNorms`, `agReport`. Their options follow
+    `normalValues`, `judge`, `markFailed`, `verdicts`, `calib inputs`, `calib detectorMaps`,
+    `calib fiberProfiles`, `calib biasDark`, `fiberNorms`, `ag`. Their options follow
     [Command-line conventions](#command-line-conventions). A
-    subcommand's module is imported only when it is asked for, so `values`, `judge` and `summary`,
+    subcommand's module is imported only when it is asked for, so `normalValues`, `judge` and `verdicts`,
     which read only qadb, run without the stack: keep them that way. Add a job as an entry of
-    `COMMANDS`, not as a script. `summary`'s exit status is the worst visit verdict (0/1/2, 3 nothing
+    `COMMANDS`, not as a script. `verdicts`' exit status is the worst visit verdict (0/1/2, 3 nothing
     judged, 4 could not be read), for a nightly job. `redo` (`comparison/redo.py`) redoes a run end to
     end: reduce, measure, load, make and compare normal values, judge, and point at the dashboard.
 - **Inter-project relationship** — `drp_qa` depends on `drp_stella` (`../drp_stella`),
@@ -490,7 +490,7 @@ that is not one of these.
 | An observing run of the run table (`--runs`) | `--period NAME`; `redo`'s argument |
 | A Butler RUN | `--run` |
 | Detectors, arms, spectrographs | `--detectors b1 r2`, `--arms b r` (or `br`), `--spectrographs 1 2` |
-| Only some stages of a subcommand | `--only STAGE ...`, apart or joined by commas |
+| Only some stages of a subcommand | `--stages STAGE ...`, apart or joined by commas |
 | The file or directory written | `-o/--output`: never a collection |
 | Processes | `-j/--jobs` |
 | Write nothing to a database or a Butler | `--dry-run`, a flag |
@@ -499,14 +499,15 @@ that is not one of these.
   even in a subcommand that reads only one.
 - **A short option belongs to one long one** (`-b`, `-c`, `-i`, `-o`, `-j`), everywhere.
 - **Steps.** A subcommand done in steps takes the step as its first argument, a verb: `measure` then `report`
-  (`calib validate`, `calib profiles`, `calib masters`), `fetch` then `report` (`agReport`). Not `run`: it does
-  not say what is run, and a run is also an observing run and a Butler RUN.
+  (`calib detectorMaps`, `calib fiberProfiles`, `calib biasDark`), `fetch` then `report` (`ag`). Not `run`: it
+  does not say what is run, and a run is also an observing run and a Butler RUN.
 - **An option of one stage** of a subcommand that does several is named for what it applies to: `redo`'s
-  `--calib-visits` and `--all-values` are `values`' `--visit-range` and `--all`.
-- **Subcommand names** are one camelCase word (`markReduceFailed`, `agReport`); jobs that belong together sit
-  under a group word (`calib inputs`). Each has a row in the table of `cli.py`'s docstring and in `README.md`.
-- **No aliases.** A renamed option or step goes; the change is recorded in `CHANGELOG.md`, and `ics_qaActor`,
-  which runs `load` and `markReduceFailed`, changes with it.
+  `--calib-visits` and `--all-values` are `normalValues`' `--visit-range` and `--all`.
+- **Subcommand names** say what the subcommand works on or does, in one camelCase word (`normalValues`,
+  `markFailed`); those of one subject sit under a group word (`calib detectorMaps`, `ag`), and a `calib`
+  subcommand is named for the calibration it checks. Each has a row in the table of `cli.py`'s docstring and in `README.md`.
+- **No aliases.** A renamed option, step or subcommand goes; the change is recorded in `CHANGELOG.md`, and `ics_qaActor`,
+  which runs `load` and `markFailed`, changes with it.
 - Every option has `help`, with its default.
 
 ### Typing
@@ -591,7 +592,7 @@ drpQA.yaml#twilightFluxQa            dims: (instrument, visit, arm, spectrograph
     ← reads: pfsArm, raw.metadata, pfsConfig (optional)
     → writes: twilightFiberFlux (twilights only)
 
-fiberProfilesQa.yaml (drpQa.py calib profiles; not in drpQA.yaml)   dims: (instrument, visit, arm, spectrograph)
+fiberProfilesQa.yaml (drpQa.py calib fiberProfiles; not in drpQA.yaml)   dims: (instrument, visit, arm, spectrograph)
     ← reads: raw.metadata, fiberProfiles (calibration: the candidate's, first in the inputs), pfsConfig (optional)
     → writes: fiberProfilesQaFibers, fiberProfilesQaMetrics, fiberProfilesQaSwaths (numbers, no verdict)
 
@@ -614,7 +615,7 @@ drpQa.py load / pfs.drp.qa.qadb.loader.loadCollection   (after pipetask, not a t
              fiber_profiles_qa_swath (per calibration; no verdict),
              data_processing_pipe2d, pfs_visit, qa_gate (idempotent upserts)
 
-drpQa.py values / pfs.drp.qa.qadb.judge.makeValues   (qadb only: no Butler, no stack)
+drpQa.py normalValues / pfs.drp.qa.qadb.judge.makeValues   (qadb only: no Butler, no stack)
     ← reads: the numbers of the run's calibration visits, qa_normal_value
     → writes, with --accept: qa_normal_value, then qa_gate for every frame the values cover
 

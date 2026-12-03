@@ -41,7 +41,7 @@ A check is one of two kinds:
   cameras differ by more than the tolerance (a width, a scatter, a line count). A relative
   check needs a normal value for every camera or arm, frame type and lamp or species it
   judges; without one it gives no verdict. Normal values are made from a run's calibration
-  frames and accepted by a person (`drpQa.py values`). They are rows of qadb's
+  frames and accepted by a person (`drpQa.py normalValues`). They are rows of qadb's
   `qa_normal_value`, each with who accepted it, when and why; they are not code.
 
 Whatever is measured and stored but not judged is one entry of `EXCLUSIONS`, with its
@@ -106,7 +106,7 @@ camera or arm, frame type and lamp or species for this reason.
 6. **Judge stored frames again** with `drpQa.py judge --dry-run`, and compare the counts of
    each verdict with those before. Explain each difference.
 
-A change of normal values is not a change of code: it is `drpQa.py values` at the start
+A change of normal values is not a change of code: it is `drpQa.py normalValues` at the start
 of a run, or on a named calibration set during one. A value shifted beyond its check's
 FAIL is refused unless it is accepted with a reason.
 

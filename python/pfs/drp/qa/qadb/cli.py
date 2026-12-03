@@ -1,7 +1,7 @@
-"""The ``drpQa.py`` subcommands that work on qadb: ``load``, ``values``, ``judge`` and ``markReduceFailed``.
+"""The ``drpQa.py`` subcommands that work on qadb: ``load``, ``normalValues``, ``judge`` and ``markFailed``.
 
 ``load`` reads a Butler, so it needs the LSST stack; it is imported only when
-``load`` runs. ``values`` and ``judge`` read and write qadb alone.
+``load`` runs. ``normalValues`` and ``judge`` read and write qadb alone.
 """
 
 import argparse
@@ -12,7 +12,7 @@ from pfs.drp.qa.utils.cliOptions import addArms, addButler, addOpdb, addQadb, ad
 
 __all__ = ["EXIT_REFUSED", "judgeMain", "loadMain", "markReduceFailedMain", "valuesMain"]
 
-#: ``values``: exit status when a candidate was refused, so the values in force stayed for it.
+#: ``normalValues``: exit status when a candidate was refused, so the values in force stayed for it.
 EXIT_REFUSED = 1
 
 

@@ -1,9 +1,9 @@
 """The end-of-run AG report: how the guide cameras and the guide loop did over an observing run.
 
-Two steps, as ``drpQa.py agReport``::
+Two steps, as ``drpQa.py ag``::
 
-    drpQa.py agReport fetch --period run30     # read the run from the opdb, once
-    drpQa.py agReport report --period run30    # flags, plots and tables, from what was read
+    drpQa.py ag fetch --period run30     # read the run from the opdb, once
+    drpQa.py ag report --period run30    # flags, plots and tables, from what was read
 
 The runs are those of comparison mode (`pfs.drp.qa.comparison.runs`). `fetch`
 is the only step that touches the opdb (through

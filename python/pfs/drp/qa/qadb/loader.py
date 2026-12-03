@@ -21,7 +21,7 @@ loaded again when its sequence cannot be measured (no opdb is given, say) is
 judged on the numbers ``twilight_qa`` already holds for it.
 
 ``fiberProfilesQa`` measures a ``fiberProfiles`` calibration when it is built
-(``drpQa.py calib profiles``), into a collection of the candidate's own. A load
+(``drpQa.py calib fiberProfiles``), into a collection of the candidate's own. A load
 of that collection stores its detector metrics per image
 (``fiber_profiles_qa``), with the calibration they are of, and no verdict: no
 image is judged on a calibration. Its per-fiber rows and its per-swath

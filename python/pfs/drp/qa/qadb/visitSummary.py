@@ -1,4 +1,4 @@
-"""Summarize a collection's QA verdicts per visit, from qadb: ``drpQa.py summary``.
+"""Summarize a collection's QA verdicts per visit, from qadb: ``drpQa.py verdicts``.
 
 Reads each image's gate verdict (`pfs.drp.qa.qadb.reader.readGate`) and rolls
 them up to one row per visit (`pfs.drp.qa.metrics.visitRollup.rollupVisits`).

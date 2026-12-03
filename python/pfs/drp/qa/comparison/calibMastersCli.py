@@ -1,12 +1,12 @@
-r"""``drpQa.py calib masters``: check a candidate master bias or dark before it is certified.
+r"""``drpQa.py calib biasDark``: check a candidate master bias or dark before it is certified.
 
 ``measure`` does the work that needs the Butler, in three stages, and stores tables in the output
 directory; ``report`` writes the Markdown report and its figures from them, without the stack.
 
-    drpQa.py calib masters measure --bias bias=u/me/bias.new --dark run31=u/me/dark.new \\
+    drpQa.py calib biasDark measure --bias bias=u/me/bias.new --dark run31=u/me/dark.new \\
         --prefix u/me/masters --heldout 153799 153952 154075 154221 \\
         --reference 155810 155811 155812 -o masters-run31
-    drpQa.py calib masters report -o masters-run31
+    drpQa.py calib biasDark report -o masters-run31
 
 A candidate is ``LABEL=COLLECTION``: ``--bias``, ``--dark``, or a dark with the bias it was built
 with. The label names its collections under ``--prefix``, so a rebuilt candidate takes a new one.
@@ -28,7 +28,7 @@ with. The label names its collections under ``--prefix``, so a rebuilt candidate
     ``--reference`` names reduced science exposures (``--reference-collection``): the variance on
     their sky-fiber traces is what the masters' noise is a share of.
 
-A stage with nothing to do is skipped; ``--only`` picks some. Everything is written under
+A stage with nothing to do is skipped; ``--stages`` picks some. Everything is written under
 ``--prefix``; the shared collections are only read.
 """
 
@@ -761,7 +761,7 @@ def main(argv=None) -> int:
         help="the exposure time darks are quoted for (s); 900 by default, and report keeps what measure was given",
     )
     parser.add_argument(
-        "--only",
+        "--stages",
         action=Words,
         allowed=STAGES,
         extend=True,
@@ -787,7 +787,7 @@ def main(argv=None) -> int:
     if not args.prefix:
         raise SystemExit("measure needs --prefix")
     detectorsOf(args)
-    stages = [stage for stage in STAGES if stage in (args.only or STAGES)]
+    stages = [stage for stage in STAGES if stage in (args.stages or STAGES)]
     for stage, given in (("heldout", args.heldout), ("reference", args.reference)):
         if stage in stages and not given:
             print(f"{stage}: no --{stage} visits, skipped", flush=True)

@@ -24,7 +24,7 @@ def testMeasureLabelsAreRegisteredInDrpQa():
 
 
 def testFiberProfilesQaHasAPipelineOfItsOwn():
-    """``drpQa.py calib profiles`` runs it on a candidate calibration; it is not part of the nightly pipeline."""
+    """``drpQa.py calib fiberProfiles`` runs it on a candidate calibration; it is not part of the nightly pipeline."""
     own = (PIPELINES / "fiberProfilesQa.yaml").read_text()
     assert re.search(r"^  fiberProfilesQa:$", own, flags=re.MULTILINE)
     assert "class: pfs.drp.qa.fiberProfilesQa.FiberProfilesQaTask" in own

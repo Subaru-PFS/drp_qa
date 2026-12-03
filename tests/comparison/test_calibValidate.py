@@ -162,7 +162,7 @@ def testSlitOffsetSectionChangeVsPrevious():
     assert cells[-1] == "status" and len(cells) == 6
 
 
-# --- the command line (drpQa.py calib validate) --------------------------------
+# --- the command line (drpQa.py calib detectorMaps) --------------------------------
 
 from types import SimpleNamespace  # noqa: E402
 
@@ -178,7 +178,7 @@ DAILY = [200, 201, 202, 203]
 
 @pytest.fixture
 def world(tmp_path, periods, visit, listing, services, monkeypatch):
-    """Make a run with a calibration set, nightly arcs and what `calib validate` must leave out.
+    """Make a run with a calibration set, nightly arcs and what `calib detectorMaps` must leave out.
 
     Taken again as a set after it, HgCd (80 to 82, group 10), which is in no calibration set.
     The set is the recipe in one sequence group, on the home design: Neon (10 to 12), Argon, Xenon,
@@ -454,7 +454,7 @@ def testRunReducesThenMeasuresEachCandidate(world):
         ("u/me/validate/candidate", True),
     ]
     logs = sorted(path.name for path in (world.directory / "logs").iterdir())
-    assert len(logs) == 4 and all(name.startswith("validate-run1-") for name in logs)
+    assert len(logs) == 4 and all(name.startswith("detectorMaps-run1-") for name in logs)
     assert sum("-inForce-reduce-" in name for name in logs) == 1
 
 

@@ -1,6 +1,6 @@
-"""Tests for the ``drpQa.py`` subcommands that work on qadb: ``values``, ``judge`` and ``load``'s arguments.
+"""Tests for the ``drpQa.py`` subcommands that work on qadb: ``normalValues``, ``judge`` and ``load``'s arguments.
 
-``values`` and ``judge`` run on the ``qadb`` fixture, given to them in place of
+``normalValues`` and ``judge`` run on the ``qadb`` fixture, given to them in place of
 the `pfs.utils.database.qadb.QaDB` they would open. The frames are those of
 ``test_judge.py``: synthetic quartzes, calibration frames 101 to 105 and the
 frames 106 to 108, whose b1 widths are a PASS, a FAIL and a WARN of the width

@@ -132,13 +132,13 @@ def testClassifiedVisits(periods, visit, listing, FakeOpDB):
 def testStageSelection():
     from pfs.drp.qa.comparison.redo import STAGES, _parser, _stages
 
-    args = _parser().parse_args(["run31", "--only", "process", "--only", "load,judge"])
-    assert _stages(args.only) == {"process", "load", "judge"}
-    assert _parser().parse_args(["run31", "--only", "load", "judge"]).only == ["load", "judge"]
+    args = _parser().parse_args(["run31", "--stages", "process", "--stages", "load,judge"])
+    assert _stages(args.stages) == {"process", "load", "judge"}
+    assert _parser().parse_args(["run31", "--stages", "load", "judge"]).stages == ["load", "judge"]
     assert _stages([]) == set(STAGES)  # default: every stage
     # Negative control: a stage there is not is refused, not ignored.
     with pytest.raises(SystemExit):
-        _parser().parse_args(["run31", "--only", "bogus"])
+        _parser().parse_args(["run31", "--stages", "bogus"])
 
 
 def testRunIsPositionalAndPrefixDefaultsToRedo():
@@ -159,7 +159,11 @@ def testArmAndSpectrographSelection():
     args = _parser().parse_args(["run31", "--arms", "b", "r", "m", "--spectrographs", "1", "2"])
     assert args.arms == ["b", "r", "m"]
     assert args.spectrographs == [1, 2]
-    assert _parser().parse_args(["run31", "--arms", "brm"]).arms == ["b", "r", "m"]  # as `values` takes them
+    assert _parser().parse_args(["run31", "--arms", "brm"]).arms == [
+        "b",
+        "r",
+        "m",
+    ]  # as `normalValues` takes them
     assert _parser().parse_args(["run31"]).arms is None  # every arm by default
     # Negative control: an unknown arm is refused, not silently processed.
     with pytest.raises(SystemExit):
@@ -403,7 +407,7 @@ def testUnexpectedPipeline():
 def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
     """Stand in for the opdb, the Butler and pipetask for a run of one arc sequence, one trace and a dark.
 
-    Returns ``main``'s arguments (``--only process``, reusing drpActor's reductions so no fresh
+    Returns ``main``'s arguments (``--stages process``, reusing drpActor's reductions so no fresh
     pipeline version is read), the holdings to fill (one row per detector image: visit, arm,
     spectrograph, raw, reduced, judged) and the pipetask commands run.
     """
@@ -457,7 +461,7 @@ def planned(tmp_path, periods, visit, listing, FakeOpDB, monkeypatch):
     monkeypatch.setattr(redo.subprocess, "run", pipetask)
     arguments = [
         "run1",
-        "--only",
+        "--stages",
         "process",
         "--reductions",
         "drpActor/reductions",
@@ -592,7 +596,7 @@ def testProcessFailureDoesNotBlockLaterStages(planned, monkeypatch):
     monkeypatch.setattr(redo, "_values", lambda *a, **k: called.append("values"))
     monkeypatch.setattr(redo, "_judge", lambda *a, **k: called.append("judge"))
     planned.holdings += [(1, "b", 1, True, True, True)]
-    arguments = [a for a in planned.arguments if a not in ("--only", "process")]  # all stages
+    arguments = [a for a in planned.arguments if a not in ("--stages", "process")]  # all stages
     # The later stages run, and the exit status still reflects the process failure.
     assert redo.main(arguments) == 1
     assert called == ["load", "values", "judge"]

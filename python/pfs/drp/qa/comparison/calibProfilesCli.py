@@ -1,4 +1,4 @@
-r"""``drpQa.py calib profiles``: measure candidate fiberProfiles calibrations before one is certified.
+r"""``drpQa.py calib fiberProfiles``: measure candidate fiberProfiles calibrations before one is certified.
 
 ``measure`` measures the candidate (``--candidate``) with ``fiberProfilesQa``, its collection first in the
 inputs so its ``fiberProfiles`` is the one resolved, into ``<prefix>/candidate``, and the calibration in
@@ -14,9 +14,9 @@ detector's numbers. The candidate is set against the calibration in force, which
 its own; ``--previous`` names a collection to measure and set it against in place of the calibration in
 force, into ``<prefix>/previous``.
 
-    drpQa.py calib profiles measure --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
+    drpQa.py calib fiberProfiles measure --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate u/wtg/run31/fiberProfilesGen
-    drpQa.py calib profiles report --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
+    drpQa.py calib fiberProfiles report --visits 156021 155123 --prefix u/wtg/profiles/run31 \\
         --candidate u/wtg/run31/fiberProfilesGen -o profiles-run31.md
 
 The output collections' names are fixed, and each is defined with its calibration's collection first, so
@@ -135,7 +135,7 @@ def main(argv=None) -> int:
     addButler(parser)
     addInput(parser, "the inputs after the candidate")
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/profiles", help="measure: where the pipetask logs go"
+        "--work-dir", default="~/.cache/drp_qa/fiberProfiles", help="measure: where the pipetask logs go"
     )
     parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")
@@ -177,7 +177,10 @@ def main(argv=None) -> int:
                 continue
             workDir = Path(args.work_dir).expanduser()
             workDir.mkdir(parents=True, exist_ok=True)
-            log = workDir / f"profiles-{args.visits[0]}-{label}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
+            log = (
+                workDir
+                / f"fiberProfiles-{args.visits[0]}-{label}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
+            )
             print(f"running {label}; log: {log}", flush=True)
             with log.open("w") as stream:
                 result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)

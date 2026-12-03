@@ -1,4 +1,4 @@
-r"""``drpQa.py calib validate``: validate candidate detectorMap calibrations against each other on the same visits.
+r"""``drpQa.py calib detectorMaps``: validate candidate detectorMap calibrations against each other on the same visits.
 
 ``measure`` reduces the chosen visits with the candidate's collection (``--candidate``) first in the
 inputs, so its ``detectorMap_calib`` is the one used, and once with the inputs as they are, for the
@@ -11,10 +11,10 @@ arms -- with the change from the previous run's calibration when ``--previous`` 
 ``report`` also says when a detector of the candidate's reductions did not read a
 ``detectorMap_calib`` the candidate's collection holds.
 
-    drpQa.py calib validate measure --period run31 --opdb-host pfsa-db \\
+    drpQa.py calib detectorMaps measure --period run31 --opdb-host pfsa-db \\
         --candidate u/wtg/pipe2d-1941/detectorMaps-pick \\
         --detectors b1 r2 --prefix u/wtg/pipe2d-1941/validate
-    drpQa.py calib validate report ... -o validate-run31.md
+    drpQa.py calib detectorMaps report ... -o validate-run31.md
 
 The visits (the run's calibration set, `pfs.drp.qa.comparison.calibInputs.calibrationSet`, plus the
 period's daily arcs and traces; or the arcs and traces in the ``--visit-range FIRST LAST`` ranges) come from
@@ -192,7 +192,7 @@ def main(argv=None) -> int:
         "--prefix", required=True, help="output collections go to <prefix>/candidate and <prefix>/inForce"
     )
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/validate", help="measure: where the pipetask logs go"
+        "--work-dir", default="~/.cache/drp_qa/detectorMaps", help="measure: where the pipetask logs go"
     )
     parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")
@@ -229,7 +229,7 @@ def main(argv=None) -> int:
                 workDir.mkdir(parents=True, exist_ok=True)
                 log = (
                     workDir
-                    / f"validate-{args.period}-{label}-{phase}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
+                    / f"detectorMaps-{args.period}-{label}-{phase}-{datetime.datetime.now():%Y%m%dT%H%M%S}.log"
                 )
                 print(f"running {label} ({phase}); log: {log}", flush=True)
                 with log.open("w") as stream:

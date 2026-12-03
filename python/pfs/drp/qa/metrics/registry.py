@@ -894,7 +894,7 @@ class Limit:
 
 
 #: The limits on a ``fiberProfiles`` calibration, applied where a candidate is checked before it is certified
-#: (``drpQa.py calib profiles`` and the dashboard's report), not by the gate: a calibration is built once a
+#: (``drpQa.py calib fiberProfiles`` and the dashboard's report), not by the gate: a calibration is built once a
 #: run, and a quartz reduced with it would only repeat its verdict. Set on the Run24 to Run31 calibrations.
 #:
 #: ``wingExcess``: 8 to 10 of the 16 detectors of every calibration have a measured profile over the WARN. Over
@@ -960,7 +960,7 @@ EXCLUSIONS = (
     (
         "The statistics of the fiberProfiles calibration (fiberProfilesQa)",
         "A calibration is built once a run, so it is measured and judged once, before it is certified (drpQa.py "
-        "calib profiles, by PROFILE_LIMITS), and loaded into qadb for the dashboard's report on it. No image is "
+        "calib fiberProfiles, by PROFILE_LIMITS), and loaded into qadb for the dashboard's report on it. No image is "
         "judged on it: every exposure of the run would repeat the calibration's verdict.",
     ),
     (

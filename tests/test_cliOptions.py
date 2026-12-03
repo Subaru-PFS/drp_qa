@@ -43,11 +43,12 @@ NOT_SPELLINGS = {
     "--out": "--output",
     "--arm": "--arms",
     "--spectrograph": "--spectrographs",
-    "--stage": "--only",
+    "--stage": "--stages",
+    "--only": "--stages",
 }
 
 #: The subcommands that take one visit, a list of visits, and a range: no other takes the option.
-ONE_VISIT = {"pfs.drp.qa.qadb.cli"}  # markReduceFailed
+ONE_VISIT = {"pfs.drp.qa.qadb.cli"}  # markFailed
 
 
 def optionsOf(source: str) -> list[tuple[str, ...]]:
@@ -143,7 +144,7 @@ def parser():
     cliOptions.addArms(made)
     cliOptions.addInput(made)
     cliOptions.addVisitRange(made, repeat=True)
-    made.add_argument("--only", action=cliOptions.Words, allowed=("load", "judge"), extend=True, default=[])
+    made.add_argument("--stages", action=cliOptions.Words, allowed=("load", "judge"), extend=True, default=[])
     return made
 
 
@@ -155,16 +156,16 @@ def testWordsAreTakenApartOrJoined(parser):
     assert parser.parse_args([]).inputs == ["PFS/defaults"] and parser.parse_args([]).arms is None
     # Given again, the inputs are replaced and the stages added to.
     assert parser.parse_args(["-i", "a", "-i", "b"]).inputs == ["b"]
-    assert parser.parse_args(["--only", "load", "--only", "judge"]).only == ["load", "judge"]
-    assert parser.parse_args(["--only", "load,judge"]).only == ["load", "judge"]
+    assert parser.parse_args(["--stages", "load", "--stages", "judge"]).stages == ["load", "judge"]
+    assert parser.parse_args(["--stages", "load,judge"]).stages == ["load", "judge"]
 
 
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
         (["--arms", "bx"], "argument --arms: invalid choice: 'x'"),
-        (["--only", "load", "values"], "argument --only: invalid choice: 'values'"),
-        (["--only", ","], "argument --only: expected at least one argument"),
+        (["--stages", "load", "values"], "argument --stages: invalid choice: 'values'"),
+        (["--stages", ","], "argument --stages: expected at least one argument"),
         (["--visit-range", "9", "1"], "the range ends before it starts"),
         (["--visit-range", "9"], "expected 2 arguments"),
     ],

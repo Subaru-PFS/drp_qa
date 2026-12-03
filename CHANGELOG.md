@@ -14,32 +14,48 @@ made, and earlier sections to the weekly tag alone.
 
 ### Changed
 
-- **`drpQa.py`'s subcommands spell an option one way** (PIPE2D-2052) — the options several subcommands take are
-  defined once (`pfs.drp.qa.utils.cliOptions`) and listed in `AGENTS.md` (*Command-line conventions*) and `README.md`
-  (*Command-line tools*); `tests/test_cliOptions.py` reads every subcommand's parser for another spelling. **The
-  former spellings are gone, with no alias**: a command line that uses one stops with argparse's error.
-  `ics_qaActor` runs `load` and `markReduceFailed`, and must be updated with this release.
+- **`drpQa.py`'s subcommands spell an option one way, and their names say what they work on** (PIPE2D-2052) —
+  the options several subcommands take are defined once (`pfs.drp.qa.utils.cliOptions`) and listed in `AGENTS.md`
+  (*Command-line conventions*) and `README.md` (*Command-line tools*); `tests/test_cliOptions.py` reads every
+  subcommand's parser for another spelling. **The former names and spellings are gone, with no alias**: a
+  command line that uses one stops with the usage or argparse's error. `ics_qaActor` runs `load` and
+  `markFailed`, and must be updated with this release (ics_qaActor 0.7.1).
 
-  | Subcommand | Was | Is |
+  | Subcommand was | Is |
+  |---|---|
+  | `values` | `normalValues` |
+  | `summary` | `verdicts` |
+  | `markReduceFailed` | `markFailed` |
+  | `calib validate` | `calib detectorMaps` |
+  | `calib profiles` | `calib fiberProfiles` |
+  | `calib masters` | `calib biasDark` |
+  | `agReport fetch`, `agReport report` | `ag fetch`, `ag report` |
+
+  `redo`, `load`, `judge`, `calib inputs` and `fiberNorms` keep their names, and so do `redo`'s stages
+  (`process`, `load`, `values`, `judge`). The pipetask logs of `calib detectorMaps` and `calib fiberProfiles`
+  go to `~/.cache/drp_qa/detectorMaps` and `~/.cache/drp_qa/fiberProfiles` by default, named for the subcommand.
+
+  | Subcommand (as named now) | Option was | Is |
   |---|---|---|
-  | `load`, `values`, `judge`, `markReduceFailed`, `summary` | `--host`, `--port`, `--user`, `--dbname` | `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` |
-  | `agReport` | `--host`, `--port`, `--user` | `--opdb-host`, `--opdb-port`, `--opdb-user` (and `--opdb-dbname`) |
-  | `agReport` | `--out` | `-o/--output` |
+  | `load`, `normalValues`, `judge`, `markFailed`, `verdicts` | `--host`, `--port`, `--user`, `--dbname` | `--qadb-host`, `--qadb-port`, `--qadb-user`, `--qadb-dbname` |
+  | `ag` | `--host`, `--port`, `--user` | `--opdb-host`, `--opdb-port`, `--opdb-user` (and `--opdb-dbname`) |
+  | `ag` | `--out` | `-o/--output` |
   | `load` | `--dry-run DIR` | `--dry-run -o DIR` |
-  | `values` | `--visits FIRST-LAST ...` | `--visit-range FIRST LAST`, repeated |
-  | `values` | `--arms brn` | `--arms b r n` (`brn` still read) |
-  | `judge`, `calib inputs`, `calib validate` | `--visits FIRST LAST` | `--visit-range FIRST LAST` |
-  | `calib profiles` | `--visit` | `--visits` |
-  | `calib validate`, `calib profiles`, `calib masters` | the step `run` | `measure` |
-  | `calib validate`, `calib profiles`, `calib masters` | `--inputs` | `-i/--input` |
-  | `calib masters` | `--stage` | `--only` |
+  | `normalValues` | `--visits FIRST-LAST ...` | `--visit-range FIRST LAST`, repeated |
+  | `normalValues` | `--arms brn` | `--arms b r n` (`brn` still read) |
+  | `judge`, `calib inputs`, `calib detectorMaps` | `--visits FIRST LAST` | `--visit-range FIRST LAST` |
+  | `calib fiberProfiles` | `--visit` | `--visits` |
+  | `calib detectorMaps`, `calib fiberProfiles`, `calib biasDark` | the step `run` | `measure` |
+  | `calib detectorMaps`, `calib fiberProfiles`, `calib biasDark` | `--inputs` | `-i/--input` |
+  | `redo` | `--only` | `--stages` |
+  | `calib biasDark` | `--stage` | `--stages` |
   | `redo` | `--arm`, `--spectrograph` | `--arms`, `--spectrographs` |
   | `fiberNorms` | `-b/--butler-config` (required) | `-b/--butler` (default `/work/datastore`) |
 
   `-b` is now the Butler repository in every subcommand that takes one, and `-c` the collection in `calib inputs`;
-  `redo`, `calib inputs` and `calib validate` take `--opdb-user`; `--only` and `-i` take their words apart or
-  joined by commas; a `--visit-range` that ends before it starts is an argument error everywhere; and
-  `markReduceFailed` has its row in the table of subcommands.
+  `redo`, `calib inputs` and `calib detectorMaps` take `--opdb-user`; `--stages` and `-i` take their words apart
+  or joined by commas; a `--visit-range` that ends before it starts is an argument error everywhere; and
+  `markFailed` has its row in the table of subcommands.
 - **The default Butler repository is written once** (PIPE2D-2052) — `/work/datastore` is `utils.cliOptions.BUTLER`,
   the default of every subcommand's `-b` and of `fluxCalQA.py`'s `--datastore`, and appears nowhere else in the
   package.

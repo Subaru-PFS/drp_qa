@@ -18,7 +18,7 @@ configs under ``--work-dir``. The QA tasks give no verdict until the numbers are
 judges them (`pfs.drp.qa.metrics.gate`).
 
 The opdb (``--opdb-host``), the Butler (``--butler``) and qadb (``--qadb-host``/``--qadb-port``) must
-all be reachable, so this runs on the processing host. ``--only`` runs a subset of the stages
+all be reachable, so this runs on the processing host. ``--stages`` runs a subset of the stages
 (``process``, ``load``, ``values``, ``judge``) to resume after an interruption.
 """
 
@@ -70,7 +70,7 @@ DRPACTOR_REDUCTIONS = "drpActor/reductions"
 #: The default collection whose normal values a redo compares against: the previous pipeline's.
 PREVIOUS_COLLECTION = "qaActor/reductions"
 
-#: The stages ``redo`` runs, in order; ``--only`` picks a subset. ``process`` is reduce and measure.
+#: The stages ``redo`` runs, in order; ``--stages`` picks a subset. ``process`` is reduce and measure.
 STAGES = ("process", "load", "values", "judge")
 
 
@@ -252,7 +252,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/plotting/calibInputs.py",
     "python/pfs/drp/qa/plotting/fiberProfiles.py",
     "python/pfs/drp/qa/plotting/masterNoise.py",
-    # fiberProfilesQa is not in drpQA.yaml: drpQa.py calib profiles runs it from a pipeline of its own, on a
+    # fiberProfilesQa is not in drpQA.yaml: drpQa.py calib fiberProfiles runs it from a pipeline of its own, on a
     # calibration when it is built, and a redo runs none of it.
     "python/pfs/drp/qa/fiberProfilesQa.py",
     "python/pfs/drp/qa/metrics/fiberProfiles.py",
@@ -262,7 +262,7 @@ RESULT_NEUTRAL_PATHS = (
     "python/pfs/drp/qa/metrics/gate.py",
     "python/pfs/drp/qa/metrics/normalValues.py",
     "python/pfs/drp/qa/metrics/visitRollup.py",
-    # drpQa.py calib masters measures with it in its own process: no task in drpQA.yaml uses it.
+    # drpQa.py calib biasDark measures with it in its own process: no task in drpQA.yaml uses it.
     "python/pfs/drp/qa/metrics/masterNoise.py",
     "python/pfs/drp/qa/qadb",
     "python/pfs/drp/qa/cli.py",
@@ -322,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.run not in periods:
         raise SystemExit(f"Unknown run {args.run!r}; known: {', '.join(periods)}")
     period = periods[args.run]
-    stages = _stages(args.only)
+    stages = _stages(args.stages)
 
     opdb = _opdb(args)
     frames, readUntil = fetch(opdb, period)
@@ -383,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _stages(only: Sequence[str] | None) -> set[str]:
-    """Return the stages to run: all of `STAGES`, or the ``--only`` subset."""
+    """Return the stages to run: all of `STAGES`, or the ``--stages`` subset."""
     return set(only or STAGES)
 
 
@@ -890,7 +890,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("run", help="the run to redo, e.g. run31 or run31-pre")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
     parser.add_argument(
-        "--only",
+        "--stages",
         action=Words,
         allowed=STAGES,
         extend=True,

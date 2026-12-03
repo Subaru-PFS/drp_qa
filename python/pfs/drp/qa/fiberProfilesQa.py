@@ -11,7 +11,7 @@ only and judges nothing.
 
 A calibration is built once a run, and that is when it is measured: the task
 has a pipeline of its own, ``pipelines/fiberProfilesQa.yaml``, which
-``drpQa.py calib profiles`` runs on a candidate calibration before it is
+``drpQa.py calib fiberProfiles`` runs on a candidate calibration before it is
 certified, and it is not in ``drpQA.yaml``. The calibration measured is the one
 the collections resolve for the visit, so with the candidate's collection first
 in the inputs it is the candidate. The visit may be of any type: it gives the

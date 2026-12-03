@@ -5,7 +5,7 @@ command line and in ``--help``; what only one subcommand takes stays in its own 
 spellings are listed in ``AGENTS.md`` (*Command-line conventions*), and ``tests/test_cliOptions.py``
 reads every subcommand's parser for a spelling that is not one of them.
 
-Only the standard library is imported: ``values``, ``judge`` and ``summary`` run without the stack.
+Only the standard library is imported: ``normalValues``, ``judge`` and ``verdicts`` run without the stack.
 """
 
 import argparse
@@ -34,7 +34,7 @@ ARMS = ("b", "r", "m", "n")
 class Words(argparse.Action):
     """Store the words of an option that takes several, given apart or joined by commas.
 
-    ``--only load,judge`` and ``--only load judge`` are the same.
+    ``--stages load,judge`` and ``--stages load judge`` are the same.
 
     Parameters
     ----------
