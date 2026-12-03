@@ -145,7 +145,9 @@ def summaryDocument(collection: str, rollup: pd.DataFrame, unjudged: Sequence[in
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Print a collection's verdict per visit; return the exit status."""
-    parser = _Parser(description="Summarize a collection's QA verdicts per visit, from qadb.")
+    parser = _Parser(
+        allow_abbrev=False, description="Summarize a collection's QA verdicts per visit, from qadb."
+    )
     parser.add_argument("-c", "--collection", required=True, help="collection the QA tasks wrote to")
     addVisitRange(parser, "the visit range to summarize (default: every visit of the collection)")
     addQadb(parser, write=False)

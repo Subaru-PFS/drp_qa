@@ -585,6 +585,24 @@ def testLaterStagesRunInOrder(planned, monkeypatch):
     assert called == ["load", "normalValues", "judge"]
 
 
+def testADryRunRunsNoStageThatWrites(planned, monkeypatch, capsys):
+    """``--dry-run`` writes nothing whatever the stages: load, normalValues and judge write to qadb."""
+    from pfs.drp.qa.comparison import redo
+
+    called = []
+    monkeypatch.setattr(redo, "_qadb", lambda args: called.append("qadb"))
+    for stage in ("_load", "_values", "_judge"):
+        monkeypatch.setattr(redo, stage, lambda *a, stage=stage, **k: called.append(stage))
+    arguments = planned.arguments[:]
+    arguments[arguments.index("process")] = "load,normalValues,judge"
+    planned.holdings += [(1, "b", 1, True, True, True)]
+    assert redo.main([*arguments, "--dry-run"]) == 0
+    assert called == [] and "dry run: load, normalValues, judge not run" in capsys.readouterr().out
+    # Negative control: without --dry-run the same stages do run.
+    assert redo.main(arguments) == 0
+    assert called == ["qadb", "_load", "_values", "_judge"]
+
+
 def testProcessFailureDoesNotBlockLaterStages(planned, monkeypatch):
     """A failed process pass (an engineering frame, say) still loads, values and judges what succeeded."""
     from pfs.drp.qa.comparison import redo

@@ -47,8 +47,8 @@ NOT_SPELLINGS = {
     "--only": "--stages",
 }
 
-#: The subcommands that take one visit, a list of visits, and a range: no other takes the option.
-ONE_VISIT = {"pfs.drp.qa.qadb.cli"}  # markFailed
+#: The modules in which ``--visit`` is defined: `markFailed` takes exactly one visit. Elsewhere it is ``--visits``.
+ONE_VISIT = {"pfs.drp.qa.qadb.cli"}
 
 
 def optionsOf(source: str) -> list[tuple[str, ...]]:
@@ -67,6 +67,34 @@ def optionsOf(source: str) -> list[tuple[str, ...]]:
         if names:
             found.append(names)
     return found
+
+
+def callFaults(module: str, source: str) -> list[str]:
+    """Return what a module's parsers break of the conventions that are not a matter of an option's name."""
+    out = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        words = [
+            arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+        ]
+        if name in ("ArgumentParser", "_Parser"):
+            abbreviations = keywords.get("allow_abbrev")
+            if not (isinstance(abbreviations, ast.Constant) and abbreviations.value is False):
+                out.append(f"{module}: line {node.lineno}: a parser takes allow_abbrev=False")
+        if name != "add_argument":
+            continue
+        if "--dry-run" in words:
+            action = keywords.get("action")
+            if not (isinstance(action, ast.Constant) and action.value == "store_true"):
+                out.append(f"{module}: --dry-run is a flag")
+        choices = keywords.get("choices")
+        named = choices.elts if isinstance(choices, ast.List | ast.Tuple) else []
+        if "run" in [item.value for item in named if isinstance(item, ast.Constant)]:
+            out.append(f"{module}: a step is not named run")
+    return out
 
 
 def faults(module: str, options: list[tuple[str, ...]], shared: set[str]) -> list[str]:
@@ -104,6 +132,7 @@ def testEverySubcommandKeepsTheConventions():
     found = [
         fault for module, source in sources().items() for fault in faults(module, optionsOf(source), shared)
     ]
+    found += [fault for module, source in sources().items() for fault in callFaults(module, source)]
     assert found == []
 
 
@@ -132,6 +161,39 @@ def testTheCheckSeesAFault(line, message):
     assert faults("some.module", optionsOf('parser.add_argument("-j", "--jobs")'), sharedOptions()) == []
 
 
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("parser = argparse.ArgumentParser(description='x')", "a parser takes allow_abbrev=False"),
+        ("parser = _Parser(allow_abbrev=True)", "a parser takes allow_abbrev=False"),
+        ('parser.add_argument("--dry-run", metavar="DIR", default=None)', "--dry-run is a flag"),
+        ('parser.add_argument("command", choices=["run", "report"])', "a step is not named run"),
+    ],
+)
+def testTheCheckSeesAParserFault(line, message):
+    """Negative control: each rule on the parsers themselves flags a call that breaks it."""
+    assert any(message in fault for fault in callFaults("some.module", line))
+    # ... and passes the same calls made as the conventions have them.
+    kept = (
+        "parser = argparse.ArgumentParser(allow_abbrev=False)\n"
+        'parser.add_argument("--dry-run", action="store_true")\n'
+        'parser.add_argument("command", choices=["measure", "report"])\n'
+    )
+    assert callFaults("some.module", kept) == []
+
+
+def testAnAbbreviationIsNotAnOption():
+    """An old spelling is not read as the start of a new one: ``--arm`` is not ``--arms``."""
+    made = argparse.ArgumentParser(allow_abbrev=False)
+    cliOptions.addArms(made)
+    with pytest.raises(SystemExit):
+        made.parse_args(["--arm", "b"])
+    # Negative control: a parser that takes abbreviations does read it so.
+    loose = argparse.ArgumentParser()
+    cliOptions.addArms(loose)
+    assert loose.parse_args(["--arm", "b"]).arms == ["b"]
+
+
 def testTheTableListsEverySubcommand():
     """The table in ``cli.py``'s docstring has a row for each entry of ``COMMANDS``."""
     for name in cli.COMMANDS:
@@ -140,11 +202,11 @@ def testTheTableListsEverySubcommand():
 
 @pytest.fixture
 def parser():
-    made = argparse.ArgumentParser(prog="drpQa.py probe")
+    made = argparse.ArgumentParser(prog="drpQa.py probe", allow_abbrev=False)
     cliOptions.addArms(made)
     cliOptions.addInput(made)
     cliOptions.addVisitRange(made, repeat=True)
-    made.add_argument("--stages", action=cliOptions.Words, allowed=("load", "judge"), extend=True, default=[])
+    cliOptions.addStages(made, ("load", "judge"))
     return made
 
 

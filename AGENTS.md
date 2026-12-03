@@ -471,11 +471,17 @@ not crash the pipeline. Only write outputs when `run()` succeeds.
 
 ### Command-line conventions
 
-`drpQa.py`'s subcommands spell an option one way. What several subcommands take is defined once, in
-`pfs.drp.qa.utils.cliOptions` (`addButler`, `addQadb`, `addOpdb`, `addInput`, `addArms`, `addVisitRange`, and the
-`Words` action for an option that takes several words): take it from there, never with a subcommand's own
-`add_argument`. `tests/test_cliOptions.py` reads every subcommand's parser as source and fails on a spelling
-that is not one of these.
+`drpQa.py`'s subcommands spell an option one way. Those that take the same values everywhere are defined once,
+in `pfs.drp.qa.utils.cliOptions` (`addButler`, `addQadb`, `addOpdb`, `addInput`, `addArms`, `addStages`,
+`addVisitRange`, and the `Words` action for an option that takes several words): take them from there, never
+with a subcommand's own `add_argument`. The others (`-c/--collection`, `--prefix`, `-o/--output`, `-j/--jobs`,
+`--dry-run`, `--period`, `--detectors`) are defined by each subcommand, whose help says what they are of, under
+the spelling in the table.
+
+`tests/test_cliOptions.py` reads every subcommand's module as source and fails on a spelling that was removed, an
+option of `cliOptions` defined elsewhere, a short option given to another long one, `--visit` outside
+`markFailed`'s module, a `--dry-run` that takes a value, a step named `run`, and a parser that takes
+abbreviations. It does not know a new spelling nobody has listed: check the table when adding an option.
 
 | Meaning | Spelling |
 |---|---|
@@ -498,6 +504,9 @@ that is not one of these.
 - **No bare database options.** `--host`, `--port`, `--user` and `--dbname` say which database in their name,
   even in a subcommand that reads only one.
 - **A short option belongs to one long one** (`-b`, `-c`, `-i`, `-o`, `-j`), everywhere.
+- **No abbreviations.** Every parser is built with `allow_abbrev=False`, so `--arm` is not read as `--arms`.
+- **An option that takes several words takes all that follow it**, so a subcommand's argument or step goes
+  before it: `redo run31 --stages load judge`.
 - **Steps.** A subcommand done in steps takes the step as its first argument, a verb: `measure` then `report`
   (`calib detectorMaps`, `calib fiberProfiles`, `calib biasDark`), `fetch` then `report` (`ag`). Not `run`: it
   does not say what is run, and a run is also an observing run and a Butler RUN.

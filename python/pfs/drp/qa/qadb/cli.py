@@ -47,7 +47,7 @@ def loadMain(argv: Sequence[str] | None = None) -> int:
     from pfs.drp.qa.qadb.loader import MODES
 
     parser = argparse.ArgumentParser(
-        description="Load QA numbers from a Butler collection into qadb and judge them."
+        allow_abbrev=False, description="Load QA numbers from a Butler collection into qadb and judge them."
     )
     addButler(parser)
     parser.add_argument("-c", "--collection", required=True, help="collection the QA tasks wrote to")
@@ -61,14 +61,16 @@ def loadMain(argv: Sequence[str] | None = None) -> int:
         use="the opdb's host: visit descriptions are copied from it, and a twilight visit's sequence is "
         "found in it; without it no twilight is judged",
     )
-    parser.add_argument("--mode", choices=MODES, default="backfill", help="recorded in qa_gate.mode")
+    parser.add_argument(
+        "--mode", choices=MODES, default="backfill", help="recorded in qa_gate.mode (default backfill)"
+    )
     parser.add_argument(
         "--no-pipeline-versions",
         action="store_true",
         help="don't read the reducing pipeline's versions from the pfsArm headers (one read per image)",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="write parquet files to -o instead, touching no database"
+        "--dry-run", action="store_true", help="write parquet files to -o instead: no database is written to"
     )
     parser.add_argument("-o", "--output", metavar="DIR", default=None, help="--dry-run: the directory")
     parser.add_argument(
@@ -121,7 +123,7 @@ def valuesMain(argv: Sequence[str] | None = None) -> int:
     force stays, unless ``--reason`` says why it is accepted.
     """
     parser = argparse.ArgumentParser(
-        description="Make, compare and accept a collection's normal values, from qadb."
+        allow_abbrev=False, description="Make, compare and accept a collection's normal values, from qadb."
     )
     parser.add_argument(
         "-c", "--collection", required=True, help="collection the QA tasks wrote to, as loaded"
@@ -180,7 +182,9 @@ def valuesMain(argv: Sequence[str] | None = None) -> int:
 
 def judgeMain(argv: Sequence[str] | None = None) -> int:
     """Judge again the numbers qadb holds for a visit range, with the limits and normal values as they are now."""
-    parser = argparse.ArgumentParser(description="Judge stored QA numbers again, from qadb.")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="Judge stored QA numbers again, from qadb."
+    )
     parser.add_argument(
         "-c", "--collection", required=True, help="collection the QA tasks wrote to, as loaded"
     )
@@ -205,7 +209,8 @@ def markReduceFailedMain(argv: Sequence[str] | None = None) -> int:
     QA, whose verdicts then replace it on the detectors they judge. Idempotent; no schema change.
     """
     parser = argparse.ArgumentParser(
-        description="Mark a visit's reduceExposure failure in qadb as a REDUCE FAILED verdict."
+        allow_abbrev=False,
+        description="Mark a visit's reduceExposure failure in qadb as a REDUCE FAILED verdict.",
     )
     parser.add_argument(
         "-c", "--collection", required=True, help="the actor's output collection, as the dashboard reads it"

@@ -48,7 +48,7 @@ import pandas as pd
 
 from pfs.drp.qa.comparison import calibMasters as cm
 from pfs.drp.qa.metrics import masterNoise as mn
-from pfs.drp.qa.utils.cliOptions import Words, addButler, addInput
+from pfs.drp.qa.utils.cliOptions import addButler, addInput, addStages
 
 __all__ = ["candidates", "main"]
 
@@ -729,7 +729,7 @@ def report(args, out: Path) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=["measure", "report"], help="the step to run")
     parser.add_argument("-o", "--output", required=True, help="the directory of the tables, logs and report")
     parser.add_argument(
@@ -752,7 +752,8 @@ def main(argv=None) -> int:
         "--reference-collection",
         nargs="+",
         default=["drpActor/reductions", "PFS/raw/pfsConfig"],
-        help="where the reference exposures' calexp, detectorMap and pfsConfig are",
+        help="where the reference exposures' calexp, detectorMap and pfsConfig are"
+        " (default drpActor/reductions PFS/raw/pfsConfig)",
     )
     parser.add_argument(
         "--exposure-time",
@@ -760,15 +761,7 @@ def main(argv=None) -> int:
         default=None,
         help="the exposure time darks are quoted for (s); 900 by default, and report keeps what measure was given",
     )
-    parser.add_argument(
-        "--stages",
-        action=Words,
-        allowed=STAGES,
-        extend=True,
-        default=[],
-        metavar="STAGE",
-        help=f"measure: only these stages ({', '.join(STAGES)}; default: all)",
-    )
+    addStages(parser, STAGES, "measure: only these stages")
     parser.add_argument(
         "--rebuild", action="store_true", help="measure: build the half-masters again where they exist"
     )

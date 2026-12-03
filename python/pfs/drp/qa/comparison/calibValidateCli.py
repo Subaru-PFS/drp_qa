@@ -162,7 +162,7 @@ def candidateCommands(
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=["measure", "report"], help="the step to run")
     parser.add_argument("--period", required=True, help="e.g. run31")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
@@ -192,7 +192,9 @@ def main(argv=None) -> int:
         "--prefix", required=True, help="output collections go to <prefix>/candidate and <prefix>/inForce"
     )
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/detectorMaps", help="measure: where the pipetask logs go"
+        "--work-dir",
+        default="~/.cache/drp_qa/detectorMaps",
+        help="measure: where the pipetask logs go (default ~/.cache/drp_qa/detectorMaps)",
     )
     parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")

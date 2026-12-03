@@ -97,7 +97,7 @@ def loadCandidate(args, label: str) -> dict[str, int]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=["measure", "report"], help="the step to run")
     parser.add_argument(
         "--visits",
@@ -135,7 +135,9 @@ def main(argv=None) -> int:
     addButler(parser)
     addInput(parser, "the inputs after the candidate")
     parser.add_argument(
-        "--work-dir", default="~/.cache/drp_qa/fiberProfiles", help="measure: where the pipetask logs go"
+        "--work-dir",
+        default="~/.cache/drp_qa/fiberProfiles",
+        help="measure: where the pipetask logs go (default ~/.cache/drp_qa/fiberProfiles)",
     )
     parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument("--dry-run", action="store_true", help="measure: print the commands and run none")

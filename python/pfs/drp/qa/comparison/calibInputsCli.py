@@ -59,7 +59,7 @@ def readNormalValues(path: str | None) -> pd.DataFrame | None:
     return table
 
 
-def chooseSet(classified: pd.DataFrame, ranges: list[list[int]] | None) -> pd.DataFrame:
+def chooseSet(classified: pd.DataFrame, ranges: list[tuple[int, int]] | None) -> pd.DataFrame:
     """Return the recipe exposures to judge: the run's calibration set, or those in the visit ranges.
 
     Parameters
@@ -136,7 +136,7 @@ def readResiduals(args, images: pd.DataFrame) -> pd.DataFrame | None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
     parser.add_argument("--period", required=True, help="e.g. run31")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
     addVisitRange(
@@ -156,14 +156,29 @@ def main(argv=None) -> int:
         help="a species with fewer lines than this fraction of the detector's best exposure of the sequence"
         f" makes the image weak (default {Thresholds.weakLines})",
     )
-    relative = "from the detector's median over the sequence"
-    for name, default, what in (
-        ("--fwhm-check", Thresholds.fwhmCheck, f"FWHM more than this factor {relative}, either way: check"),
-        ("--fwhm-out", Thresholds.fwhmOut, f"FWHM more than this factor {relative}, either way: out"),
-        ("--rms-check", Thresholds.rmsCheck, "reserved-line RMS more than this many times its median: check"),
-        ("--rms-out", Thresholds.rmsOut, "reserved-line RMS more than this many times its median: out"),
-    ):
-        parser.add_argument(name, type=float, default=default, help=f"{what} (default {default})")
+    fwhm = "FWHM more than this factor from the detector's median over the sequence, either way"
+    rms = "reserved-line RMS more than this many times the detector's median over the sequence"
+    parser.add_argument(
+        "--fwhm-check",
+        type=float,
+        default=Thresholds.fwhmCheck,
+        help=f"{fwhm}: check (default {Thresholds.fwhmCheck})",
+    )
+    parser.add_argument(
+        "--fwhm-out",
+        type=float,
+        default=Thresholds.fwhmOut,
+        help=f"{fwhm}: out (default {Thresholds.fwhmOut})",
+    )
+    parser.add_argument(
+        "--rms-check",
+        type=float,
+        default=Thresholds.rmsCheck,
+        help=f"{rms}: check (default {Thresholds.rmsCheck})",
+    )
+    parser.add_argument(
+        "--rms-out", type=float, default=Thresholds.rmsOut, help=f"{rms}: out (default {Thresholds.rmsOut})"
+    )
     parser.add_argument(
         "-o",
         "--output",

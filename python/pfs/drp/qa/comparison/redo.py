@@ -48,7 +48,7 @@ from pfs.drp.qa.comparison.plan import (
     summarize,
 )
 from pfs.drp.qa.comparison.runs import Period, loadPeriods
-from pfs.drp.qa.utils.cliOptions import Words, addArms, addButler, addOpdb, addQadb
+from pfs.drp.qa.utils.cliOptions import addArms, addButler, addOpdb, addQadb, addStages
 
 __all__ = [
     "DRPACTOR_REDUCTIONS",
@@ -359,15 +359,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     processRc = 0
     if "process" in stages:
         processRc = _plan(args, period, visits, output, workDir)
-        if args.dry_run:
-            return processRc
-        if processRc:
-            # A failed quantum (an engineering frame, say) fails its pass but is marked failed and not
-            # rescheduled: load, judge and value the images that did succeed rather than abort them all.
-            say(
-                f"\n!! some process quanta failed (exit {processRc}); their images are marked failed. "
-                "Continuing to load, value and judge the images that succeeded."
-            )
+    if args.dry_run:
+        # The stages after process write to qadb: a dry run stops before them.
+        skipped = [stage for stage in STAGES if stage in stages and stage != "process"]
+        if skipped:
+            say(f"dry run: {', '.join(skipped)} not run")
+        return processRc
+    if processRc:
+        # A failed quantum (an engineering frame, say) fails its pass but is marked failed and not
+        # rescheduled: load, judge and value the images that did succeed rather than abort them all.
+        say(
+            f"\n!! some process quanta failed (exit {processRc}); their images are marked failed. "
+            "Continuing to load, value and judge the images that succeeded."
+        )
 
     if stages & {"load", "normalValues", "judge"}:
         qadb = _qadb(args)
@@ -886,18 +890,12 @@ def _qgraph(command: list[str]) -> list[str]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="drpQa.py redo", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, prog="drpQa.py redo", description=__doc__.split("\n\n")[0]
+    )
     parser.add_argument("run", help="the run to redo, e.g. run31 or run31-pre")
     parser.add_argument("--runs", default=None, help="the run table (default: the packaged one)")
-    parser.add_argument(
-        "--stages",
-        action=Words,
-        allowed=STAGES,
-        extend=True,
-        default=[],
-        metavar="STAGE",
-        help=f"run only these stages ({', '.join(STAGES)}), to resume (default: all)",
-    )
+    addStages(parser, STAGES, "run only these stages, to resume")
     parser.add_argument(
         "--reductions",
         nargs="+",
@@ -919,15 +917,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--prefix",
         default=f"u/{os.environ.get('USER', 'unknown')}/redo",
-        help="output collection prefix (the collection is <prefix>/<run>/<version>[/<pipeline>])",
+        help="output collection prefix: the collection is <prefix>/<run>/<version>[/<pipeline>]"
+        " (default u/$USER/redo)",
     )
-    parser.add_argument("--raw", default="PFS/defaults", help="collection holding the raw data")
+    parser.add_argument(
+        "--raw", default="PFS/defaults", help="collection holding the raw data (default PFS/defaults)"
+    )
     parser.add_argument(
         "--work-dir",
         default="~/.cache/drp_qa/redo",
-        help="where the pipetask logs and cosmic-ray configs go",
+        help="where the pipetask logs and cosmic-ray configs go (default ~/.cache/drp_qa/redo)",
     )
-    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes")
+    parser.add_argument("-j", "--jobs", type=int, default=8, help="pipetask processes (default 8)")
     parser.add_argument(
         "--cadence",
         action="append",
@@ -951,7 +952,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--retry-failed", action="store_true", help="retry images whose quanta failed before")
     parser.add_argument(
-        "--dry-run", action="store_true", help="process stage: build each pass's graph, write nothing"
+        "--dry-run",
+        action="store_true",
+        help="build each pass's graph and write nothing: no stage after process is run",
     )
     # opdb (read-only).
     addOpdb(parser, use="opdb host, for the run's visits")
@@ -961,7 +964,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--previous-collection",
         default=PREVIOUS_COLLECTION,
-        help="the collection whose normal values the new ones are compared with (the previous pipeline's)",
+        help="the collection whose normal values the new ones are compared with, the previous pipeline's"
+        f" (default {PREVIOUS_COLLECTION})",
     )
     parser.add_argument(
         "--calib-visits",

@@ -292,11 +292,13 @@ def writeReport(run: AgRun, outDir: Path, title: str, notes: str | None = None) 
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=["fetch", "report"], help="the step to run")
     parser.add_argument("--period", required=True, help="e.g. run30")
     parser.add_argument(
-        "--data-dir", default="~/.cache/drp_qa/agRun", help="where opdb reads and reports are kept"
+        "--data-dir",
+        default="~/.cache/drp_qa/agRun",
+        help="where opdb reads and reports are kept (default ~/.cache/drp_qa/agRun)",
     )
     parser.add_argument("--runs", default=None, help="the run table (default: comparison mode's)")
     addOpdb(
@@ -304,7 +306,12 @@ def _parser() -> argparse.ArgumentParser:
         host="127.0.0.1",
         use="fetch: opdb host; the default is an ssh port-forward to pfsa-db, so give pfsa-db at the summit",
     )
-    parser.add_argument("--mag-limit", type=float, default=20.0, help="bright guide stars, for fetch")
+    parser.add_argument(
+        "--mag-limit",
+        type=float,
+        default=20.0,
+        help="fetch: guide stars this bright or brighter are counted as bright (default 20)",
+    )
     parser.add_argument("--title", default=None, help="the report's heading (default: the period)")
     parser.add_argument("--notes", default=None, help="a Markdown file to append to the report")
     parser.add_argument(

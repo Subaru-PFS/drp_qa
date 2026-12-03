@@ -20,6 +20,7 @@ __all__ = [
     "addInput",
     "addOpdb",
     "addQadb",
+    "addStages",
     "addVisitRange",
 ]
 
@@ -173,6 +174,29 @@ def addArms(parser, use: str = "only these arms") -> None:
     """Add ``--arms``: arms given apart or together (``b r n`` or ``brn``)."""
     parser.add_argument(
         "--arms", action=Words, allowed=ARMS, letters=True, default=None, metavar="ARM", help=use
+    )
+
+
+def addStages(parser, stages, use: str = "run only these stages") -> None:
+    """Add ``--stages``: some of a subcommand's stages, stored as ``stages`` (empty for all of them).
+
+    Parameters
+    ----------
+    parser : `argparse.ArgumentParser`
+        The parser, or a group of it.
+    stages : sequence of `str`
+        The subcommand's stages, in order.
+    use : `str`, optional
+        The help: what choosing stages is for.
+    """
+    parser.add_argument(
+        "--stages",
+        action=Words,
+        allowed=stages,
+        extend=True,
+        default=[],
+        metavar="STAGE",
+        help=f"{use} ({', '.join(stages)}; default: all)",
     )
 
 

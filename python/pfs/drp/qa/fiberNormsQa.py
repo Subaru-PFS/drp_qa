@@ -148,6 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     reference quartz, to show how the spectra change relative to it.
     """
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=layout_paragraphs(typing.cast(str, main.__doc__)),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

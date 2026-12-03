@@ -63,7 +63,12 @@ made, and earlier sections to the weekly tag alone.
   `-b` is now the Butler repository in every subcommand that takes one, and `-c` the collection in `calib inputs`;
   `redo`, `calib inputs` and `calib detectorMaps` take `--opdb-user`; `--stages` and `-i` take their words apart
   or joined by commas; a `--visit-range` that ends before it starts is an argument error everywhere; and
-  `markFailed` has its row in the table of subcommands.
+  `markFailed` has its row in the table of subcommands. No subcommand reads an abbreviated option any more
+  (`--arm` is not `--arms`). `--stages` takes every word that follows it, where `--only` took one, so the
+  run goes first: `redo run31 --stages load judge`.
+- **`drpQa.py redo --dry-run` runs no stage that writes** (PIPE2D-2052) — it stopped after `process` only
+  when `process` was among the stages, so `--stages load --dry-run` loaded into qadb. It now stops before
+  `load`, `normalValues` and `judge` whatever the stages, and says which it left out.
 - **The default Butler repository is written once** (PIPE2D-2052) — `/work/datastore` is `utils.cliOptions.BUTLER`,
   the default of every subcommand's `-b` and of `fluxCalQA.py`'s `--datastore`, and appears nowhere else in the
   package.
