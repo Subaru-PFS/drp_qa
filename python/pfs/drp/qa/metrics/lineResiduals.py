@@ -29,6 +29,18 @@ robust RMS of ``dx`` and ``dy``, the median of ``dy`` in km/s, ``nLines`` and
 read as sparse). A species with fewer than ``minLines`` lines gets NaN
 statistics: not measured. The components are kept apart, never combined.
 
+The median and the robust RMS say how far the lines sit from a reference, not
+how that varies across the detector. Moving the slit along the optical axis
+makes the image larger or smaller about the middle of the detector, so the x
+residuals grow with the distance from it: the median hardly moves, and the
+scatter grows whichever way the slit went. `residualShape` fits that variation,
+per species and reference: ``stretchX``, the change of the x residual per
+1000 pixels of x (signed: positive when the image is larger than the reference
+has it), and ``curvatureX``, its curvature in x, since the change is not a pure
+stretch. Stored for the lines the fit used and held back together (``BOTH``, or
+``UNFITTED``), for a species with `MIN_SHAPE_LINES` lines over at least
+1000 pixels of x.
+
 In km/s (``medianDeltaYKms``, and ``dyKms<Ref>`` per line), each line's ``dy``
 is multiplied by ``c * dispersion / wavelength``, with the dispersion (nm per
 pixel) of the reference detectorMap at that line, before the median is taken:
@@ -78,11 +90,13 @@ __all__ = [
     "BOTH",
     "CALIB",
     "LINE_COLUMNS",
+    "MIN_SHAPE_LINES",
     "QUARTZ",
     "REFERENCES",
     "RESERVED",
     "RESIDUAL_COLUMNS",
     "RESIDUAL_METRICS",
+    "SHAPE_METRICS",
     "SKY_SPECIES",
     "STATUS_TYPES",
     "SUMMARY_COLUMNS",
@@ -97,6 +111,7 @@ __all__ = [
     "lineTable",
     "longResiduals",
     "observationType",
+    "residualShape",
     "residualSummary",
     "robustRms",
     "sequenceType",
@@ -146,6 +161,14 @@ _LINE_VALUES = {
     "robustRmsDeltaY": "dy",
     "medianDeltaYKms": "dyKms",
 }
+
+#: How the x residuals of a species vary across the detector (`residualShape`): the change per 1000 pixels of
+#: x (pixels per 1000 pixels) and the curvature in x (pixels per 1000 pixels squared).
+SHAPE_METRICS = ("stretchX", "curvatureX")
+#: Fewest lines of a species for its `SHAPE_METRICS`: a four-term fit over the detector.
+MIN_SHAPE_LINES = 100
+#: The unit of detector position in the fit of `residualShape`, pixels, and the least extent in x of the lines.
+_SHAPE_UNIT = 1000.0
 
 #: The speed of light, km/s.
 _C_KMS = 299792.458
@@ -536,8 +559,63 @@ def _sampleTraces(residuals: pd.DataFrame, maxRows: int) -> np.ndarray:
     return keep
 
 
+def residualShape(x: Any, y: Any, dx: Any, center: tuple[float, float]) -> tuple[float, float]:
+    """Return how the x residuals vary across the detector: their stretch and curvature in x.
+
+    The residuals are fitted with ``dx = c + a u + b v + q u^2``, where ``u``
+    and ``v`` are the x and y of each line from ``center``, in units of 1000
+    pixels. The offset ``c`` and the term in y take up a shift and a rotation,
+    so that ``a`` and ``q`` do not depend on them. Lines more than 4 robust RMS
+    from the fit are left out, over 5 passes (rule R5).
+
+    Parameters
+    ----------
+    x, y : array-like
+        Measured positions of the lines, pixels.
+    dx : array-like
+        Their x residuals from the reference, measured minus reference, pixels.
+    center : `tuple` [`float`, `float`]
+        The middle of the detector, ``(x, y)`` in pixels. ``a`` is the slope
+        there, so it must be the same point for every exposure of a camera.
+
+    Returns
+    -------
+    stretchX : `float`
+        ``a``, pixels per 1000 pixels: positive when lines sit further from
+        the middle of the detector in x than the reference puts them.
+    curvatureX : `float`
+        ``q``, pixels per 1000 pixels squared.
+        Both are NaN with fewer than `MIN_SHAPE_LINES` finite lines, in the
+        fit or left in it, or when those lines span less than 1000 pixels in
+        x: the stretch is quoted per 1000 pixels, and a few neighbouring
+        fibers do not measure it.
+    """
+    x, y, dx = (np.asarray(values, dtype=float) for values in (x, y, dx))
+    good = np.isfinite(x) & np.isfinite(y) & np.isfinite(dx)
+    if good.sum() < MIN_SHAPE_LINES:
+        return np.nan, np.nan
+    x, y, dx = x[good], y[good], dx[good]
+    u = (x - center[0]) / _SHAPE_UNIT
+    design = np.column_stack([np.ones_like(u), u, (y - center[1]) / _SHAPE_UNIT, u * u])
+    keep = np.abs(dx - np.median(dx)) <= 10.0 * max(robustRms(dx), 1e-3)
+    solution = np.full(4, np.nan)
+    for _ in range(5):
+        if keep.sum() < MIN_SHAPE_LINES or np.ptp(x[keep]) < _SHAPE_UNIT:
+            return np.nan, np.nan
+        # Least squares through the normal equations; lstsq, so that lines on one row (no extent in y,
+        # where the offset and the term in y cannot be told apart) still give the terms in x.
+        normal = design[keep].T @ design[keep]
+        solution = np.linalg.lstsq(normal, design[keep].T @ dx[keep], rcond=None)[0]
+        residual = dx - design @ solution
+        keep = np.abs(residual) <= 4.0 * max(robustRms(residual[keep]), 1e-6)
+    return float(solution[1]), float(solution[3])
+
+
 def speciesResiduals(
-    residuals: pd.DataFrame, minLines: int, litFibers: set[int] | None = None
+    residuals: pd.DataFrame,
+    minLines: int,
+    litFibers: set[int] | None = None,
+    center: tuple[float, float] | None = None,
 ) -> pd.DataFrame:
     """Return the residual statistics of each species, per reference and ``statusType``.
 
@@ -551,6 +629,9 @@ def speciesResiduals(
     litFibers : `set` [`int`], optional
         The fibers the pfsConfig lights (``imageQualityQa.litFibers``);
         ``linesPerFiber`` is NaN without them, or when none is lit.
+    center : `tuple` [`float`, `float`], optional
+        The middle of the detector, ``(x, y)`` in pixels, for `residualShape`;
+        the `SHAPE_METRICS` are NaN without it.
 
     Returns
     -------
@@ -564,7 +645,9 @@ def speciesResiduals(
         `RESIDUAL_METRICS`; the y statistics are NaN for trace centroids.
         ``medianDeltaYKms`` is the median of the lines' ``dyKms<Ref>``, NaN
         when fewer than ``minLines`` of them have one, or when ``residuals``
-        lacks the column (a ``dmLineResidualData`` stored before it).
+        lacks the column (a ``dmLineResidualData`` stored before it). The
+        `SHAPE_METRICS` (`residualShape` of the x residuals) are measured on
+        the ``BOTH`` set, or the `UNFITTED` one, and NaN on the others.
     """
     rows = []
     unfitted = (residuals["statusType"] == UNFITTED).any()
@@ -600,8 +683,12 @@ def speciesResiduals(
                         row[metric] = float(np.median(values))
                     else:
                         row[metric] = robustRms(values)
+                shape = (np.nan, np.nan)
+                if center is not None and statusType in (BOTH, UNFITTED):
+                    shape = residualShape(lines["x"], lines["y"], lines[f"dx{suffix}"], center)
+                row |= dict(zip(SHAPE_METRICS, shape, strict=True))
                 rows.append(row)
-    columns = ["reference", "description", "statusType", *_COUNT_METRICS, *RESIDUAL_METRICS]
+    columns = ["reference", "description", "statusType", *_COUNT_METRICS, *RESIDUAL_METRICS, *SHAPE_METRICS]
     return pd.DataFrame(rows, columns=columns).astype({"nLines": "int64"})
 
 
@@ -678,10 +765,11 @@ def wideResiduals(
     `pandas.DataFrame`
         ``visit``, ``arm``, ``spectrograph``, ``cameraSet``, ``obsType`` (when
         stored), ``reference``, ``description``, ``statusType``, a column per
-        metric (``nLines``, ``linesPerFiber`` and `RESIDUAL_METRICS`, NaN
-        where the species measures no such component, or the stored table
-        has no such metric: one made before ``medianDeltaYKms``), then the
-        calibration and kind columns; sorted by detector and species.
+        metric (``nLines``, ``linesPerFiber``, `RESIDUAL_METRICS` and
+        `SHAPE_METRICS`, NaN where the species measures no such component, or
+        the stored table has no such metric: one made before
+        ``medianDeltaYKms``, or before the shape), then the calibration and
+        kind columns; sorted by detector and species.
 
     Raises
     ------
@@ -693,7 +781,7 @@ def wideResiduals(
     keys = ["visit", "arm", "spectrograph"]
     stored = ["obsType"] if "obsType" in metrics.columns else []
     index = [*keys, "cameraSet", *stored, "reference", "description", "statusType"]
-    columns = [*index, *_COUNT_METRICS, *RESIDUAL_METRICS]
+    columns = [*index, *_COUNT_METRICS, *RESIDUAL_METRICS, *SHAPE_METRICS]
     rows = metrics[(metrics["reference"] == reference) & metrics["statusType"].isin(tuple(statusTypes))]
     if rows.empty:
         wide = pd.DataFrame(columns=columns)
@@ -733,7 +821,8 @@ def longResiduals(
     Each has rows for ``nLines``, ``linesPerFiber`` and the statistics of the
     components the species measures (x for trace centroids; x and y, with
     ``medianDeltaYKms``, for lamp and sky lines), NaN when it has too few
-    lines. No row carries a verdict: `pfs.drp.qa.metrics.gate` judges them.
+    lines; and, on the ``BOTH`` or `UNFITTED` set, for the `SHAPE_METRICS`.
+    No row carries a verdict: `pfs.drp.qa.metrics.gate` judges them.
 
     Parameters
     ----------
@@ -758,6 +847,8 @@ def longResiduals(
         reference, description = record["reference"], record["description"]
         components = "x" if description == TRACE else "xy"
         metrics = [*_COUNT_METRICS, *(m for m, c in RESIDUAL_METRICS.items() if c in components)]
+        if record["statusType"] in (BOTH, UNFITTED):
+            metrics += [metric for metric in SHAPE_METRICS if metric in record]
         for metric in metrics:
             rows.append(
                 {

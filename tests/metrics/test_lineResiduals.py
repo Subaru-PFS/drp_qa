@@ -14,11 +14,13 @@ from pfs.drp.qa.metrics.lineResiduals import (
     BOTH,
     CALIB,
     LINE_COLUMNS,
+    MIN_SHAPE_LINES,
     QUARTZ,
     REFERENCES,
     RESERVED,
     RESIDUAL_COLUMNS,
     RESIDUAL_METRICS,
+    SHAPE_METRICS,
     SKY_SPECIES,
     STATUS_TYPES,
     SUMMARY_COLUMNS,
@@ -33,13 +35,14 @@ from pfs.drp.qa.metrics.lineResiduals import (
     lineTable,
     longResiduals,
     observationType,
+    residualShape,
     residualSummary,
     robustRms,
     sequenceType,
     speciesResiduals,
     wideResiduals,
 )
-from pfs.drp.qa.metrics.registry import METRIC_SPECS, specFor
+from pfs.drp.qa.metrics.registry import CHECKS, EXCLUSIONS, METRIC_SPECS, specFor
 
 DATA_ID = {"visit": 1, "arm": "b", "spectrograph": 2}
 NAN = float("nan")
@@ -254,7 +257,10 @@ def testTraceOnlyFillsX():
         assert np.isnan(species.loc[TRACE, metric])
     assert summary["nSpeciesMeasured"] == 1
     long = longResiduals(full, DATA_ID)
-    assert set(long["metric"]) == {"nLines", "linesPerFiber", "medianDeltaX", "robustRmsDeltaX"}
+    statistics = {"nLines", "linesPerFiber", "medianDeltaX", "robustRmsDeltaX"}
+    assert set(long["metric"]) == statistics | set(SHAPE_METRICS)
+    # The shape of the residuals is stored for the lines together, not for USED and RESERVED apart.
+    assert set(long.loc[long["statusType"] != BOTH, "metric"]) == statistics
 
 
 def testOneSpeciesShortLeavesTheOtherMeasured():
@@ -349,6 +355,8 @@ def testLongFormat():
         "medianDeltaY",
         "robustRmsDeltaY",
         "medianDeltaYKms",
+        "stretchX",
+        "curvatureX",
     }
     assert list(long["reference"].unique()) == [CALIB, VISIT]
     assert list(long["statusType"].unique()) == list(STATUS_TYPES)
@@ -460,6 +468,12 @@ def testRegistry():
     assert specFor("medianDeltaYKms").units == "km/s"
     assert {specFor(name).units for name in RESIDUAL_METRICS if name != "medianDeltaYKms"} == {"pixels"}
     assert RESIDUAL_METRICS["medianDeltaYKms"] == "y"
+    assert set(SHAPE_METRICS) <= set(METRIC_SPECS)
+    assert specFor("stretchX").units == "pixels per 1000 pixels" and specFor("stretchX").absolute
+    assert specFor("curvatureX").units == "pixels per 1000 pixels squared"
+    # Stored, not judged: no check reads them, and the exclusions say so.
+    assert not {metric for check in CHECKS.values() for metric in check.metrics} & set(SHAPE_METRICS)
+    assert any("stretchX" in what and "curvatureX" in what for what, _ in EXCLUSIONS)
 
 
 def testUsedAndReservedAreKeptApart():
@@ -1019,3 +1033,131 @@ def testStoredFixtureIsInTheWideForm():
     long = longLines(rows)
     assert set(long["metric"]) == set(RESIDUAL_METRICS) & set(rows.columns)
     assert len(long) == len(rows) * len(set(long["metric"]))
+
+
+#: The middle of a detector of 4096 by 4176 pixels, where `residualShape` is given one.
+CENTER = (2047.5, 2087.5)
+
+
+def _detectorPoints(numX: int = 30, numY: int = 20) -> tuple[np.ndarray, np.ndarray]:
+    """Return positions on a grid over a detector: ``numX`` traces of ``numY`` rows."""
+    x, y = np.meshgrid(np.linspace(50.0, 4040.0, numX), np.linspace(20.0, 4150.0, numY))
+    return x.ravel(), y.ravel()
+
+
+def _shaped(x, y, stretch=0.0, curvature=0.0, shift=0.0, tilt=0.0):
+    """Return x residuals with the given stretch and curvature in x, shift, and slope in y."""
+    u, v = (x - CENTER[0]) / 1000.0, (y - CENTER[1]) / 1000.0
+    return shift + stretch * u + tilt * v + curvature * u * u
+
+
+def testResidualShapeRecoversStretchAndCurvature():
+    x, y = _detectorPoints()
+    rng = np.random.default_rng(7)
+    dx = _shaped(x, y, stretch=-0.27, curvature=0.04) + rng.normal(0.0, 0.02, x.size)
+    stretch, curvature = residualShape(x, y, dx, CENTER)
+    assert stretch == pytest.approx(-0.27, abs=0.003)
+    assert curvature == pytest.approx(0.04, abs=0.003)
+    # A shift and a slope in y are taken up by their own terms: the stretch and curvature do not move.
+    moved = dx + _shaped(x, y, shift=1.7, tilt=-0.4)
+    assert residualShape(x, y, moved, CENTER) == pytest.approx((stretch, curvature), abs=1e-9)
+    # Lines far from the others (a wrong match) are left out of the fit.
+    spoiled = dx.copy()
+    spoiled[::25] += 3.0
+    assert residualShape(x, y, spoiled, CENTER) == pytest.approx((-0.27, 0.04), abs=0.004)
+
+
+def testStretchIsPositiveWhenTheImageIsLarger():
+    """The sign: lines further from the middle of the detector than the reference has them stretch positively."""
+    x, y = _detectorPoints()
+    reference = CENTER[0] + (x - CENTER[0]) / 1.0003  # the image is 0.03 % larger than the reference
+    stretch, _ = residualShape(x, y, x - reference, CENTER)
+    assert stretch == pytest.approx(0.3, abs=0.001)  # 0.3 px per 1000 px
+    # Negative control: reference minus measured, or a slope about the wrong side, would give -0.3.
+    assert stretch > 0
+    assert not np.isclose(stretch, -0.3, atol=0.01)
+    # At the edge of the detector the line has moved by the stretch times its distance from the middle.
+    edge = np.argmax(x)
+    assert (x - reference)[edge] == pytest.approx(stretch * (x[edge] - CENTER[0]) / 1000.0, abs=0.001)
+    # Negative control: the stretch is the slope at the middle given, so another point changes it when the
+    # residuals curve.
+    curved = _shaped(x, y, stretch=0.3, curvature=0.1)
+    assert residualShape(x, y, curved, CENTER)[0] == pytest.approx(0.3, abs=1e-9)
+    assert not np.isclose(residualShape(x, y, curved, (0.0, 0.0))[0], 0.3, atol=0.05)
+
+
+def testResidualShapeNeedsLinesAcrossTheDetector():
+    x, y = _detectorPoints()
+    dx = _shaped(x, y, stretch=0.2)
+    assert not np.isnan(residualShape(x, y, dx, CENTER)).any()
+    # Too few lines.
+    few = slice(0, MIN_SHAPE_LINES - 1)
+    assert np.isnan(residualShape(x[few], y[few], dx[few], CENTER)).all()
+    assert not np.isnan(
+        residualShape(x[:MIN_SHAPE_LINES], y[:MIN_SHAPE_LINES], dx[:MIN_SHAPE_LINES], CENTER)
+    ).any()
+    # Lines without a residual do not count.
+    holed = dx.copy()
+    holed[MIN_SHAPE_LINES - 1 :] = np.nan
+    assert np.isnan(residualShape(x, y, holed, CENTER)).all()
+    # One trace has no extent in x, and a few neighbouring fibers too little: under 1000 pixels.
+    oneTrace = np.full_like(x, 1000.0)
+    assert np.isnan(residualShape(oneTrace, y, dx, CENTER)).all()
+    narrow = 2000.0 + (x - 50.0) / 4.0  # the same traces within 997.5 pixels
+    assert np.isnan(residualShape(narrow, y, _shaped(narrow, y, stretch=0.2), CENTER)).all()
+    wide = 2000.0 + (x - 50.0) / 3.9
+    assert residualShape(wide, y, _shaped(wide, y, stretch=0.2), CENTER)[0] == pytest.approx(0.2, abs=1e-6)
+    # One row has no extent in y, which the terms in x do not need.
+    oneRow = np.full_like(y, 2000.0)
+    assert residualShape(x, oneRow, dx, CENTER)[0] == pytest.approx(0.2, abs=1e-6)
+
+
+def testSpeciesResidualsStoreTheShape():
+    """The stretch of each species' x residuals is stored on the BOTH set, against each reference."""
+    calib = FakeCalib(numFibers=600)  # traces at x = 6 to 3600
+    lines = makeLines(calib, traceRows=5)  # 3000 trace rows, 3000 NeI lines
+    middle = (1803.0, 2000.0)
+    stretched = lines.assign(x=lines["x"] + 0.25 * (lines["x"] - middle[0]) / 1000.0)  # 0.25 px per 1000 px
+    offsets = residuals(stretched, calib)
+    species = speciesResiduals(offsets, 10, None, middle)
+    assert list(species.columns[-2:]) == list(SHAPE_METRICS) == ["stretchX", "curvatureX"]
+    for reference in REFERENCES:
+        calibRows = both(species, reference)
+        assert calibRows.loc[TRACE, "stretchX"] == pytest.approx(0.25, rel=1e-3)
+        assert calibRows.loc["NeI", "stretchX"] == pytest.approx(0.25, rel=1e-3)
+        assert calibRows.loc[TRACE, "curvatureX"] == pytest.approx(0.0, abs=1e-6)
+    # The median does not move and the scatter has no sign: the stretch is what tells the direction.
+    assert both(species).loc[TRACE, "medianDeltaX"] == pytest.approx(0.0, abs=1e-3)
+    shrunk = lines.assign(x=lines["x"] - 0.25 * (lines["x"] - middle[0]) / 1000.0)
+    other = both(speciesResiduals(residuals(shrunk, calib), 10, None, middle))
+    assert other.loc[TRACE, "robustRmsDeltaX"] == pytest.approx(both(species).loc[TRACE, "robustRmsDeltaX"])
+    assert other.loc[TRACE, "robustRmsDeltaX"] > 0.2
+    assert other.loc[TRACE, "stretchX"] == pytest.approx(-0.25, rel=1e-3)
+    # Not on the USED and RESERVED sets apart, nor without the middle of the detector.
+    apart = species[species["statusType"].isin((USED, RESERVED))]
+    assert apart[list(SHAPE_METRICS)].isna().all().all()
+    assert speciesResiduals(offsets, 10)[list(SHAPE_METRICS)].isna().all().all()
+    # A species with fewer than MIN_SHAPE_LINES lines has none: 90 lines, on every 20th fiber.
+    short = makeLines(calib, traceRows=5, lampLines=3, fibers=calib.fiberId[::20])
+    assert len(short[short["description"] == "NeI"]) == 90 < MIN_SHAPE_LINES
+    few = both(speciesResiduals(residuals(short, calib), 10, None, middle))
+    assert np.isnan(few.loc["NeI", "stretchX"]) and not np.isnan(few.loc[TRACE, "stretchX"])
+    # An unfitted detector stores it on its UNFITTED rows.
+    unfitted = speciesResiduals(residuals(stretched.assign(status=0), calib), 10, None, middle)
+    assert set(unfitted["statusType"]) == {UNFITTED}
+    assert both(unfitted).loc[TRACE, "stretchX"] == pytest.approx(0.25, rel=1e-3)
+    long = longResiduals(unfitted, DATA_ID)
+    assert set(SHAPE_METRICS) <= set(long["metric"])
+
+
+def testWideResidualsCarryTheShape():
+    calib = FakeCalib(numFibers=600)
+    middle = (1803.0, 2000.0)
+    species = speciesResiduals(residuals(makeLines(calib, traceRows=5), calib), 10, None, middle)
+    long = longResiduals(species, DATA_ID, "brn", "arc")
+    wide = wideResiduals(long, CALIB, (BOTH, UNFITTED))
+    assert list(wide.columns[-2:]) == list(SHAPE_METRICS)
+    assert wide.set_index("description").loc[TRACE, "stretchX"] == pytest.approx(0.0, abs=1e-9)
+    # A table stored before the shape was measured has the columns, empty.
+    older = long[~long["metric"].isin(SHAPE_METRICS)]
+    assert wideResiduals(older, CALIB, (BOTH, UNFITTED))[list(SHAPE_METRICS)].isna().all().all()
