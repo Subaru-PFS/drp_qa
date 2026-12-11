@@ -10,6 +10,13 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+### Added
+
+- **`lam1d/lam1dQa.py`: redshift and stellar velocity QA of LAM1D outputs** — a script that reads a LAM1D
+  (1D redshift pipeline) output directory and compares GALAXY/QSO redshifts with a spec-z catalog and STAR radial
+  velocities with an RV catalog, writing the matched tables as CSV and the comparison plots as PDF. It needs the
+  stack (Butler, `pfs.datamodel`) and is run directly, not under `pipetask`; see *LAM1D QA* in `README.md`.
+
 ## [0.26.0] - 2026-12-03
 
 ### Added

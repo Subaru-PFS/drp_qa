@@ -644,6 +644,53 @@ If config options are not passed, the default values come from `mergeArms_config
 |------------------------|--------------------------|---------------------------------------------------------------------------------------------| 
 | `skySubtractionQaPlot` | `instrument, visit, arm` | PDF of various plots related to sky subtraction <br/>built from all the arms for the visit. |
 
+## LAM1D QA
+
+`python/pfs/drp/qa/lam1d/lam1dQa.py` checks the outputs of LAM1D, the 1D redshift pipeline, for one run. It reads
+the `pfsCoZcandidates` file of every `{catId}_{objGroup}` folder in a LAM1D output directory, keeps the best
+candidate of each class by `cRank`, removes sky fibres, and runs two QAs in one pass:
+
+- **Redshift QA (GALAXY, QSO)** — objects are matched on the sky (1 arcsec) to a spec-z catalog. A redshift
+  matches when `|Δz| ≤ 0.01` for galaxies and `≤ 0.02` for QSOs; the plots and rates use objects whose catalog
+  type agrees with the LAM1D class. Spectra of representative mismatches, chosen by KMeans, are read from the
+  matching 2D coadds through the Butler.
+- **Stellar velocity QA (STAR)** — objects are matched to an RV catalog. LAM1D stars with a catalog RV error of
+  at most 5 km/s are compared, and a velocity matches when `|Δv| ≤ 15` km/s; the median Δv and its NMAD are
+  reported.
+
+It is a script, not a `PipelineTask`, and needs the stack. Run it on a server with the LAM1D outputs and the
+data store:
+
+```bash
+python python/pfs/drp/qa/lam1d/lam1dQa.py \
+    --lam1d-run-dir /lfs_pfs/Subaru/PFS/1d/lam1d/run29/20261102/brn_400_960_stellar_output \
+    --drp2d-dir /lfs_pfs/Subaru/PFS/data/datastore_20260226 \
+    --collections PFS/science/run29/coadd.20261102 \
+    --combination brn_run29 \
+    --qa-output-dir .
+```
+
+| Option | Meaning |
+|---|---|
+| `--lam1d-run-dir` | LAM1D output directory, `{lam1d_root}/{run_name}/{rerun}/{output_dir}` |
+| `--drp2d-dir` | Butler repository of the matching 2D data |
+| `--collections` | Butler collection holding the coadds |
+| `--combination` | `pfsCoadd` combination, e.g. `brn_run29` |
+| `--qa-output-dir` | Where the outputs are written, created if missing (default: the current directory) |
+
+The catalog paths and match limits are set at the top of the script. It checks the LAM1D directory, the Butler
+repository, the collection and the combination before reading anything, and stops with the reason if one fails.
+The outputs are named `{run_tag}_...`, where `run_tag` joins the last three folders of `--lam1d-run-dir`:
+
+| File | Contents |
+|---|---|
+| `{run_tag}_all_lam1d.csv` | Every LAM1D object |
+| `{run_tag}_galqso_catalog_matched.csv` | Objects matched to the spec-z catalog |
+| `{run_tag}_galqso_redshift_qa.pdf` | LAM1D vs catalog redshift, and Δz vs r-band magnitude |
+| `{run_tag}_galqso_unmatched_spectra.pdf` | Spectra of representative redshift mismatches |
+| `{run_tag}_star_catalog_matched.csv` | Objects matched to the RV catalog, before the RV error cut |
+| `{run_tag}_star_velocity_qa.pdf` | LAM1D vs catalog radial velocity, and Δv vs r-band magnitude |
+
 ## Guider tools
 
 `pfs.drp.qa.guiders` analyses the AG (guider) cameras' data in notebooks: guide errors, the boresight and
