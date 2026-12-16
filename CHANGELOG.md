@@ -10,6 +10,8 @@ made, and earlier sections to the weekly tag alone.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-16
+
 ### Added
 
 - **`dmLineResiduals`: how the x residuals vary across the detector** (PIPE2D-2064) — two more metrics in
