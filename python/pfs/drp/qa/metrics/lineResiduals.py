@@ -38,8 +38,8 @@ per species and reference: ``stretchX``, the change of the x residual per
 1000 pixels of x (signed: positive when the image is larger than the reference
 has it), and ``curvatureX``, its curvature in x, since the change is not a pure
 stretch. Stored for the lines the fit used and held back together (``BOTH``, or
-``UNFITTED``), for a species with `MIN_SHAPE_LINES` lines over at least
-1000 pixels of x.
+``UNFITTED``), for a species with `MIN_SHAPE_LINES` lines spread widely enough
+in x to tell the offset, the stretch and the curvature apart.
 
 In km/s (``medianDeltaYKms``, and ``dyKms<Ref>`` per line), each line's ``dy``
 is multiplied by ``c * dispersion / wavelength``, with the dispersion (nm per
@@ -167,8 +167,12 @@ _LINE_VALUES = {
 SHAPE_METRICS = ("stretchX", "curvatureX")
 #: Fewest lines of a species for its `SHAPE_METRICS`: a four-term fit over the detector.
 MIN_SHAPE_LINES = 100
-#: The unit of detector position in the fit of `residualShape`, pixels, and the least extent in x of the lines.
+#: The unit of detector position in the fit of `residualShape`, pixels.
 _SHAPE_UNIT = 1000.0
+#: Largest condition number of the terms in x of `residualShape`'s fit (offset, stretch, curvature) for its
+#: numbers to be given. Lines over the whole detector have 3; lines within 1200 pixels about the middle, within
+#: 2400 pixels of one edge, or at two positions only, have more than 10 and do not tell the terms apart.
+_MAX_SHAPE_CONDITION = 10.0
 
 #: The speed of light, km/s.
 _C_KMS = 299792.458
@@ -565,8 +569,9 @@ def residualShape(x: Any, y: Any, dx: Any, center: tuple[float, float]) -> tuple
     The residuals are fitted with ``dx = c + a u + b v + q u^2``, where ``u``
     and ``v`` are the x and y of each line from ``center``, in units of 1000
     pixels. The offset ``c`` and the term in y take up a shift and a rotation,
-    so that ``a`` and ``q`` do not depend on them. Lines more than 4 robust RMS
-    from the fit are left out, over 5 passes (rule R5).
+    so that ``a`` and ``q`` do not depend on them. Lines more than 4 times the
+    scatter from the fit are left out, over 5 passes; the scatter is the robust
+    RMS (rule R5).
 
     Parameters
     ----------
@@ -586,9 +591,10 @@ def residualShape(x: Any, y: Any, dx: Any, center: tuple[float, float]) -> tuple
     curvatureX : `float`
         ``q``, pixels per 1000 pixels squared.
         Both are NaN with fewer than `MIN_SHAPE_LINES` finite lines, in the
-        fit or left in it, or when those lines span less than 1000 pixels in
-        x: the stretch is quoted per 1000 pixels, and a few neighbouring
-        fibers do not measure it.
+        fit or left in it, or when those lines do not tell the offset, the
+        stretch and the curvature apart (`_MAX_SHAPE_CONDITION`): lines at two
+        positions in x, on a few neighboring fibers, or all to one side of the
+        middle of the detector.
     """
     x, y, dx = (np.asarray(values, dtype=float) for values in (x, y, dx))
     good = np.isfinite(x) & np.isfinite(y) & np.isfinite(dx)
@@ -600,7 +606,11 @@ def residualShape(x: Any, y: Any, dx: Any, center: tuple[float, float]) -> tuple
     keep = np.abs(dx - np.median(dx)) <= 10.0 * max(robustRms(dx), 1e-3)
     solution = np.full(4, np.nan)
     for _ in range(5):
-        if keep.sum() < MIN_SHAPE_LINES or np.ptp(x[keep]) < _SHAPE_UNIT:
+        if keep.sum() < MIN_SHAPE_LINES:
+            return np.nan, np.nan
+        with np.errstate(divide="ignore", invalid="ignore"):
+            condition = np.linalg.cond(design[keep][:, [0, 1, 3]])
+        if not condition <= _MAX_SHAPE_CONDITION:
             return np.nan, np.nan
         # Least squares through the normal equations; lstsq, so that lines on one row (no extent in y,
         # where the offset and the term in y cannot be told apart) still give the terms in x.
@@ -647,7 +657,8 @@ def speciesResiduals(
         when fewer than ``minLines`` of them have one, or when ``residuals``
         lacks the column (a ``dmLineResidualData`` stored before it). The
         `SHAPE_METRICS` (`residualShape` of the x residuals) are measured on
-        the ``BOTH`` set, or the `UNFITTED` one, and NaN on the others.
+        the ``BOTH`` set, or the `UNFITTED` one, of a species with at least
+        ``minLines`` lines, and NaN on the others.
     """
     rows = []
     unfitted = (residuals["statusType"] == UNFITTED).any()
@@ -684,7 +695,7 @@ def speciesResiduals(
                     else:
                         row[metric] = robustRms(values)
                 shape = (np.nan, np.nan)
-                if center is not None and statusType in (BOTH, UNFITTED):
+                if center is not None and statusType in (BOTH, UNFITTED) and nLines >= minLines:
                     shape = residualShape(lines["x"], lines["y"], lines[f"dx{suffix}"], center)
                 row |= dict(zip(SHAPE_METRICS, shape, strict=True))
                 rows.append(row)

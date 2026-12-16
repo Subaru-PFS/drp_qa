@@ -309,14 +309,16 @@ robust RMS of the x and y residuals in pixels, the median y residual in km/s (`m
 multiplied by `c × dispersion / wavelength`, with the reference detectorMap's dispersion at that line, before the
 median is taken; the value is positive to the red. Trace centroids have none.
 
-On the `BOTH` (or `UNFITTED`) set of a species with at least 100 lines over at least 1000 pixels of x, two more
-numbers say how the x residuals
-vary across the detector: `stretchX`, their change per 1000 pixels of x about the middle of the detector, and
+On the `BOTH` (or `UNFITTED`) set of a species with at least 100 lines spread across the detector in x, two more
+numbers say how the x residuals vary across it: `stretchX`, their change per 1000 pixels of x about the middle of
+the detector, and
 `curvatureX`, their curvature in x (`pfs.drp.qa.metrics.lineResiduals.residualShape`: a fit of an offset, the
 stretch, a term in y and the curvature, with outlying lines left out). Moving the slit along the optical axis makes
 the image larger or smaller, which the median does not show and the scatter shows without its direction; `stretchX`
 against the calibration is positive when the image is larger than the calibration has it. They are for seeing where
-the slit focus changed between exposures, on any frame with trace centroids. Stored, not judged.
+the slit focus changed between exposures, on any frame with trace centroids. Lines at two positions in x, on a few
+neighboring fibers or all to one side of the middle do not tell the stretch from the curvature, and get NaN.
+Stored, not judged.
 
 The task stores numbers only. Which of them are judged is under [The checks](#the-checks). The weighted RMS and
 the softening are drp_stella's, in `iqQaMetrics` and `iqQaSpeciesMetrics`, not recomputed. The measurement is in

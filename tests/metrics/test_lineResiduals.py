@@ -1100,13 +1100,22 @@ def testResidualShapeNeedsLinesAcrossTheDetector():
     holed = dx.copy()
     holed[MIN_SHAPE_LINES - 1 :] = np.nan
     assert np.isnan(residualShape(x, y, holed, CENTER)).all()
-    # One trace has no extent in x, and a few neighbouring fibers too little: under 1000 pixels.
+    # One trace has no extent in x, and a few neighboring fibers too little to tell the terms in x apart.
     oneTrace = np.full_like(x, 1000.0)
     assert np.isnan(residualShape(oneTrace, y, dx, CENTER)).all()
-    narrow = 2000.0 + (x - 50.0) / 4.0  # the same traces within 997.5 pixels
+    narrow = CENTER[0] + (x - CENTER[0]) / 4.0  # the same traces within 1000 pixels about the middle
     assert np.isnan(residualShape(narrow, y, _shaped(narrow, y, stretch=0.2), CENTER)).all()
-    wide = 2000.0 + (x - 50.0) / 3.9
-    assert residualShape(wide, y, _shaped(wide, y, stretch=0.2), CENTER)[0] == pytest.approx(0.2, abs=1e-6)
+    wider = CENTER[0] + (x - CENTER[0]) / 2.0  # within 2000 pixels about the middle
+    assert residualShape(wider, y, _shaped(wider, y, stretch=0.2), CENTER)[0] == pytest.approx(0.2, abs=1e-6)
+    # Two fibers, however far apart, give a line in x: no curvature, and so no stretch about the middle.
+    twoFibers = np.where(x < CENTER[0], 1300.0, 2800.0) + 3.0 * ((y - CENTER[1]) / 2000.0) ** 2
+    assert np.ptp(twoFibers) > 1000.0
+    assert np.isnan(residualShape(twoFibers, y, _shaped(twoFibers, y, stretch=0.2), CENTER)).all()
+    # Fibers all to one side of the middle leave the stretch there to an extrapolation.
+    oneSide = 2100.0 + (x - 50.0) * 1900.0 / 3990.0  # x from 2100 to 4000
+    assert np.isnan(residualShape(oneSide, y, _shaped(oneSide, y, stretch=0.2), CENTER)).all()
+    # Negative control: the same number of lines over the whole detector is measured.
+    assert residualShape(x, y, _shaped(x, y, stretch=0.2), CENTER)[0] == pytest.approx(0.2, abs=1e-6)
     # One row has no extent in y, which the terms in x do not need.
     oneRow = np.full_like(y, 2000.0)
     assert residualShape(x, oneRow, dx, CENTER)[0] == pytest.approx(0.2, abs=1e-6)
@@ -1137,6 +1146,9 @@ def testSpeciesResidualsStoreTheShape():
     apart = species[species["statusType"].isin((USED, RESERVED))]
     assert apart[list(SHAPE_METRICS)].isna().all().all()
     assert speciesResiduals(offsets, 10)[list(SHAPE_METRICS)].isna().all().all()
+    # Nor for a species with fewer lines than the other statistics need.
+    tooFew = both(speciesResiduals(offsets, len(offsets), None, middle))
+    assert np.isnan(tooFew.loc[TRACE, "medianDeltaX"]) and np.isnan(tooFew.loc[TRACE, "stretchX"])
     # A species with fewer than MIN_SHAPE_LINES lines has none: 90 lines, on every 20th fiber.
     short = makeLines(calib, traceRows=5, lampLines=3, fibers=calib.fiberId[::20])
     assert len(short[short["description"] == "NeI"]) == 90 < MIN_SHAPE_LINES
@@ -1161,3 +1173,8 @@ def testWideResidualsCarryTheShape():
     # A table stored before the shape was measured has the columns, empty.
     older = long[~long["metric"].isin(SHAPE_METRICS)]
     assert wideResiduals(older, CALIB, (BOTH, UNFITTED))[list(SHAPE_METRICS)].isna().all().all()
+    # The wide table goes back to rows with the shape among the metrics, not left as columns.
+    back = longLines(wide)
+    assert set(SHAPE_METRICS) <= set(back["metric"]) and not set(SHAPE_METRICS) & set(back.columns)
+    stretch = back[(back["metric"] == "stretchX") & (back["description"] == TRACE)]
+    assert stretch["value"].tolist() == pytest.approx([0.0], abs=1e-9)

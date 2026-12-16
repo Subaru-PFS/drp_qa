@@ -16,14 +16,16 @@ made, and earlier sections to the weekly tag alone.
 
 - **`dmLineResiduals`: how the x residuals vary across the detector** (PIPE2D-2064) — two more metrics in
   `dmLineResidualMetrics`, per reference and species, on the `BOTH` (or `UNFITTED`) set of a species with at
-  least 100 lines over at least 1000 pixels of x: `stretchX`, the change of the x residual per 1000 pixels of x about the middle of the
-  detector (pixels per 1000 pixels), and `curvatureX`, its curvature in x (pixels per 1000 pixels squared),
+  least 100 lines spread across the detector in x: `stretchX`, the change of the x residual per 1000 pixels of
+  x about the middle of the detector (pixels per 1000 pixels), and `curvatureX`, its curvature in x (pixels per
+  1000 pixels squared),
   from `pfs.drp.qa.metrics.lineResiduals.residualShape`. A move of the slit along the optical axis changes the
   size of the image: `stretchX` against the calibration follows it, with its direction, where the median stays
   put and the scatter has no sign. On Run 26, the stretch of the trace centroids steps where the slit focus did,
   on science, quartz and arc frames alike. Stored and loaded into qadb with the other line metrics (no schema
   change); not judged (`registry.EXCLUSIONS`). `speciesResiduals` takes the middle of the detector (`center`),
-  which the task reads from the calibration detectorMap's bounding box.
+  which the task reads from the calibration detectorMap's bounding box. `gate.longLines` turns the two columns
+  of a wide table back into rows, with the other statistics.
 
 ## [0.26.0] - 2026-12-03
 
