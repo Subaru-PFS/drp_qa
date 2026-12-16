@@ -126,6 +126,9 @@ but not judged, each with its reason:
 - Flagged-line rate (`pctFlagged`). It is a property of the line list and the fit's flags, not of the frame.
 - Saturation (`nSaturatedLines`, `pctSaturatedPixels`) and line flux. Stored for cross-visit comparison; no limit
   has been set.
+- Stretch and curvature of the x residuals across the detector (`stretchX`, `curvatureX`). Stored to show where
+  the slit focus changed between exposures, so that the periods a calibration holds for can be chosen; no limit has
+  been set.
 - The statistics of the `fiberProfiles` calibration (`fiberProfilesQa`). A calibration is built once a run, so
   it is measured and judged once, before it is certified (`drpQa.py calib fiberProfiles`, by
   `registry.PROFILE_LIMITS`), and loaded into qadb for the dashboard's report on it. No image is judged on it:
@@ -305,6 +308,17 @@ robust RMS of the x and y residuals in pixels, the median y residual in km/s (`m
 `linesPerFiber`. A species with fewer than `minLines` lines is not measured. In km/s, each line's y residual is
 multiplied by `c × dispersion / wavelength`, with the reference detectorMap's dispersion at that line, before the
 median is taken; the value is positive to the red. Trace centroids have none.
+
+On the `BOTH` (or `UNFITTED`) set of a species with at least 100 lines spread across the detector in x, two more
+numbers say how the x residuals vary across it: `stretchX`, their change per 1000 pixels of x about the middle of
+the detector, and
+`curvatureX`, their curvature in x (`pfs.drp.qa.metrics.lineResiduals.residualShape`: a fit of an offset, the
+stretch, a term in y and the curvature, with outlying lines left out). Moving the slit along the optical axis makes
+the image larger or smaller, which the median does not show and the scatter shows without its direction; `stretchX`
+against the calibration is positive when the image is larger than the calibration has it. They are for seeing where
+the slit focus changed between exposures, on any frame with trace centroids. Lines at two positions in x, on a few
+neighboring fibers or all to one side of the middle do not tell the stretch from the curvature, and get NaN.
+Stored, not judged.
 
 The task stores numbers only. Which of them are judged is under [The checks](#the-checks). The weighted RMS and
 the softening are drp_stella's, in `iqQaMetrics` and `iqQaSpeciesMetrics`, not recomputed. The measurement is in

@@ -118,7 +118,9 @@ class DmLineResidualsConnections(
             " ``UNFITTED``, every good line, when the fit marked none; ``ALL`` for the slit rows), ``metric``"
             " (``nLines``, ``linesPerFiber``; ``medianDeltaX``, ``robustRmsDeltaX`` for every species;"
             " ``medianDeltaY``, ``robustRmsDeltaY`` in pixels and ``medianDeltaYKms`` in km/s for lamp and"
-            " sky lines; ``maxSpatialOffsetDelta``, ``maxSpectralOffsetDelta`` and ``nSlitOffsetChanged`` on"
+            " sky lines; ``stretchX`` in pixels per 1000 pixels and ``curvatureX`` in pixels per 1000 pixels"
+            " squared, how the x residuals of a species vary across the detector, on its ``BOTH`` or"
+            " ``UNFITTED`` set; ``maxSpatialOffsetDelta``, ``maxSpectralOffsetDelta`` and ``nSlitOffsetChanged`` on"
             " the ``slit`` reference), ``value``. No verdict: `pfs.drp.qa.metrics.gate` judges the rows"
             " afterwards."
         ),
@@ -254,7 +256,10 @@ class DmLineResidualsTask(PipelineTask):
         badStatus = int(ReferenceLineStatus.fromNames(*self.config.lineFlags)) if self.config.lineFlags else 0
         residuals = lineResiduals(lines, {CALIB: detectorMapCalib, VISIT: detectorMap}, badStatus=badStatus)
         lit, _ = litFibers(pfsConfig, np.asarray(detectorMapCalib.fiberId))
-        species = speciesResiduals(residuals, self.config.minLines, lit)
+        # The middle of the detector, the point the stretch of the residuals is measured about.
+        bbox = detectorMapCalib.bbox
+        center = (0.5 * (bbox.getMinX() + bbox.getMaxX()), 0.5 * (bbox.getMinY() + bbox.getMaxY()))
+        species = speciesResiduals(residuals, self.config.minLines, lit, center)
         camera = cameraSet(pfsConfig, dataId.get("arm"))
         headers = (rawMetadata, getattr(pfsConfig, "header", None))
         obsType, seqType = frameType(*headers), sequenceType(*headers)

@@ -61,6 +61,7 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from pfs.drp.qa.metrics.lineResiduals import RESIDUAL_METRICS, SHAPE_METRICS
 from pfs.drp.qa.metrics.registry import (
     ALLSKY,
     ARC,
@@ -139,8 +140,8 @@ _PER_LAMP = frozenset(
 _SKY_SPECIES = ("OH", "O2", "OI", "NaI")
 _TRACE = "Trace"
 
-#: The residual statistics of a wide line-residual table (`longLines`).
-_LINE_METRICS = ("medianDeltaX", "robustRmsDeltaX", "medianDeltaY", "robustRmsDeltaY", "medianDeltaYKms")
+#: The statistics of a wide line-residual table (`longLines`): the columns `wideResiduals` gives each metric.
+_LINE_METRICS = (*RESIDUAL_METRICS, *SHAPE_METRICS)
 
 
 def worst(statuses: Sequence[str]) -> str:

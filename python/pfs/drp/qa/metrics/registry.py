@@ -661,6 +661,27 @@ METRIC_SPECS = {
             unitSuffix=" km/s",
         ),
         MetricSpec(
+            "stretchX",
+            absolute=True,
+            units="pixels per 1000 pixels",
+            reference=_CALIB
+            + " The change of the x residual per 1000 pixels of x, about the middle of the detector: the image"
+            " is larger (positive) or smaller than the calibration has it, as when the slit has moved along"
+            " the optical axis.",
+            label="x stretch",
+            valueFormat="+.3f",
+            unitSuffix=" px per 1000 px",
+        ),
+        MetricSpec(
+            "curvatureX",
+            absolute=True,
+            units="pixels per 1000 pixels squared",
+            reference=_CALIB + " The curvature in x of the x residual, fitted with the stretch.",
+            label="x curvature",
+            valueFormat="+.3f",
+            unitSuffix=" px per (1000 px)^2",
+        ),
+        MetricSpec(
             "fitXRms",
             units="pixels",
             reference="The fitDetectorMap solution, per line species, from reduceExposure_metadata.",
@@ -967,6 +988,11 @@ EXCLUSIONS = (
         "The noise a master bias or dark adds to every exposure (metrics.masterNoise)",
         "Measured before a master is certified and listed for the person certifying it (drpQa.py calib "
         "masters): per master, not stored per image or loaded into qadb.",
+    ),
+    (
+        "Stretch and curvature of the x residuals across the detector (stretchX, curvatureX)",
+        "Stored to show where the slit focus changed between exposures, so that the periods a calibration holds "
+        "for can be chosen; no limit has been set.",
     ),
     (
         "Count of fibers whose slit offset changed (nSlitOffsetChanged)",
