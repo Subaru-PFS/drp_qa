@@ -34,10 +34,12 @@ from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from pandas import DataFrame
 
+from pfs.datamodel.h4Persistence1D import H4Persistence1D
 from pfs.drp.qa.plotting.palettes import detector_palette, div_palette
 from pfs.drp.qa.storageClasses import MultipagePdfFigure
 from pfs.drp.stella import PfsArm, PfsConfig
 from pfs.drp.stella.fitFocalPlane import FitBlockedOversampledSplineConfig, FitBlockedOversampledSplineTask
+from pfs.drp.stella.mergeArms import MergeArmsConfig
 from pfs.drp.stella.selectFibers import SelectFibersTask
 from pfs.drp.stella.subtractSky1d import subtractSky1d
 from pfs.drp.stella.utils.math import robustRms
@@ -76,6 +78,14 @@ class SkyArmSubtractionConnections(
         doc="PfsArm data",
         storageClass="PfsArm",
         dimensions=("instrument", "visit", "arm", "spectrograph"),
+    )
+
+    h4Persistence1D = InputConnection(
+        name="h4Persistence1D",
+        doc="H4RG detector persistence",
+        storageClass="H4Persistence1D",
+        dimensions=("instrument", "visit", "arm", "spectrograph"),
+        minimum=0,  # This input exists only for n-arm.
     )
 
     # A prerequisite, as in the other QA tasks: a graph with this task and one
@@ -160,6 +170,8 @@ class SkyArmSubtractionTask(PipelineTask):
         pfsArm: PfsArm,
         pfsConfig: PfsConfig,
         fitSkyModelConfig: FitBlockedOversampledSplineConfig,
+        mergeArms_config: MergeArmsConfig,
+        h4Persistence1D: H4Persistence1D = None,
         **kwargs,
     ) -> Struct:
         """Perform QA on sky subtraction.
@@ -175,6 +187,10 @@ class SkyArmSubtractionTask(PipelineTask):
             The input PfsConfig data.
         fitSkyModelConfig : `pfs.drp.stella.FitBlockedOversampledSplineConfig`
             The configuration for fitting the sky model.
+        mergeArms_config : `pfs.drp.stella.mergeArms.MergeArmsConfig`
+            The configuration used by MergeArmsTask
+        h4Persistence1D : `pfs.datamodel.h4Persistence1D.H4Persistence1D`, optional
+            Estimated H4RG persistence to be subtracted from the n-arm spectra.
 
         Returns
         -------
@@ -186,6 +202,13 @@ class SkyArmSubtractionTask(PipelineTask):
         arm = pfsArm.identity.arm
 
         self.log.info(f"Starting sky subtraction qa for v{visit}{arm}{spectrograph}")
+
+        if arm == "n" and getattr(mergeArms_config, "doSubtractPersistence", False):
+            if h4Persistence1D is None:
+                raise RuntimeError(f"Missing persistence data for {pfsArm.identity}")
+
+            pfsArm.flux -= h4Persistence1D.select(pfsArm.fiberId).flux
+            self.log.info("Persistence was subtracted: %s", pfsArm.identity)
 
         # Select sky fibers.
         selectSky = SelectFibersTask()
